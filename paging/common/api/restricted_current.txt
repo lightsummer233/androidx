@@ -30,7 +30,6 @@ package androidx.paging {
   }
 
   public final class DataSourceKt {
-    ctor public DataSourceKt();
   }
 
   public abstract class ItemKeyedDataSource<Key, Value> extends androidx.paging.DataSource<Key,Value> {
@@ -103,14 +102,17 @@ package androidx.paging {
 
   @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP) public interface NullPaddedList<T> {
     method public T! getFromStorage(int localIndex);
-    method public int getLeadingNullCount();
+    method public int getPlaceholdersEnd();
+    method public int getPlaceholdersStart();
     method public int getSize();
     method public int getStorageCount();
-    method public int getTrailingNullCount();
-    property public abstract int leadingNullCount;
+    property public abstract int placeholdersEnd;
+    property public abstract int placeholdersStart;
     property public abstract int size;
     property public abstract int storageCount;
-    property public abstract int trailingNullCount;
+  }
+
+  public final class PageEventKt {
   }
 
   public abstract class PageKeyedDataSource<Key, Value> extends androidx.paging.DataSource<Key,Value> {
@@ -145,6 +147,13 @@ package androidx.paging {
     ctor public PageKeyedDataSource.LoadParams(Key key, int requestedLoadSize);
     field public final Key key;
     field public final int requestedLoadSize;
+  }
+
+  public final class PagedData<T> {
+    method public androidx.paging.PagedData<T> filter(kotlin.jvm.functions.Function1<? super T,java.lang.Boolean> predicate);
+    method public <R> androidx.paging.PagedData<R> flatMap(kotlin.jvm.functions.Function1<? super T,? extends java.lang.Iterable<? extends R>> transform);
+    method public <R extends T> androidx.paging.PagedData<T> insertSeparators(kotlin.jvm.functions.Function2<? super T,? super T,? extends R> generator);
+    method public <R> androidx.paging.PagedData<R> map(kotlin.jvm.functions.Function1<? super T,? extends R> transform);
   }
 
   public abstract class PagedList<T> extends java.util.AbstractList<T> {
@@ -247,12 +256,10 @@ package androidx.paging {
   }
 
   public final class PagedListConfigKt {
-    ctor public PagedListConfigKt();
     method public static androidx.paging.PagedList.Config Config(int pageSize, int prefetchDistance = pageSize, boolean enablePlaceholders = true, int initialLoadSizeHint = pageSize * androidx.paging.PagedList.Config.Builder.DEFAULT_INITIAL_PAGE_MULTIPLIER, int maxSize = 2147483647);
   }
 
   public final class PagedListKt {
-    ctor public PagedListKt();
     method @Deprecated public static <Key, Value> androidx.paging.PagedList<Value> PagedList(androidx.paging.DataSource<Key,Value> dataSource, androidx.paging.PagedList.Config config, java.util.concurrent.Executor notifyExecutor, java.util.concurrent.Executor fetchExecutor, androidx.paging.PagedList.BoundaryCallback<Value>? boundaryCallback = null, Key? initialKey = null);
   }
 
@@ -313,7 +320,6 @@ package androidx.paging {
   }
 
   public final class PagedSourceKt {
-    ctor public PagedSourceKt();
     method @RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP) public static <Key> androidx.paging.PagedSource.LoadParams<Key> toRefreshLoadParams(androidx.paging.PagedList.Config, Key? key);
   }
 
@@ -354,12 +360,7 @@ package androidx.paging {
     field public final int startPosition;
   }
 
-}
-
-package androidx.paging.futures {
-
-  public final class DirectExecutorKt {
-    ctor public DirectExecutorKt();
+  public final class SeparatorsKt {
   }
 
 }

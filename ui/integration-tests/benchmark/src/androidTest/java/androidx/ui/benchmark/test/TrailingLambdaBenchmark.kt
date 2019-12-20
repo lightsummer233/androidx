@@ -17,10 +17,9 @@
 package androidx.ui.benchmark.test
 
 import androidx.compose.Composable
-import androidx.compose.State
+import androidx.compose.MutableState
 import androidx.test.filters.LargeTest
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.ui.benchmark.ComposeBenchmarkRule
 import androidx.ui.benchmark.benchmarkFirstCompose
 import androidx.ui.benchmark.toggleStateBenchmarkRecompose
@@ -64,11 +63,11 @@ class TrailingLambdaBenchmark {
 private sealed class TrailingLambdaTestCase() : ComposeTestCase,
     ToggleableTestCase {
 
-    var numberState: State<Int>? = null
+    var numberState: MutableState<Int>? = null
 
     @Composable
     override fun emitContent() {
-        val number = +state { 5 }
+        val number = state { 5 }
         numberState = number
 
         val content = @Composable {

@@ -30,7 +30,7 @@ internal fun <T : Any> PagingState.Producer<T>.init(
     indexOfInitialPage: Int = 0
 ) = processEvent(
     PageEvent.Insert.Refresh(
-        pages = listOfTransformablePages(pages, indexOfInitialPage),
+        pages = pages.toTransformablePages(indexOfInitialPage),
         placeholdersStart = placeholdersStart,
         placeholdersEnd = placeholdersEnd
     )
@@ -41,30 +41,9 @@ internal fun <T : Any> PagingState.Producer<T>.insertPage(
     page: List<T>,
     originalPageOffset: Int,
     placeholdersRemaining: Int
-) = when (isPrepend) {
-    true -> processEvent(
-        PageEvent.Insert.Start(
-            pages = listOf(
-                TransformablePage(
-                    originalPageOffset = originalPageOffset,
-                    data = page
-                )
-            ),
-            placeholdersStart = placeholdersRemaining
-        )
-    )
-    false -> processEvent(
-        PageEvent.Insert.End(
-            pages = listOf(
-                TransformablePage(
-                    originalPageOffset = originalPageOffset,
-                    data = page
-                )
-            ),
-            placeholdersEnd = placeholdersRemaining
-        )
-    )
-}
+) = processEvent(
+    adjacentInsertEvent(isPrepend, page, originalPageOffset, placeholdersRemaining)
+)
 
 internal fun <T : Any> PagingState.Producer<T>.dropPages(
     isPrepend: Boolean,
@@ -77,17 +56,6 @@ internal fun <T : Any> PagingState.Producer<T>.dropPages(
         placeholdersRemaining = placeholdersRemaining
     )
 )
-
-private fun <T : Any> listOfTransformablePages(
-    pages: List<List<T>>,
-    indexOfInitialPage: Int = 0
-) = pages.mapIndexed { index, list ->
-    TransformablePage(
-        data = list,
-        originalPageOffset = index - indexOfInitialPage
-    )
-}
-
 @Suppress("TestFunctionName")
 internal fun <T : Any> PagingState(
     pages: List<List<T>>,
@@ -99,9 +67,9 @@ internal fun <T : Any> PagingState(
     end: LoadState,
     hintReceiver: (ViewportHint) -> Unit
 ) = PagingState(
-    leadingNullCount = placeholdersStart,
-    trailingNullCount = placeholdersEnd,
-    pages = listOfTransformablePages(pages, indexOfInitialPage),
+    placeholdersStart = placeholdersStart,
+    placeholdersEnd = placeholdersEnd,
+    pages = pages.toTransformablePages(indexOfInitialPage),
     loadStateRefresh = refresh,
     loadStateStart = start,
     loadStateEnd = end,

@@ -16,15 +16,13 @@
 package androidx.ui.core
 
 import androidx.compose.Ambient
-import androidx.compose.ambient
 import androidx.compose.Composable
+import androidx.compose.ambient
 import androidx.compose.compositionReference
-import androidx.compose.effectOf
-import androidx.compose.memo
 import androidx.compose.onCommit
 import androidx.compose.onDispose
+import androidx.compose.remember
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.ui.core.selection.Selectable
 import androidx.ui.core.selection.SelectionRegistrar
 import androidx.ui.core.selection.SelectionRegistrarAmbient
@@ -34,6 +32,7 @@ import androidx.ui.semantics.Semantics
 import androidx.ui.semantics.accessibilityLabel
 import androidx.ui.text.AnnotatedString
 import androidx.ui.text.TextDelegate
+import androidx.ui.text.TextLayoutResult
 import androidx.ui.text.TextRange
 import androidx.ui.text.TextSpan
 import androidx.ui.text.TextStyle
@@ -73,10 +72,10 @@ fun Text(
     maxLines: Int = DefaultMaxLines,
     child: @Composable TextSpanScope.() -> Unit
 ) {
-    val rootTextSpan = +memo { TextSpan() }
-    val ref = +compositionReference()
+    val rootTextSpan = remember { TextSpan() }
+    val ref = compositionReference()
     compose(rootTextSpan, ref, child)
-    +onDispose { disposeComposition(rootTextSpan, ref) }
+    onDispose { disposeComposition(rootTextSpan, ref) }
 
     Text(
         text = rootTextSpan.toAnnotatedString(),
@@ -148,17 +147,17 @@ fun Text(
     require(maxLines > 0) { "maxLines should be greater than 0" }
     // States
     // The selection range for this Composable, used by selection
-    val selectionRange = +state<TextRange?> { null }
+    val selectionRange = state<TextRange?> { null }
     // The last layout coordinates recorded for this Composable, used by selection
-    val layoutCoordinates = +state<LayoutCoordinates?> { null }
+    val layoutCoordinates = state<LayoutCoordinates?> { null }
 
     // Ambients
     // selection registrar, if no SelectionContainer is added ambient value will be null
-    val selectionRegistrar: SelectionRegistrar? = +ambient(SelectionRegistrarAmbient)
-    val density = +ambientDensity()
-    val resourceLoader = +ambient(FontLoaderAmbient)
-    val layoutDirection = +ambient(LayoutDirectionAmbient)
-    val themeStyle = +ambient(CurrentTextStyleAmbient)
+    val selectionRegistrar: SelectionRegistrar? = ambient(SelectionRegistrarAmbient)
+    val density = ambientDensity()
+    val resourceLoader = ambient(FontLoaderAmbient)
+    val layoutDirection = ambient(LayoutDirectionAmbient)
+    val themeStyle = ambient(CurrentTextStyleAmbient)
 
     val mergedStyle = themeStyle.merge(style)
 
@@ -167,7 +166,7 @@ fun Text(
             accessibilityLabel = text.text
         }
     ) {
-        val textDelegate = +memo(
+        val textDelegate = remember(
             text,
             mergedStyle,
             softWrap,
@@ -186,18 +185,21 @@ fun Text(
                 resourceLoader = resourceLoader
             )
         }
+        val layoutResultState = state<TextLayoutResult?> { null }
 
         val children = @Composable {
             // Get the layout coordinates of the text composable. This is for hit test of
             // cross-composable selection.
             OnPositioned(onPositioned = { layoutCoordinates.value = it })
             Draw { canvas, _ ->
-                selectionRange.value?.let {
-                    textDelegate.paintBackground(
-                        it.min, it.max, DefaultSelectionColor, canvas
-                    )
+                layoutResultState.value?.let { layoutResult ->
+                    selectionRange.value?.let {
+                        textDelegate.paintBackground(
+                            it.min, it.max, DefaultSelectionColor, canvas, layoutResult
+                        )
+                    }
+                    textDelegate.paint(canvas, layoutResult)
                 }
-                textDelegate.paint(canvas)
             }
         }
         Layout(
@@ -209,33 +211,36 @@ fun Text(
             },
             minIntrinsicHeightMeasureBlock = { _, width ->
                 // given the width constraint, determine the min height
-                textDelegate.layout(Constraints(0.ipx, width, 0.ipx, IntPx.Infinity))
-                textDelegate.height
+                textDelegate.layout(Constraints(0.ipx, width, 0.ipx, IntPx.Infinity)).size.height
             },
             maxIntrinsicWidthMeasureBlock = { _, _ ->
                 textDelegate.layoutIntrinsics()
                 textDelegate.maxIntrinsicWidth
             },
             maxIntrinsicHeightMeasureBlock = { _, width ->
-                textDelegate.layout(Constraints(0.ipx, width, 0.ipx, IntPx.Infinity))
-                textDelegate.height
+                textDelegate.layout(Constraints(0.ipx, width, 0.ipx, IntPx.Infinity)).size.height
             }
         ) { _, constraints ->
-            textDelegate.layout(constraints)
+
+            val layoutResult = textDelegate.layout(constraints, layoutResultState.value)
+            if (layoutResultState.value != layoutResult) {
+                layoutResultState.value = layoutResult
+            }
+
             layout(
-                textDelegate.width,
-                textDelegate.height,
+                layoutResult.size.width,
+                layoutResult.size.height,
                 // Provide values for the alignment lines defined by text - the first
                 // and last baselines of the text. These can be used by parent layouts
                 // to position this text or align this and other texts by baseline.
                 mapOf(
-                    FirstBaseline to textDelegate.firstBaseline,
-                    LastBaseline to textDelegate.lastBaseline
+                    FirstBaseline to layoutResult.firstBaseline,
+                    LastBaseline to layoutResult.lastBaseline
                 )
             ) {}
         }
 
-        +onCommit(
+        onCommit(
             text,
             mergedStyle,
             softWrap,
@@ -249,7 +254,7 @@ fun Text(
                     TextSelectionDelegate(
                         selectionRange = selectionRange,
                         layoutCoordinates = layoutCoordinates,
-                        textDelegate = textDelegate
+                        textLayoutResult = layoutResultState
                     )
                 )
             }
@@ -282,7 +287,7 @@ internal val CurrentTextStyleAmbient = Ambient.of { TextStyle() }
  */
 @Composable
 fun CurrentTextStyleProvider(value: TextStyle, children: @Composable() () -> Unit) {
-    val style = +ambient(CurrentTextStyleAmbient)
+    val style = ambient(CurrentTextStyleAmbient)
     val mergedStyle = style.merge(value)
     CurrentTextStyleAmbient.Provider(value = mergedStyle, children = children)
 }
@@ -292,5 +297,5 @@ fun CurrentTextStyleProvider(value: TextStyle, children: @Composable() () -> Uni
  * components included in this component's children will be styled with this style unless
  * styled explicitly.
  */
-fun currentTextStyle() =
-    effectOf<TextStyle> { +ambient(CurrentTextStyleAmbient) }
+@Composable
+fun currentTextStyle(): TextStyle = ambient(CurrentTextStyleAmbient)

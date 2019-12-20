@@ -17,9 +17,8 @@
 package androidx.ui.benchmark.test
 
 import androidx.compose.Composable
-import androidx.compose.State
+import androidx.compose.MutableState
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.test.filters.LargeTest
 import androidx.ui.benchmark.ComposeBenchmarkRule
 import androidx.ui.benchmark.benchmarkDrawPerf
@@ -157,7 +156,7 @@ class PaddingBenchmark {
 private sealed class PaddingTestCase : ComposeTestCase,
     ToggleableTestCase {
 
-    var paddingState: State<Dp>? = null
+    var paddingState: MutableState<Dp>? = null
 
     override fun toggleState() {
         with(paddingState!!) {
@@ -167,7 +166,7 @@ private sealed class PaddingTestCase : ComposeTestCase,
 
     @Composable
     override fun emitContent() {
-        val padding = +state { 5.dp }
+        val padding = state { 5.dp }
         paddingState = padding
 
         Container(expanded = true) {

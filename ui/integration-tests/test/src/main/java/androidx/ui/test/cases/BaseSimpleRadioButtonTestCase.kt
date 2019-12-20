@@ -16,9 +16,8 @@
 
 package androidx.ui.test.cases
 
-import androidx.compose.State
+import androidx.compose.MutableState
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.ui.core.Dp
 import androidx.ui.core.dp
 import androidx.ui.test.ComposeTestCase
@@ -26,10 +25,10 @@ import androidx.ui.test.ToggleableTestCase
 
 abstract class BaseSimpleRadioButtonTestCase : ComposeTestCase, ToggleableTestCase {
 
-    private var state: State<Dp>? = null
+    private var state: MutableState<Dp>? = null
 
-    fun getInnerSize(): State<Dp> {
-        val innerSize = +state { 10.dp }
+    fun getInnerSize(): MutableState<Dp> {
+        val innerSize = state { 10.dp }
         state = innerSize
         return innerSize
     }
