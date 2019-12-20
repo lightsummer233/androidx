@@ -83,7 +83,6 @@ object LibraryVersions {
     val MEDIAROUTER = Version("1.2.0-alpha01")
     val MESSAGEBROWSER_BROWSER = Version("1.0.0-alpha01")
     val NAVIGATION = Version("2.3.0-alpha01")
-    val NAVIGATION_TESTING = Version("1.0.0-alpha08") // Unpublished
     val PAGING = Version("3.0.0-alpha01")
     val PALETTE = Version("1.1.0-alpha01")
     val PRINT = Version("1.1.0-alpha01")
@@ -104,7 +103,7 @@ object LibraryVersions {
     val SLICE_BUILDERS_KTX = Version("1.0.0-alpha08")
     val SLICE_REMOTECALLBACK = Version("1.0.0-alpha01")
     val SLIDINGPANELAYOUT = Version("1.1.0-alpha01")
-    val SQLITE = Version("2.1.0-beta01")
+    val SQLITE = Version("2.1.0-rc01")
     val SQLITE_INSPECTOR = Version("2.1.0-alpha01")
     val SWIPE_REFRESH_LAYOUT = Version("1.1.0-alpha04")
     val TEST_SCREENSHOT = Version("1.0.0-alpha01")

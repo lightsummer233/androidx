@@ -17,10 +17,9 @@ package androidx.ui.core
 
 import androidx.compose.Composable
 import androidx.compose.ambient
-import androidx.compose.memo
+import androidx.compose.remember
 import androidx.compose.onDispose
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.ui.core.gesture.DragObserver
 import androidx.ui.core.gesture.PressGestureDetector
 import androidx.ui.core.gesture.TouchSlopDragGestureDetector
@@ -33,6 +32,7 @@ import androidx.ui.input.NO_SESSION
 import androidx.ui.input.VisualTransformation
 import androidx.ui.semantics.Semantics
 import androidx.ui.semantics.onClick
+import androidx.ui.text.TextLayoutResult
 import androidx.ui.text.TextDelegate
 import androidx.ui.text.TextRange
 import androidx.ui.text.TextStyle
@@ -101,7 +101,7 @@ fun TextField(
     onImeActionPerformed: (ImeAction) -> Unit = {},
     visualTransformation: VisualTransformation? = null
 ) {
-    val fullModel = +state { InputState() }
+    val fullModel = state { InputState() }
     if (fullModel.value.text != value) {
         val newSelection = TextRange(
             fullModel.value.selection.start.coerceIn(0, value.length),
@@ -209,7 +209,7 @@ fun TextField(
     onImeActionPerformed: (ImeAction) -> Unit = {},
     visualTransformation: VisualTransformation? = null
 ) {
-    val fullModel = +state { InputState() }
+    val fullModel = state { InputState() }
     if (fullModel.value.text != value.text || fullModel.value.selection != value.selection) {
         val newSelection = TextRange(
             value.selection.start.coerceIn(0, value.text.length),
@@ -344,28 +344,28 @@ internal fun BaseTextField(
     // and IME may think it is updated. To fix this inconsistent state, enforce recompose by
     // incrementing generation counter when we callback to the developer and reset the state with
     // the latest state.
-    val generation = +state { 0 }
+    val generation = state { 0 }
     val Wrapper: @Composable() (Int, @Composable() () -> Unit) -> Unit = { _, child -> child() }
     val onValueChangeWrapper: (InputState) -> Unit = { onValueChange(it); generation.value++ }
 
     Wrapper(generation.value) {
         // Ambients
-        val style = +ambient(CurrentTextStyleAmbient)
-        val textInputService = +ambient(TextInputServiceAmbient)
-        val density = +ambient(DensityAmbient)
-        val resourceLoader = +ambient(FontLoaderAmbient)
-        val layoutDirection = +ambient(LayoutDirectionAmbient)
+        val style = ambient(CurrentTextStyleAmbient)
+        val textInputService = ambient(TextInputServiceAmbient)
+        val density = ambient(DensityAmbient)
+        val resourceLoader = ambient(FontLoaderAmbient)
+        val layoutDirection = ambient(LayoutDirectionAmbient)
 
         // Memos
-        val processor = +memo { EditProcessor() }
+        val processor = remember { EditProcessor() }
         val mergedStyle = style.merge(textStyle)
-        val (visualText, offsetMap) = +memo(value, visualTransformation) {
+        val (visualText, offsetMap) = remember(value, visualTransformation) {
             val transformed = TextFieldDelegate.applyVisualFilter(value, visualTransformation)
             value.composition?.let {
                 TextFieldDelegate.applyCompositionDecoration(it, transformed)
             } ?: transformed
         }
-        val textDelegate = +memo(visualText, mergedStyle, density, resourceLoader) {
+        val textDelegate = remember(visualText, mergedStyle, density, resourceLoader) {
             TextDelegate(
                 text = visualText,
                 style = mergedStyle,
@@ -376,9 +376,10 @@ internal fun BaseTextField(
         }
 
         // States
-        val hasFocus = +state { false }
-        val coords = +state<LayoutCoordinates?> { null }
-        val inputSession = +state { NO_SESSION }
+        val hasFocus = state { false }
+        val coords = state<LayoutCoordinates?> { null }
+        val inputSession = state { NO_SESSION }
+        val layoutResult = state<TextLayoutResult?> { null }
 
         processor.onNewState(value, textInputService, inputSession.value)
         TextInputEventObserver(
@@ -396,15 +397,18 @@ internal fun BaseTextField(
                     onImeActionPerformed)
                 coords.value?.let { coords ->
                     textInputService?.let { textInputService ->
-                        TextFieldDelegate.notifyFocusedRect(
-                            value,
-                            textDelegate,
-                            coords,
-                            textInputService,
-                            inputSession.value,
-                            hasFocus.value,
-                            offsetMap
-                        )
+                        layoutResult.value?.let { layoutResult ->
+                            TextFieldDelegate.notifyFocusedRect(
+                                value,
+                                textDelegate,
+                                layoutResult,
+                                coords,
+                                textInputService,
+                                inputSession.value,
+                                hasFocus.value,
+                                offsetMap
+                            )
+                        }
                     }
                 }
                 onFocus()
@@ -419,15 +423,18 @@ internal fun BaseTextField(
                 onBlur()
             },
             onRelease = {
-                TextFieldDelegate.onRelease(
-                    it,
-                    textDelegate,
-                    processor,
-                    offsetMap,
-                    onValueChangeWrapper,
-                    textInputService,
-                    inputSession.value,
-                    hasFocus.value)
+                layoutResult.value?.let { layoutResult ->
+                    TextFieldDelegate.onRelease(
+                        it,
+                        layoutResult,
+                        processor,
+                        offsetMap,
+                        onValueChangeWrapper,
+                        textInputService,
+                        inputSession.value,
+                        hasFocus.value
+                    )
+                }
             }
         ) {
             Layout(
@@ -436,32 +443,42 @@ internal fun BaseTextField(
                     OnPositioned {
                         if (textInputService != null) {
                             coords.value = it
-                            TextFieldDelegate.notifyFocusedRect(
-                                value,
-                                textDelegate,
-                                it,
-                                textInputService,
-                                inputSession.value,
-                                hasFocus.value,
-                                offsetMap
-                            )
+                            layoutResult.value?.let { layoutResult ->
+                                TextFieldDelegate.notifyFocusedRect(
+                                    value,
+                                    textDelegate,
+                                    layoutResult,
+                                    it,
+                                    textInputService,
+                                    inputSession.value,
+                                    hasFocus.value,
+                                    offsetMap
+                                )
+                            }
                         }
                     }
                     Draw { canvas, _ ->
-                        TextFieldDelegate.draw(
-                            canvas,
-                            value,
-                            offsetMap,
-                            textDelegate,
-                            hasFocus.value,
-                            DefaultSelectionColor
-                        )
+                        layoutResult.value?.let { layoutResult ->
+                            TextFieldDelegate.draw(
+                                canvas,
+                                value,
+                                offsetMap,
+                                textDelegate,
+                                layoutResult,
+                                hasFocus.value,
+                                DefaultSelectionColor
+                            )
+                        }
                     }
                 },
                 measureBlock = { _, constraints ->
-                    TextFieldDelegate.layout(textDelegate, constraints).let {
-                        layout(it.first, it.second) {}
-                    }
+                    TextFieldDelegate.layout(textDelegate, constraints, layoutResult.value)
+                        .let { (width, height, result) ->
+                            if (result != layoutResult.value) {
+                                layoutResult.value = result
+                            }
+                            layout(width, height) {}
+                        }
                 }
             )
         }
@@ -480,10 +497,10 @@ private fun TextInputEventObserver(
     focusIdentifier: String?,
     children: @Composable() () -> Unit
 ) {
-    val focused = +state { false }
-    val focusManager = +ambient(FocusManagerAmbient)
+    val focused = state { false }
+    val focusManager = ambient(FocusManagerAmbient)
 
-    val focusNode = +memo {
+    val focusNode = remember {
         val node = object : FocusManager.FocusNode {
             override fun onFocus() {
                 onFocus()
@@ -502,7 +519,7 @@ private fun TextInputEventObserver(
         node
     }
 
-    +onDispose {
+    onDispose {
         if (focusIdentifier != null)
             focusManager.unregisterFocusNode(focusIdentifier)
     }
@@ -576,7 +593,7 @@ private fun DragPositionGestureDetector(
     onRelease: (PxPosition) -> Unit,
     children: @Composable() () -> Unit
 ) {
-    val tracker = +state { DragEventTracker() }
+    val tracker = state { DragEventTracker() }
     PressGestureDetector(
         onPress = {
             tracker.value.init(it)

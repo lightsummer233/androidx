@@ -40,6 +40,7 @@ dependencies {
     androidTestImplementation(project(":internal-testutils-navigation"))
     androidTestImplementation(ANDROIDX_TEST_CORE)
     androidTestImplementation(ANDROIDX_TEST_EXT_JUNIT)
+    androidTestImplementation(ANDROIDX_TEST_EXT_TRUTH)
     androidTestImplementation(ANDROIDX_TEST_RUNNER)
     androidTestImplementation(TRUTH)
 }
@@ -47,7 +48,7 @@ dependencies {
 androidx {
     name = "Android Navigation Testing"
     publish = Publish.NONE
-    mavenVersion = LibraryVersions.NAVIGATION_TESTING
+    mavenVersion = LibraryVersions.NAVIGATION
     mavenGroup = LibraryGroups.NAVIGATION
     inceptionYear = "2017"
     description = "Android Navigation-Testing"

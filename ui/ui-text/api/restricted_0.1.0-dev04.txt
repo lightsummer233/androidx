@@ -166,7 +166,6 @@ package androidx.ui.input {
   }
 
   public final class TextInputServiceKt {
-    ctor public TextInputServiceKt();
     field public static final int INVALID_SESSION = -1; // 0xffffffff
     field public static final int NO_SESSION = 0; // 0x0
   }
@@ -231,7 +230,6 @@ package androidx.ui.text {
   }
 
   public final class AnnotatedStringKt {
-    ctor public AnnotatedStringKt();
     method public static androidx.ui.text.AnnotatedString AnnotatedString(String text, androidx.ui.text.SpanStyle spanStyle, androidx.ui.text.ParagraphStyle? paragraphStyle = null);
     method public static androidx.ui.text.AnnotatedString AnnotatedString(String text, androidx.ui.text.ParagraphStyle paragraphStyle);
     method public static inline androidx.ui.text.AnnotatedString AnnotatedString(kotlin.jvm.functions.Function1<? super androidx.ui.text.AnnotatedString.Builder,kotlin.Unit> builder);
@@ -332,7 +330,6 @@ package androidx.ui.text {
   }
 
   public final class MultiParagraphKt {
-    ctor public MultiParagraphKt();
   }
 
   public interface Paragraph {
@@ -384,12 +381,10 @@ package androidx.ui.text {
   }
 
   public final class ParagraphIntrinsicsKt {
-    ctor public ParagraphIntrinsicsKt();
     method public static androidx.ui.text.ParagraphIntrinsics ParagraphIntrinsics(String text, androidx.ui.text.TextStyle style, java.util.List<androidx.ui.text.AnnotatedString.Item<androidx.ui.text.SpanStyle>> spanStyles = listOf(), androidx.ui.core.Density density, androidx.ui.text.font.Font.ResourceLoader resourceLoader);
   }
 
   public final class ParagraphKt {
-    ctor public ParagraphKt();
     method public static androidx.ui.text.Paragraph Paragraph(String text, androidx.ui.text.TextStyle style, java.util.List<androidx.ui.text.AnnotatedString.Item<androidx.ui.text.SpanStyle>> spanStyles = listOf(), int maxLines = 2147483647, boolean ellipsis = false, androidx.ui.text.ParagraphConstraints constraints, androidx.ui.core.Density density, androidx.ui.text.font.Font.ResourceLoader resourceLoader);
     method public static androidx.ui.text.Paragraph Paragraph(androidx.ui.text.ParagraphIntrinsics paragraphIntrinsics, int maxLines = 2147483647, boolean ellipsis = false, androidx.ui.text.ParagraphConstraints constraints);
   }
@@ -410,7 +405,6 @@ package androidx.ui.text {
   }
 
   public final class ParagraphStyleKt {
-    ctor public ParagraphStyleKt();
     method public static androidx.ui.text.ParagraphStyle lerp(androidx.ui.text.ParagraphStyle start, androidx.ui.text.ParagraphStyle stop, float fraction);
   }
 
@@ -450,12 +444,10 @@ package androidx.ui.text {
   }
 
   public final class SpanStyleKt {
-    ctor public SpanStyleKt();
     method public static androidx.ui.text.SpanStyle lerp(androidx.ui.text.SpanStyle start, androidx.ui.text.SpanStyle stop, float fraction);
   }
 
   public final class StringKt {
-    ctor public StringKt();
     method public static String capitalize(String, androidx.ui.text.Locale locale);
     method public static String capitalize(String, androidx.ui.text.LocaleList localeList);
     method public static String decapitalize(String, androidx.ui.text.Locale locale);
@@ -467,7 +459,61 @@ package androidx.ui.text {
   }
 
   public final class TextDelegateKt {
-    ctor public TextDelegateKt();
+  }
+
+  public final class TextLayoutHelperKt {
+  }
+
+  public final class TextLayoutInput {
+    ctor public TextLayoutInput(androidx.ui.text.AnnotatedString text, androidx.ui.text.TextStyle style, int maxLines, boolean softWrap, androidx.ui.text.style.TextOverflow overflow, androidx.ui.core.Density density, androidx.ui.core.LayoutDirection layoutDirection, androidx.ui.text.font.Font.ResourceLoader resourceLoader, androidx.ui.core.Constraints constraints);
+    method public androidx.ui.text.AnnotatedString component1();
+    method public androidx.ui.text.TextStyle component2();
+    method public int component3();
+    method public boolean component4();
+    method public androidx.ui.text.style.TextOverflow component5();
+    method public androidx.ui.core.Density component6();
+    method public androidx.ui.core.LayoutDirection component7();
+    method public androidx.ui.text.font.Font.ResourceLoader component8();
+    method public androidx.ui.core.Constraints component9();
+    method public androidx.ui.text.TextLayoutInput copy(androidx.ui.text.AnnotatedString text, androidx.ui.text.TextStyle style, int maxLines, boolean softWrap, androidx.ui.text.style.TextOverflow overflow, androidx.ui.core.Density density, androidx.ui.core.LayoutDirection layoutDirection, androidx.ui.text.font.Font.ResourceLoader resourceLoader, androidx.ui.core.Constraints constraints);
+    method public androidx.ui.core.Constraints getConstraints();
+    method public androidx.ui.core.Density getDensity();
+    method public androidx.ui.core.LayoutDirection getLayoutDirection();
+    method public int getMaxLines();
+    method public androidx.ui.text.style.TextOverflow getOverflow();
+    method public androidx.ui.text.font.Font.ResourceLoader getResourceLoader();
+    method public boolean getSoftWrap();
+    method public androidx.ui.text.TextStyle getStyle();
+    method public androidx.ui.text.AnnotatedString getText();
+  }
+
+  public final class TextLayoutResult {
+    method public androidx.ui.text.TextLayoutInput component1();
+    method public androidx.ui.core.IntPxSize component3();
+    method public androidx.ui.text.TextLayoutResult copy(androidx.ui.text.TextLayoutInput layoutInput, androidx.ui.text.MultiParagraph multiParagraph, androidx.ui.core.IntPxSize size);
+    method public androidx.ui.text.style.TextDirection getBidiRunDirection(int offset);
+    method public androidx.ui.engine.geometry.Rect getBoundingBox(int offset);
+    method public boolean getDidOverflowHeight();
+    method public boolean getDidOverflowWidth();
+    method public androidx.ui.core.IntPx getFirstBaseline();
+    method public boolean getHasVisualOverflow();
+    method public androidx.ui.core.Px getHorizontalPosition(int offset, boolean usePrimaryDirection);
+    method public androidx.ui.core.IntPx getLastBaseline();
+    method public androidx.ui.text.TextLayoutInput getLayoutInput();
+    method public androidx.ui.core.Px getLineBottom(int lineIndex);
+    method public int getLineForOffset(int offset);
+    method public int getOffsetForPosition(androidx.ui.core.PxPosition position);
+    method public androidx.ui.text.style.TextDirection getParagraphDirection(int offset);
+    method public androidx.ui.core.IntPxSize getSize();
+    method public androidx.ui.text.TextRange getWordBoundary(int offset);
+    property public final boolean didOverflowHeight;
+    property public final boolean didOverflowWidth;
+    property public final androidx.ui.core.IntPx firstBaseline;
+    property public final boolean hasVisualOverflow;
+    property public final androidx.ui.core.IntPx lastBaseline;
+  }
+
+  public final class TextLayoutResultKt {
   }
 
   public final class TextRange {
@@ -491,7 +537,6 @@ package androidx.ui.text {
   }
 
   public final class TextRangeKt {
-    ctor public TextRangeKt();
     method public static String substring(CharSequence, androidx.ui.text.TextRange range);
   }
 
@@ -504,7 +549,6 @@ package androidx.ui.text {
   }
 
   public final class TextSpanKt {
-    ctor public TextSpanKt();
     method public static androidx.ui.text.AnnotatedString toAnnotatedString(androidx.ui.text.TextSpan);
   }
 
@@ -556,7 +600,6 @@ package androidx.ui.text {
   }
 
   public final class TextStyleKt {
-    ctor public TextStyleKt();
     method public static androidx.ui.text.TextStyle lerp(androidx.ui.text.TextStyle start, androidx.ui.text.TextStyle stop, float fraction);
   }
 
@@ -615,7 +658,6 @@ package androidx.ui.text.font {
   }
 
   public final class FontKt {
-    ctor public FontKt();
     method public static androidx.ui.text.font.FontFamily asFontFamily(androidx.ui.text.font.Font);
   }
 
@@ -663,7 +705,6 @@ package androidx.ui.text.font {
   }
 
   public final class FontWeightKt {
-    ctor public FontWeightKt();
     method public static androidx.ui.text.font.FontWeight lerp(androidx.ui.text.font.FontWeight start, androidx.ui.text.font.FontWeight stop, float fraction);
   }
 
@@ -672,15 +713,12 @@ package androidx.ui.text.font {
 package androidx.ui.text.platform {
 
   public final class AndroidParagraphHelperKt {
-    ctor public AndroidParagraphHelperKt();
   }
 
   public final class AndroidParagraphKt {
-    ctor public AndroidParagraphKt();
   }
 
   public final class PlatformLocaleKt {
-    ctor public PlatformLocaleKt();
   }
 
 }
@@ -703,7 +741,6 @@ package androidx.ui.text.style {
   }
 
   public final class BaselineShiftKt {
-    ctor public BaselineShiftKt();
     method public static androidx.ui.text.style.BaselineShift lerp(androidx.ui.text.style.BaselineShift start, androidx.ui.text.style.BaselineShift stop, float fraction);
   }
 
@@ -761,7 +798,6 @@ package androidx.ui.text.style {
   }
 
   public final class TextGeometricTransformKt {
-    ctor public TextGeometricTransformKt();
     method public static androidx.ui.text.style.TextGeometricTransform lerp(androidx.ui.text.style.TextGeometricTransform start, androidx.ui.text.style.TextGeometricTransform stop, float fraction);
   }
 
@@ -776,7 +812,6 @@ package androidx.ui.text.style {
   }
 
   public final class TextIndentKt {
-    ctor public TextIndentKt();
     method public static androidx.ui.text.style.TextIndent lerp(androidx.ui.text.style.TextIndent start, androidx.ui.text.style.TextIndent stop, float fraction);
   }
 

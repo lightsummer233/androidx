@@ -17,9 +17,9 @@
 package androidx.ui.core
 
 import androidx.compose.Composable
+import androidx.compose.MutableState
 import androidx.compose.State
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.test.filters.LargeTest
 import androidx.ui.benchmark.ComposeBenchmarkRule
 import androidx.ui.benchmark.toggleStateBenchmarkComposeMeasureLayout
@@ -60,11 +60,11 @@ class WithConstraintsBenchmark {
 
 private class NoWithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
 
-    private lateinit var state: State<Dp>
+    private lateinit var state: MutableState<Dp>
 
     @Composable
     override fun emitContent() {
-        val size = +state { 200.dp }
+        val size = state { 200.dp }
         this.state = size
         Container(width = 300.dp, height = 300.dp) {
             Spacer(LayoutSize(width = size.value, height = size.value))
@@ -78,11 +78,11 @@ private class NoWithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
 
 private class WithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
 
-    private lateinit var state: State<Dp>
+    private lateinit var state: MutableState<Dp>
 
     @Composable
     override fun emitContent() {
-        val size = +state { 200.dp }
+        val size = state { 200.dp }
         this.state = size
         WithConstraints {
             Container(width = 300.dp, height = 300.dp) {
@@ -98,11 +98,11 @@ private class WithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
 
 private class ChangingConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
 
-    private lateinit var state: State<IntPx>
+    private lateinit var state: MutableState<IntPx>
 
     @Composable
     override fun emitContent() {
-        val size = +state { 100.ipx }
+        val size = state { 100.ipx }
         this.state = size
         ChangingConstraintsLayout(state) {
             WithConstraints {

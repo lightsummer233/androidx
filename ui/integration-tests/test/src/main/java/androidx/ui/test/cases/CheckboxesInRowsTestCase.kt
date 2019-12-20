@@ -17,9 +17,8 @@
 package androidx.ui.test.cases
 
 import androidx.compose.Composable
-import androidx.compose.State
+import androidx.compose.MutableState
 import androidx.compose.state
-import androidx.compose.unaryPlus
 import androidx.ui.core.Modifier
 import androidx.ui.core.Text
 import androidx.ui.layout.Column
@@ -39,7 +38,7 @@ class CheckboxesInRowsTestCase(
     private val amountOfCheckboxes: Int
 ) : ComposeTestCase, ToggleableTestCase {
 
-    private val states = mutableListOf<State<Boolean>>()
+    private val states = mutableListOf<MutableState<Boolean>>()
 
     @Composable
     override fun emitContent() {
@@ -64,7 +63,7 @@ class CheckboxesInRowsTestCase(
 
     @Composable
     fun CheckboxWithState(modifier: Modifier = Modifier.None) {
-        val state = +state { false }
+        val state = state { false }
         states.add(state)
         Checkbox(
             checked = state.value,

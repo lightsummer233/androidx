@@ -79,26 +79,6 @@ interface Owner {
     fun onDetach(node: ComponentNode)
 
     /**
-     * Called when measure starts.
-     */
-    fun onStartMeasure(layoutNode: LayoutNode)
-
-    /**
-     * Called when measure ends.
-     */
-    fun onEndMeasure(layoutNode: LayoutNode)
-
-    /**
-     * Called when layout (placement) starts.
-     */
-    fun onStartLayout(layoutNode: LayoutNode)
-
-    /**
-     * Called when layout (placement) ends.
-     */
-    fun onEndLayout(layoutNode: LayoutNode)
-
-    /**
      * Returns the most global position of the owner that Compose can access (such as the device
      * screen).
      */
@@ -112,12 +92,27 @@ interface Owner {
     fun onRepaintBoundaryParamsChange(repaintBoundaryNode: RepaintBoundaryNode)
 
     /**
-     * Observing the model reads can be temporary disabled.
+     * Observing the model reads are temporary disabled during the [block] execution.
      * For example if we are currently within the measure stage and we want some code block to
      * be skipped from the observing we disable if before calling the block, execute block and
      * then enable it again.
      */
-    fun enableModelReadObserving(enabled: Boolean)
+    fun pauseModelReadObserveration(block: () -> Unit)
+
+    /**
+     * Observe model reads during layout of [node], executed in [block].
+     */
+    fun observeLayoutModelReads(node: LayoutNode, block: () -> Unit)
+
+    /**
+     * Observe model reads during measure of [node], executed in [block].
+     */
+    fun observeMeasureModelReads(node: LayoutNode, block: () -> Unit)
+
+    /**
+     * Observe model reads during draw of [node], executed in [block].
+     */
+    fun observeDrawModelReads(node: RepaintBoundaryNode, block: () -> Unit)
 
     /**
      * Causes the [node] to draw into [canvas].
@@ -1039,7 +1034,16 @@ class LayoutNode : ComponentNode(), Measurable {
      * Measurable and Placeable type that has a position.
      */
     private abstract class LayoutNodeWrapper : Placeable(), Measurable {
+        protected open val wrapped: LayoutNodeWrapper? = null
         var position = Origin
+
+        private var dirtySize: Boolean = false
+        fun hasDirtySize(): Boolean = dirtySize || (wrapped?.hasDirtySize() ?: false)
+        override var size: IntPxSize = Unmeasured
+            protected set(value) {
+                if (field != value) dirtySize = true
+                field = value
+            }
 
         /**
          * Calculate and set the content position based on the given offset and any internal
@@ -1054,6 +1058,19 @@ class LayoutNode : ComponentNode(), Measurable {
         abstract fun layoutSize(innermostSize: IntPxSize): IntPxSize
 
         /**
+         * Places the modified child.
+         */
+        abstract fun place(position: IntPxPosition)
+
+        /**
+         * Places the modified child.
+         */
+        final override fun performPlace(position: IntPxPosition) {
+            place(position)
+            dirtySize = false
+        }
+
+        /**
          * Draws the content of the LayoutNode
          */
         abstract fun draw(canvas: Canvas, density: Density)
@@ -1063,14 +1080,13 @@ class LayoutNode : ComponentNode(), Measurable {
      * [LayoutNodeWrapper] with default implementations for methods.
      */
     private abstract class DelegatingLayoutNodeWrapper : LayoutNodeWrapper() {
-        abstract val wrapped: LayoutNodeWrapper
+        abstract override val wrapped: LayoutNodeWrapper
         override fun calculateContentPosition(offset: IntPxPosition) =
             wrapped.calculateContentPosition(position + offset)
         override fun layoutSize(innermostSize: IntPxSize) = wrapped.layoutSize(innermostSize)
         override fun draw(canvas: Canvas, density: Density) = wrapped.draw(canvas, density)
         override fun get(line: AlignmentLine): IntPx? = wrapped[line]
-        override val size: IntPxSize get() = wrapped.size
-        override fun performPlace(position: IntPxPosition) = wrapped.place(position)
+        override fun place(position: IntPxPosition) = wrapped.place(position)
         override fun measure(constraints: Constraints): Placeable {
             wrapped.measure(constraints)
             return this
@@ -1105,10 +1121,7 @@ class LayoutNode : ComponentNode(), Measurable {
         override fun maxIntrinsicHeight(width: IntPx): IntPx =
             measureBlocks.maxIntrinsicHeight(measureScope, layoutChildren, width)
 
-        override var size: IntPxSize = Unmeasured
-            private set
-
-        override fun performPlace(position: IntPxPosition) {
+        override fun place(position: IntPxPosition) {
             isPlaced = true
             this.position = position
             val oldContentPosition = contentPosition
@@ -1214,10 +1227,7 @@ class LayoutNode : ComponentNode(), Measurable {
             measureScope.maxIntrinsicHeightOf(wrapped, width)
         }
 
-        override var size: IntPxSize = Unmeasured
-            private set
-
-        override fun performPlace(position: IntPxPosition) {
+        override fun place(position: IntPxPosition) {
             this.position = position
             val placeable = measuredPlaceable ?: error("Placeable not measured")
             val relativePosition = with(layoutModifier) {
@@ -1261,7 +1271,11 @@ class LayoutNode : ComponentNode(), Measurable {
         private var density: Density? = null
         private var canvas: Canvas? = null
 
-        override fun performPlace(position: IntPxPosition) {
+        override var size: IntPxSize
+            get() = wrapped.size
+            set(_) = error("Cannot set the size of a draw modifier")
+
+        override fun place(position: IntPxPosition) {
             this.position = position
             wrapped.place(IntPxPosition.Origin)
         }
@@ -1322,15 +1336,11 @@ class LayoutNode : ComponentNode(), Measurable {
         layoutChildren.forEach { child ->
             child.affectsParentSize = false
         }
-        owner.onStartMeasure(this)
-        try {
-            this.constraints = constraints
-
+        this.constraints = constraints
+        owner.observeMeasureModelReads(this) {
             layoutNodeWrapper.measure(constraints)
-        } finally {
-            owner.onEndMeasure(this)
-            isMeasuring = false
         }
+        isMeasuring = false
         needsRemeasure = false
         needsRelayout = true
         return layoutNodeWrapper
@@ -1359,22 +1369,23 @@ class LayoutNode : ComponentNode(), Measurable {
     fun placeChildren() {
         if (needsRelayout) {
             val owner = requireOwner()
-            owner.onStartLayout(this)
-            layoutChildren.forEach { child ->
-                child.isPlaced = false
-                if (alignmentLinesRequired && child.dirtyAlignmentLines) child.needsRelayout = true
-                if (!child.alignmentLinesRequired) {
-                    child.alignmentLinesQueryOwner = alignmentLinesQueryOwner
+            owner.observeLayoutModelReads(this) {
+                layoutChildren.forEach { child ->
+                    child.isPlaced = false
+                    if (alignmentLinesRequired && child.dirtyAlignmentLines) child.needsRelayout =
+                        true
+                    if (!child.alignmentLinesRequired) {
+                        child.alignmentLinesQueryOwner = alignmentLinesQueryOwner
+                    }
+                    child.alignmentLinesQueriedSinceLastLayout = false
                 }
-                child.alignmentLinesQueriedSinceLastLayout = false
+                positionedDuringMeasurePass = parentLayoutNode?.isMeasuring ?: false ||
+                        parentLayoutNode?.positionedDuringMeasurePass ?: false
+                lastLayoutResult.placeChildren(Placeable.PlacementScope)
+                layoutChildren.forEach { child ->
+                    child.alignmentLinesRead = child.alignmentLinesQueriedSinceLastLayout
+                }
             }
-            positionedDuringMeasurePass = parentLayoutNode?.isMeasuring ?: false ||
-                    parentLayoutNode?.positionedDuringMeasurePass ?: false
-            lastLayoutResult.placeChildren(Placeable.PlacementScope)
-            layoutChildren.forEach { child ->
-                child.alignmentLinesRead = child.alignmentLinesQueriedSinceLastLayout
-            }
-            owner.onEndLayout(this)
             needsRelayout = false
 
             if (alignmentLinesRequired && dirtyAlignmentLines) {
@@ -1414,8 +1425,7 @@ class LayoutNode : ComponentNode(), Measurable {
     }
 
     internal fun handleLayoutResult(layoutResult: MeasureScope.LayoutResult) {
-        val oldSize = modifiedSize
-        val outerSize = layoutNodeWrapper.layoutSize(
+        layoutNodeWrapper.layoutSize(
             IntPxSize(layoutResult.width, layoutResult.height)
         )
 
@@ -1425,8 +1435,7 @@ class LayoutNode : ComponentNode(), Measurable {
         if (parent != null && parent.isMeasuring == true) {
             affectsParentSize = true
         }
-        if (oldSize != outerSize) {
-            // TODO this may also need to be updated when the modifier chain size changes
+        if (layoutNodeWrapper.hasDirtySize()) {
             owner?.onSizeChange(this@LayoutNode)
         }
         this.providedAlignmentLines.clear()
@@ -1445,11 +1454,8 @@ class LayoutNode : ComponentNode(), Measurable {
      * Execute your code within the [block] if you want some code to not be observed for the
      * model reads even if you are currently inside some observed scope like measuring.
      */
-    inline fun ignoreModelReads(crossinline block: () -> Unit) {
-        val owner = requireOwner()
-        owner.enableModelReadObserving(false)
-        block()
-        owner.enableModelReadObserving(true)
+    fun ignoreModelReads(block: () -> Unit) {
+        requireOwner().pauseModelReadObserveration(block)
     }
 
     internal fun dispatchOnPositionedCallbacks() {
