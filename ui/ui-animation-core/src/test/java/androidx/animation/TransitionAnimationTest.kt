@@ -28,20 +28,19 @@ class TransitionAnimationTest {
         val clock = ManualAnimationClock(0)
         val anim = TransitionAnimation(def1, clock)
         anim.toState(AnimState.B)
-        val physicsAnim = SpringAnimation<Float>()
-        var playTime = 0L
-        do {
-            // Increment the time stamp until the animation finishes
+        val physicsAnim = SpringAnimation()
+        for (playTime in 0L until physicsAnim.getDurationMillis(0f, 1f, 0f) step 20L) {
             clock.clockTimeMillis = playTime
             assertEquals(anim[prop1],
-                physicsAnim.getValue(playTime, 0f, 1f, 0f, ::lerp),
+                physicsAnim.getValue(playTime, 0f, 1f, 0f),
                 epsilon)
-
+        }
+        for (playTime in 0L until physicsAnim.getDurationMillis(100f, -100f, 0f) step 20L) {
+            clock.clockTimeMillis = playTime
             assertEquals(anim[prop2],
-                physicsAnim.getValue(playTime, 100f, -100f, 0f, ::lerp),
+                physicsAnim.getValue(playTime, 100f, -100f, 0f),
                 epsilon)
-            playTime += 20L
-        } while (anim.isRunning)
+        }
     }
 
     @Test

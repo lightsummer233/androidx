@@ -30,8 +30,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
 import androidx.camera.camera2.impl.Camera2ImplConfig;
-import androidx.camera.core.Config;
 import androidx.camera.core.ExtendableBuilder;
+import androidx.camera.core.impl.Config;
 
 /** Utilities related to interoperability with the {@link android.hardware.camera2} APIs. */
 @ExperimentalCamera2Interop
@@ -58,6 +58,9 @@ public final class Camera2Interop {
         /**
          * Sets a {@link CaptureRequest.Key} and Value on the configuration.
          *
+         * <p>The value will override any value set by CameraX internally with the risk of
+         * interfering with some CameraX CameraControl APIs as well as 3A behavior.
+         *
          * @param key      The {@link CaptureRequest.Key} which will be set.
          * @param value    The value for the key.
          * @param <ValueT> The type of the value.
@@ -68,7 +71,8 @@ public final class Camera2Interop {
                 @NonNull CaptureRequest.Key<ValueT> key, @NonNull ValueT value) {
             // Reify the type so we can obtain the class
             Config.Option<Object> opt = Camera2ImplConfig.createCaptureRequestOption(key);
-            mBaseBuilder.getMutableConfig().insertOption(opt, value);
+            mBaseBuilder.getMutableConfig().insertOption(opt,
+                    Config.OptionPriority.ALWAYS_OVERRIDE, value);
             return this;
         }
 
@@ -77,6 +81,9 @@ public final class Camera2Interop {
          *
          * <p>See {@link CameraDevice} for valid template types. For example, {@link
          * CameraDevice#TEMPLATE_PREVIEW}.
+         *
+         * <p>Only used by {@link androidx.camera.core.ImageCapture} to set the template type
+         * used. For all other {@link androidx.camera.core.UseCase} this value is ignored.
          *
          * @param templateType The template type to set.
          * @return The current Extender.

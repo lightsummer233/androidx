@@ -16,48 +16,101 @@
 
 package androidx.paging
 
+import androidx.paging.RemoteMediator.InitializeAction.LAUNCH_INITIAL_REFRESH
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.ConflatedBroadcastChannel
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.scan
 
-@ExperimentalCoroutinesApi
-@FlowPreview
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class PageFetcher<Key : Any, Value : Any>(
-    private val pagedSourceFactory: PagedSourceFactory<Key, Value>,
+    private val pagingSourceFactory: () -> PagingSource<Key, Value>,
     private val initialKey: Key?,
-    private val config: PagedList.Config
+    private val config: PagingConfig,
+    @OptIn(ExperimentalPagingApi::class)
+    remoteMediator: RemoteMediator<Key, Value>? = null
 ) {
-    // NOTE: This channel is conflated, which means it has a buffer size of 1, and will always
-    // broadcast the latest value received.
-    private var refreshChannel = ConflatedBroadcastChannel<Unit>()
+    private val remoteMediatorAccessor = remoteMediator?.let { RemoteMediatorAccessor(it) }
+
+    /**
+     * Channel of refresh signals that would trigger a new instance of [PageFetcherSnapshot].
+     * Signals sent to this channel should be `true` if a remote REFRESH load should be triggered,
+     * `false` otherwise.
+     *
+     * NOTE: This channel is conflated, which means it has a buffer size of 1, and will always
+     *  broadcast the latest value received.
+     */
+    private val refreshChannel = ConflatedBroadcastChannel<Boolean>()
+
+    private val retryChannel = ConflatedBroadcastChannel<Unit>()
 
     // The object built by paging builder can maintain the scope so that on rotation we don't stop
     // the paging.
-    val flow = refreshChannel
-        .asFlow()
-        .onStart {
-            emit(Unit)
-        }.scan(null) { previousGeneration: Pager<Key, Value>?, _ ->
-            // TODO: Call pagedSource.invalidate on previous pagedSource
-            val pagedSource = pagedSourceFactory()
-            val initialKey = when (previousGeneration) {
-                null -> initialKey
-                else -> when (val info = previousGeneration.refreshKeyInfo()) {
-                    null -> previousGeneration.initialKey
-                    else -> pagedSource.getRefreshKeyFromPage(info.indexInPage, info.page)
-                }
+    val flow: Flow<PagingData<Value>> = channelFlow {
+        refreshChannel.asFlow()
+            .onStart {
+                @OptIn(ExperimentalPagingApi::class)
+                emit(remoteMediatorAccessor?.initialize() == LAUNCH_INITIAL_REFRESH)
             }
-            Pager(initialKey, pagedSource, config)
-        }
-        .filterNotNull()
-        .mapLatest { generation -> PagedData(generation.create(), generation::addHint) }
+            .scan(null) { previousGeneration: PageFetcherSnapshot<Key, Value>?,
+                          triggerRemoteRefresh ->
+                val pagingSource = pagingSourceFactory()
+                @OptIn(ExperimentalPagingApi::class)
+                val initialKey = previousGeneration?.refreshKeyInfo()
+                    ?.let { pagingSource.getRefreshKey(it) }
+                    ?: initialKey
+
+                // Hook up refresh signals from DataSource / PagingSource.
+                pagingSource.registerInvalidatedCallback(::invalidate)
+                previousGeneration?.pagingSource?.unregisterInvalidatedCallback(::invalidate)
+                previousGeneration?.pagingSource?.invalidate() // Note: Invalidate is idempotent.
+                previousGeneration?.close()
+
+                PageFetcherSnapshot(
+                    initialKey = initialKey,
+                    pagingSource = pagingSource,
+                    config = config,
+                    retryFlow = retryChannel.asFlow(),
+                    // Only trigger remote refresh on refresh signals that do not originate from
+                    // initialization or PagingSource invalidation.
+                    triggerRemoteRefresh = triggerRemoteRefresh,
+                    remoteMediatorAccessor = remoteMediatorAccessor,
+                    invalidate = this@PageFetcher::refresh
+                )
+            }
+            .filterNotNull()
+            .mapLatest { generation ->
+                PagingData(generation.pageEventFlow, PagerUiReceiver(generation, retryChannel))
+            }
+            .collect { send(it) }
+    }
 
     fun refresh() {
-        refreshChannel.offer(Unit)
+        refreshChannel.offer(true)
+    }
+
+    private fun invalidate() {
+        refreshChannel.offer(false)
+    }
+
+    inner class PagerUiReceiver<Key : Any, Value : Any> constructor(
+        private val pageFetcherSnapshot: PageFetcherSnapshot<Key, Value>,
+        private val retryChannel: SendChannel<Unit>
+    ) : UiReceiver {
+        override fun addHint(hint: ViewportHint) = pageFetcherSnapshot.addHint(hint)
+
+        override fun retry() {
+            retryChannel.offer(Unit)
+        }
+
+        override fun refresh() = this@PageFetcher.refresh()
     }
 }

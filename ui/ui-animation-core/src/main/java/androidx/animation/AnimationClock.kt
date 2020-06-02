@@ -16,37 +16,92 @@
 
 package androidx.animation
 
+import android.os.Handler
+import android.os.Looper
 import android.view.Choreographer
+import androidx.annotation.CallSuper
+import androidx.annotation.RestrictTo
+import org.jetbrains.annotations.TestOnly
+import java.util.concurrent.CountDownLatch
+
+/** @suppress */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+var rootAnimationClockFactory: () -> AnimationClockObservable = { DefaultAnimationClock() }
+    @TestOnly
+    set
 
 /**
  * Default Choreographer based clock that pushes a new frame to all subscribers on each
- * Choreographer tick, until all subscribers have unsubscribed.
+ * Choreographer tick, until all subscribers have unsubscribed. An instance of this clock will be
+ * provided through [AnimationClockAmbient][androidx.ui.core.AnimationClockAmbient] at the root
+ * of the composition tree.
+ *
+ * If initialized from any other thread but the main thread, part of the initialization is done
+ * synchronously on the main thread. If this poses a problem, consider initializing this clock on
+ * the main thread itself.
  */
 class DefaultAnimationClock : BaseAnimationClock() {
+
+    private val mainChoreographer: Choreographer
+
+    init {
+        /**
+         * If not initializing on the main thread, a message will be posted on the main thread to
+         * fetch the Choreographer, and initialization blocks until that fetch is completed.
+         */
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            mainChoreographer = Choreographer.getInstance()
+        } else {
+            val latch = CountDownLatch(1)
+            var choreographer: Choreographer? = null
+            Handler(Looper.getMainLooper()).postAtFrontOfQueue {
+                try {
+                    choreographer = Choreographer.getInstance()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await()
+            mainChoreographer = choreographer!!
+        }
+    }
+
+    @Volatile
+    private var subscribedToChoreographer = false
+
     private val frameCallback = Choreographer.FrameCallback {
         dispatchTime(it / 1000000)
     }
 
     override fun subscribe(observer: AnimationClockObserver) {
-        // TODO: Support subscription from non-UI thread
-        if (observers.isEmpty()) {
-            Choreographer.getInstance().postFrameCallback(frameCallback)
+        if (!subscribedToChoreographer) {
+            mainChoreographer.postFrameCallback(frameCallback)
+            subscribedToChoreographer = true
         }
         super.subscribe(observer)
     }
 
     override fun dispatchTime(frameTimeMillis: Long) {
         super.dispatchTime(frameTimeMillis)
-        if (observers.isNotEmpty()) {
-            Choreographer.getInstance().postFrameCallback(frameCallback)
+        subscribedToChoreographer = if (hasObservers()) {
+            mainChoreographer.postFrameCallback(frameCallback)
+            true
+        } else {
+            false
         }
     }
 }
 
 /**
  * A custom clock whose frame time can be manually updated via mutating [clockTimeMillis].
+ * Observers will be called immediately with the current time when they are subscribed. Use
+ * [dispatchOnSubscribe] = false to wait for the next tick instead, which can be useful if the
+ * current time might be outdated.
  */
-class ManualAnimationClock(initTimeMillis: Long) : BaseAnimationClock() {
+class ManualAnimationClock(
+    initTimeMillis: Long,
+    private val dispatchOnSubscribe: Boolean = true
+) : BaseAnimationClock() {
     /**
      * Clock time in milliseconds. When [clockTimeMillis] is updated, the [ManualAnimationClock]
      * notifies all its observers (i.e. animations) the new clock time. The animations will
@@ -59,10 +114,17 @@ class ManualAnimationClock(initTimeMillis: Long) : BaseAnimationClock() {
             dispatchTime(value)
         }
 
+    /**
+     * Whether or not there are [AnimationClockObserver]s observing this clock.
+     */
+    val hasObservers: Boolean get() = hasObservers()
+
     override fun subscribe(observer: AnimationClockObserver) {
         super.subscribe(observer)
-        // Immediately push the current frame time to the new subscriber
-        observer.onAnimationFrame(clockTimeMillis)
+        if (dispatchOnSubscribe) {
+            // Immediately push the current frame time to the new subscriber
+            observer.onAnimationFrame(clockTimeMillis)
+        }
     }
 }
 
@@ -71,36 +133,92 @@ class ManualAnimationClock(initTimeMillis: Long) : BaseAnimationClock() {
  * unsubscribing logic that would be common for all custom animation clocks.
  */
 sealed class BaseAnimationClock : AnimationClockObservable {
-    // By allowing this observers list to be mutated during iteration, it means sequential animation
-    // will see an animation end and the subsequent animation start in the same frame. This is a
-    // desirable outcome. Does it have any side effects?
-    internal val observers: MutableList<AnimationClockObserver> = mutableListOf()
-    private val toBeRemoved: MutableList<AnimationClockObserver> = mutableListOf()
+    // Using LinkedHashSet to increase removal performance
+    private val observers: MutableSet<AnimationClockObserver> = LinkedHashSet()
 
+    private val pendingActions: MutableList<Int> = mutableListOf()
+    private val pendingObservers: MutableList<AnimationClockObserver> = mutableListOf()
+
+    private fun addToPendingActions(action: Int, observer: AnimationClockObserver) =
+        synchronized(pendingActions) {
+            pendingActions.add(action) && pendingObservers.add(observer)
+        }
+
+    private fun pendingActionsIsNotEmpty(): Boolean =
+        synchronized(pendingActions) {
+            pendingActions.isNotEmpty()
+        }
+
+    private inline fun forEachObserver(crossinline action: (AnimationClockObserver) -> Unit) =
+        synchronized(observers) {
+            observers.forEach(action)
+        }
+
+    /**
+     * Subscribes [observer] to this clock. Duplicate subscriptions will be ignored.
+     */
     override fun subscribe(observer: AnimationClockObserver) {
-        // TODO: Support subscription from non-UI thread
-        observers.add(observer)
+        addToPendingActions(AddAction, observer)
     }
 
     override fun unsubscribe(observer: AnimationClockObserver) {
-        // TODO: Support removing subscription from non-UI thread
-        toBeRemoved.add(observer)
+        addToPendingActions(RemoveAction, observer)
     }
 
+    @CallSuper
     internal open fun dispatchTime(frameTimeMillis: Long) {
-        reset()
-        // Start dispatching to observers the new frame time
-        for (observer in observers) {
-            observer.onAnimationFrame(frameTimeMillis)
+        processPendingActions()
+
+        forEachObserver {
+            it.onAnimationFrame(frameTimeMillis)
         }
-        reset()
+
+        while (pendingActionsIsNotEmpty()) {
+            processPendingActions().forEach {
+                it.onAnimationFrame(frameTimeMillis)
+            }
+        }
     }
 
-    private fun reset() {
-        // Remove the first occurrence of the removed items in observers list
-        toBeRemoved.forEach {
-            observers.remove(it)
+    internal fun hasObservers(): Boolean {
+        synchronized(observers) {
+            // Start with processing pending actions: it might remove the last observers
+            processPendingActions()
+            return observers.isNotEmpty()
         }
-        toBeRemoved.clear()
+    }
+
+    private fun processPendingActions(): Set<AnimationClockObserver> {
+        synchronized(observers) {
+            synchronized(pendingActions) {
+                if (pendingActions.isEmpty()) {
+                    return emptySet()
+                }
+                val additions = LinkedHashSet<AnimationClockObserver>()
+                pendingActions.forEachIndexed { i, action ->
+                    when (action) {
+                        AddAction -> {
+                            // This check ensures that we only have one instance of the observer in
+                            // the callbacks at any given time.
+                            if (observers.add(pendingObservers[i])) {
+                                additions.add(pendingObservers[i])
+                            }
+                        }
+                        RemoveAction -> {
+                            observers.remove(pendingObservers[i])
+                            additions.remove(pendingObservers[i])
+                        }
+                    }
+                }
+                pendingActions.clear()
+                pendingObservers.clear()
+                return additions
+            }
+        }
+    }
+
+    private companion object {
+        private const val AddAction = 1
+        private const val RemoveAction = 2
     }
 }

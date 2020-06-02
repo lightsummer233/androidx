@@ -23,10 +23,17 @@ import com.android.tools.lint.detector.api.CURRENT_API
 import com.android.tools.lint.detector.api.Issue
 
 class WorkManagerIssueRegistry : IssueRegistry() {
+    override val api = CURRENT_API
     override val minApi: Int = CURRENT_API
     override val issues: List<Issue> = listOf(
         BadConfigurationProviderIssueDetector.ISSUE,
+        IdleBatteryChargingConstraintsDetector.ISSUE,
+        InvalidPeriodicWorkRequestIntervalDetector.ISSUE,
         PeriodicEnqueueIssueDetector.ISSUE,
-        RemoveWorkManagerInitializerDetector.ISSUE
+        RemoveWorkManagerInitializerDetector.ISSUE,
+        RxWorkerSetProgressDetector.ISSUE,
+        SpecifyForegroundServiceTypeIssueDetector.ISSUE,
+        SpecifyJobSchedulerIdRangeIssueDetector.ISSUE,
+        WorkerHasPublicModifierDetector.ISSUE
     )
 }

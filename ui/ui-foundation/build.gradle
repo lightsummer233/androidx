@@ -38,10 +38,11 @@ dependencies {
     api project(":compose:compose-runtime")
     api project(":ui:ui-core")
     api project(":ui:ui-animation")
-    implementation project(':ui:ui-framework')
     implementation project(':ui:ui-layout')
-    implementation project(':ui:ui-platform')
+    api project(":ui:ui-saved-instance-state")
+    implementation project(':ui:ui-text-core')
     implementation project(':ui:ui-text')
+    implementation project(':ui:ui-util')
 
     testImplementation(ANDROIDX_TEST_RULES)
     testImplementation(ANDROIDX_TEST_RUNNER)
@@ -74,5 +75,6 @@ androidx {
 tasks.withType(KotlinCompile).configureEach {
     kotlinOptions {
         useIR = true
+        freeCompilerArgs += ["-XXLanguage:+InlineClasses"]
     }
 }

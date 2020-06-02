@@ -18,22 +18,25 @@ package androidx.build.metalava
 
 import androidx.build.checkapi.ApiLocation
 import androidx.build.java.JavaCompileInputs
-import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.file.FileCollection
 import org.gradle.api.provider.ListProperty
-import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.process.ExecOperations
 import org.gradle.workers.WorkAction
-import org.gradle.workers.WorkerExecutor
 import org.gradle.workers.WorkParameters
+import org.gradle.workers.WorkerExecutor
 import java.io.File
 import javax.inject.Inject
 
 // MetalavaRunner stores common configuration for executing Metalava
 
-fun runMetalavaWithArgs(metalavaJar: File, args: List<String>, workerExecutor: WorkerExecutor) {
+fun runMetalavaWithArgs(
+    metalavaConfiguration: Configuration,
+    args: List<String>,
+    workerExecutor: WorkerExecutor
+) {
     val allArgs = listOf(
         "--no-banner",
         "--hide",
@@ -43,13 +46,13 @@ fun runMetalavaWithArgs(metalavaJar: File, args: List<String>, workerExecutor: W
     val workQueue = workerExecutor.noIsolation()
     workQueue.submit(MetalavaWorkAction::class.java) { parameters ->
         parameters.getArgs().set(allArgs)
-        parameters.getMetalavaJar().set(metalavaJar)
+        parameters.getMetalavaClasspath().set(metalavaConfiguration.files)
     }
 }
 
 interface MetalavaParams : WorkParameters {
     fun getArgs(): ListProperty<String>
-    fun getMetalavaJar(): Property<File>
+    fun getMetalavaClasspath(): SetProperty<File>
 }
 
 abstract class MetalavaWorkAction @Inject constructor (
@@ -58,7 +61,7 @@ abstract class MetalavaWorkAction @Inject constructor (
 
     override fun execute() {
         val allArgs = getParameters().getArgs().get()
-        val metalavaJar = getParameters().getMetalavaJar().get()
+        val metalavaJar = getParameters().getMetalavaClasspath().get()
 
         execOperations.javaexec {
             it.classpath(metalavaJar)
@@ -68,13 +71,9 @@ abstract class MetalavaWorkAction @Inject constructor (
     }
 }
 
-fun Project.getMetalavaJar(): File {
-    return getMetalavaConfiguration().resolvedConfiguration.files.iterator().next()
-}
-
 fun Project.getMetalavaConfiguration(): Configuration {
     return configurations.findByName("metalava") ?: configurations.create("metalava") {
-        val dependency = dependencies.create("com.android:metalava:1.3.0:shadow@jar")
+        val dependency = dependencies.create("com.android:metalava:1.3.0")
         it.dependencies.add(dependency)
     }
 }
@@ -109,15 +108,14 @@ val API_LINT_ARGS: List<String> = listOf(
         "StartWithLower", // b/135710527
 
         // The list of checks that are API lint warnings and are yet to be enabled
-        "TopLevelBuilder",
-        "BuilderSetStyle",
         "ExecutorRegistration",
         "NotCloseable",
-        "UseIcu",
-        "NoByteOrShort",
-        "CommonArgsFirst",
         "SamShouldBeLast",
-        "MissingJvmStatic",
+        "MissingJvmstatic",
+        "CallbackMethodName",
+        "GetterOnBuilder",
+        "StaticFinalBuilder",
+        "MissingGetterMatchingBuilder",
 
         // We should only treat these as warnings
         "IntentBuilderName",
@@ -127,7 +125,9 @@ val API_LINT_ARGS: List<String> = listOf(
     "--error",
     listOf(
         "MinMaxConstant",
-        "MissingBuild",
+        "TopLevelBuilder",
+        "BuilderSetStyle",
+        "MissingBuildMethod",
         "SetterReturnsThis",
         "OverlappingConstants",
         "IllegalStateException",
@@ -135,13 +135,17 @@ val API_LINT_ARGS: List<String> = listOf(
         "StreamFiles",
         "AbstractInner",
         "ArrayReturn",
-        "MethodNameTense"
+        "MethodNameTense",
+        "UseIcu",
+        "NoByteOrShort",
+        "CommonArgsFirst"
     ).joinToString()
 )
 
 sealed class GenerateApiMode {
     object PublicApi : GenerateApiMode()
-    object RestrictedApi : GenerateApiMode()
+    object AllRestrictedApis : GenerateApiMode()
+    object RestrictToLibraryGroupPrefixApis : GenerateApiMode()
     object ExperimentalApi : GenerateApiMode()
 }
 
@@ -155,22 +159,28 @@ fun Project.generateApi(
     files: JavaCompileInputs,
     apiLocation: ApiLocation,
     apiLintMode: ApiLintMode,
-    includeRestrictedApis: Boolean,
-    workerExecutor: WorkerExecutor
+    includeRestrictToLibraryGroupApis: Boolean,
+    workerExecutor: WorkerExecutor,
+    pathToManifest: String? = null
 ) {
     generateApi(files.bootClasspath, files.dependencyClasspath, files.sourcePaths.files,
-        apiLocation.publicApiFile, GenerateApiMode.PublicApi, apiLintMode, workerExecutor)
+        apiLocation.publicApiFile, GenerateApiMode.PublicApi, apiLintMode, workerExecutor,
+        pathToManifest)
     generateApi(files.bootClasspath, files.dependencyClasspath, files.sourcePaths.files,
         apiLocation.experimentalApiFile, GenerateApiMode.ExperimentalApi, apiLintMode,
-        workerExecutor)
-    if (includeRestrictedApis) {
-        generateApi(files.bootClasspath, files.dependencyClasspath, files.sourcePaths.files,
-            apiLocation.restrictedApiFile, GenerateApiMode.RestrictedApi, ApiLintMode.Skip,
-            workerExecutor)
+        workerExecutor, pathToManifest)
+
+    val restrictedAPIMode = if (includeRestrictToLibraryGroupApis) {
+        GenerateApiMode.AllRestrictedApis
+    } else {
+        GenerateApiMode.RestrictToLibraryGroupPrefixApis
     }
+    generateApi(files.bootClasspath, files.dependencyClasspath, files.sourcePaths.files,
+        apiLocation.restrictedApiFile, restrictedAPIMode, ApiLintMode.Skip,
+        workerExecutor)
 }
 
-// Generates the specified api file
+// Gets arguments for generating the specified api file
 fun Project.generateApi(
     bootClasspath: Collection<File>,
     dependencyClasspath: FileCollection,
@@ -178,8 +188,24 @@ fun Project.generateApi(
     outputFile: File,
     generateApiMode: GenerateApiMode,
     apiLintMode: ApiLintMode,
-    workerExecutor: WorkerExecutor
+    workerExecutor: WorkerExecutor,
+    pathToManifest: String? = null
 ) {
+    val args = getGenerateApiArgs(bootClasspath, dependencyClasspath, sourcePaths, outputFile,
+        generateApiMode, apiLintMode, pathToManifest)
+    runMetalavaWithArgs(getMetalavaConfiguration(), args, workerExecutor)
+}
+
+// Generates the specified api file
+fun Project.getGenerateApiArgs(
+    bootClasspath: Collection<File>,
+    dependencyClasspath: FileCollection,
+    sourcePaths: Collection<File>,
+    outputFile: File?,
+    generateApiMode: GenerateApiMode,
+    apiLintMode: ApiLintMode,
+    pathToManifest: String? = null
+): List<String> {
     // generate public API txt
     val args = mutableListOf(
         "--classpath",
@@ -188,24 +214,45 @@ fun Project.generateApi(
         "--source-path",
         sourcePaths.filter { it.exists() }.joinToString(File.pathSeparator),
 
-        "--api",
-        outputFile.toString(),
-
         "--format=v3",
         "--output-kotlin-nulls=yes"
     )
 
+    pathToManifest?.let {
+        args += listOf("--manifest", pathToManifest)
+    }
+
+    if (outputFile != null) {
+        args += listOf("--api", outputFile.toString())
+    }
+
     when (generateApiMode) {
         is GenerateApiMode.PublicApi -> {
             args += HIDE_EXPERIMENTAL_ARGS
+            args += listOf(
+                "--hide-annotation", "androidx.annotation.RestrictTo"
+            )
+            args += listOf("--show-unannotated")
         }
-        is GenerateApiMode.RestrictedApi -> {
+        is GenerateApiMode.AllRestrictedApis, GenerateApiMode.RestrictToLibraryGroupPrefixApis -> {
             // Show restricted APIs despite @hide.
             args += listOf(
-                "--show-annotation", "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)",
-                "--show-annotation", "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX)",
+                "--show-annotation",
+                "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope." +
+                    "LIBRARY_GROUP_PREFIX)",
+                "--show-annotation",
+                "kotlin.PublishedApi",
                 "--show-unannotated"
             )
+            if (generateApiMode is GenerateApiMode.AllRestrictedApis) {
+                args += listOf("--show-annotation",
+                "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope." +
+                    "LIBRARY_GROUP)")
+            } else {
+                args += listOf("--hide-annotation",
+                "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope." +
+                    "LIBRARY_GROUP)")
+            }
             args += HIDE_EXPERIMENTAL_ARGS
         }
         is GenerateApiMode.ExperimentalApi -> {
@@ -240,5 +287,5 @@ fun Project.generateApi(
         }
     }
 
-    runMetalavaWithArgs(getMetalavaJar(), args, workerExecutor)
+    return args
 }

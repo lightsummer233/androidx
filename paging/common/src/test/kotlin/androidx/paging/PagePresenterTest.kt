@@ -16,13 +16,16 @@
 
 package androidx.paging
 
-import androidx.paging.PagedSource.LoadResult.Page.Companion.COUNT_UNDEFINED
+import androidx.paging.LoadState.NotLoading
+import androidx.paging.LoadType.APPEND
+import androidx.paging.LoadType.PREPEND
+import androidx.paging.LoadType.REFRESH
+import androidx.paging.PagingSource.LoadResult.Page.Companion.COUNT_UNDEFINED
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
 import kotlin.test.fail
 
 @Suppress("TestFunctionName")
@@ -38,11 +41,12 @@ internal fun <T : Any> PagePresenter(
                 originalPageOffset = index - indexOfInitialPage,
                 data = list,
                 originalPageSize = list.size,
-                originalIndices = null)
+                originalIndices = null
+            )
         },
-
-        placeholdersStart = leadingNullCount,
-        placeholdersEnd = trailingNullCount
+        placeholdersBefore = leadingNullCount,
+        placeholdersAfter = trailingNullCount,
+        combinedLoadStates = CombinedLoadStates.IDLE_SOURCE
     )
 )
 
@@ -50,7 +54,7 @@ internal fun <T : Any> PagePresenter<T>.insertPage(
     isPrepend: Boolean,
     page: List<T>,
     placeholdersRemaining: Int,
-    callback: PagedList.Callback
+    callback: PresenterCallback
 ) = processEvent(
     adjacentInsertEvent(
         isPrepend = isPrepend,
@@ -65,10 +69,10 @@ internal fun <T : Any> PagePresenter<T>.dropPages(
     isPrepend: Boolean,
     pagesToDrop: Int,
     placeholdersRemaining: Int,
-    callback: PagedList.Callback
+    callback: PresenterCallback
 ) = processEvent(
     PageEvent.Drop(
-        loadType = if (isPrepend) LoadType.START else LoadType.END,
+        loadType = if (isPrepend) PREPEND else APPEND,
         count = pagesToDrop,
         placeholdersRemaining = placeholdersRemaining
     ),
@@ -80,35 +84,12 @@ internal fun <T : Any> PagePresenter<T>.asList() = List(size) { get(it) }
 @Suppress("SameParameterValue")
 @RunWith(JUnit4::class)
 class PagePresenterTest {
-    @Test
-    fun copy() {
-        val original = PagePresenter(
-            pages = mutableListOf(listOf('a', 'b', 'c')),
-            leadingNullCount = 2,
-            trailingNullCount = 2,
-            indexOfInitialPage = 0
-        )
-        val copy = original.copy()
-        val expected = original.asList()
-        assertEquals(expected, copy.asList())
-
-        original.insertPage(
-            isPrepend = false,
-            page = listOf('d', 'e'),
-            placeholdersRemaining = 0,
-            callback = CallbackCapture() // ignored
-        )
-
-        assertEquals(expected, copy.asList())
-        assertNotEquals(expected, original.asList())
-    }
-
     private fun verifyAppend(
         initialItems: Int,
         initialNulls: Int,
         newItems: Int,
         newNulls: Int = COUNT_UNDEFINED,
-        events: List<CallbackEvent>
+        events: List<PresenterEvent>
     ) {
         val data = PagePresenter(
             pages = mutableListOf(List(initialItems) { 'a' + it }),
@@ -117,7 +98,7 @@ class PagePresenterTest {
             indexOfInitialPage = 0
         )
 
-        val callback = CallbackCapture()
+        val callback = PresenterCallbackCapture()
         val page: List<Char> = List(newItems) { 'a' + it + initialItems }
         data.insertPage(
             isPrepend = false,
@@ -137,7 +118,7 @@ class PagePresenterTest {
         assertEquals(expectedData, data.asList())
 
         // ... then assert events
-        assertEquals(events, callback.getAllAndClear())
+        assertEquals(events + IDLE_EVENTS, callback.getAllAndClear())
     }
 
     private fun verifyPrepend(
@@ -145,7 +126,7 @@ class PagePresenterTest {
         initialNulls: Int,
         newItems: Int,
         newNulls: Int,
-        events: List<CallbackEvent>
+        events: List<PresenterEvent>
     ) {
         val data = PagePresenter(
             pages = mutableListOf(List(initialItems) { 'z' + it - initialItems - 1 }),
@@ -155,7 +136,7 @@ class PagePresenterTest {
         )
 
         val endItemCount = newItems + initialItems
-        val callback = CallbackCapture()
+        val callback = PresenterCallbackCapture()
         data.insertPage(
             isPrepend = true,
             page = List(newItems) { 'z' + it - endItemCount - 1 },
@@ -174,7 +155,7 @@ class PagePresenterTest {
         assertEquals(expectedData, data.asList())
 
         // ... then assert events
-        assertEquals(events, callback.getAllAndClear())
+        assertEquals(events + IDLE_EVENTS, callback.getAllAndClear())
     }
 
     private fun verifyPrependAppend(
@@ -182,8 +163,8 @@ class PagePresenterTest {
         initialNulls: Int,
         newItems: Int,
         newNulls: Int,
-        prependEvents: List<CallbackEvent>,
-        appendEvents: List<CallbackEvent>
+        prependEvents: List<PresenterEvent>,
+        appendEvents: List<PresenterEvent>
     ) {
         verifyPrepend(initialItems, initialNulls, newItems, newNulls, prependEvents)
         verifyAppend(initialItems, initialNulls, newItems, newNulls, appendEvents)
@@ -311,7 +292,7 @@ class PagePresenterTest {
         initialNulls: Int = 0,
         newNulls: Int,
         pagesToDrop: Int,
-        events: List<CallbackEvent>
+        events: List<PresenterEvent>
     ) {
         if (initialPages.size < 2) {
             fail("require at least 2 pages")
@@ -326,10 +307,13 @@ class PagePresenterTest {
 
         assertEquals(initialPages.flatten() + List<Char?>(initialNulls) { null }, data.asList())
 
-        val callback = CallbackCapture()
+        val callback = PresenterCallbackCapture()
         data.dropPages(false, pagesToDrop, newNulls, callback)
 
-        assertEquals(events, callback.getAllAndClear())
+        assertEquals(
+            events + listOf(StateEvent(APPEND, false, NotLoading.Idle)),
+            callback.getAllAndClear()
+        )
 
         // assert final list state
         val finalData = initialPages.subList(0, initialPages.size - pagesToDrop).flatten()
@@ -341,7 +325,7 @@ class PagePresenterTest {
         initialNulls: Int = 0,
         newNulls: Int,
         pagesToDrop: Int,
-        events: List<CallbackEvent>
+        events: List<PresenterEvent>
     ) {
         if (initialPages.size < 2) {
             fail("require at least 2 pages")
@@ -359,10 +343,13 @@ class PagePresenterTest {
             data.asList()
         )
 
-        val callback = CallbackCapture()
+        val callback = PresenterCallbackCapture()
         data.dropPages(true, pagesToDrop, newNulls, callback)
 
-        assertEquals(events, callback.getAllAndClear())
+        assertEvents(
+            events + listOf(StateEvent(PREPEND, false, NotLoading.Idle)),
+            callback.getAllAndClear()
+        )
 
         // assert final list state
         val finalData = initialPages.take(initialPages.size - pagesToDrop).reversed().flatten()
@@ -374,8 +361,8 @@ class PagePresenterTest {
         initialNulls: Int = 0,
         newNulls: Int,
         pagesToDrop: Int,
-        startEvents: List<CallbackEvent>,
-        endEvents: List<CallbackEvent>
+        startEvents: List<PresenterEvent>,
+        endEvents: List<PresenterEvent>
     ) {
         verifyDropStart(initialPages, initialNulls, newNulls, pagesToDrop, startEvents)
         verifyDropEnd(initialPages, initialNulls, newNulls, pagesToDrop, endEvents)
@@ -562,5 +549,13 @@ class PagePresenterTest {
         assertEquals(ViewportHint(1, 0), pagePresenter.loadAround(4))
         assertEquals(ViewportHint(1, 1), pagePresenter.loadAround(5))
         assertEquals(ViewportHint(1, 2), pagePresenter.loadAround(6))
+    }
+
+    companion object {
+        val IDLE_EVENTS = listOf<PresenterEvent>(
+            StateEvent(REFRESH, false, NotLoading.Idle),
+            StateEvent(PREPEND, false, NotLoading.Idle),
+            StateEvent(APPEND, false, NotLoading.Idle)
+        )
     }
 }

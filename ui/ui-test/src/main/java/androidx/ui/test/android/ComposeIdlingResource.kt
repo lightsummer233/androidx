@@ -16,9 +16,16 @@
 
 package androidx.ui.test.android
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.Recomposer
+import androidx.compose.frames.currentFrame
+import androidx.compose.frames.inFrame
 import androidx.test.espresso.IdlingRegistry
 import androidx.test.espresso.IdlingResource
+import androidx.ui.test.TestAnimationClock
+import androidx.ui.test.runOnUiThread
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Register compose's idling check to Espresso.
@@ -30,13 +37,29 @@ import androidx.test.espresso.IdlingResource
  */
 fun registerComposeWithEspresso() {
     ComposeIdlingResource.registerSelfIntoEspresso()
+    FirstDrawIdlingResource.registerSelfIntoEspresso()
 }
 
 /**
  * Unregisters resource registered as part of [registerComposeWithEspresso].
  */
 fun unregisterComposeFromEspresso() {
-    ComposeIdlingResource.unRegisterSelfFromEspresso()
+    ComposeIdlingResource.unregisterSelfFromEspresso()
+    FirstDrawIdlingResource.unregisterSelfFromEspresso()
+}
+
+/**
+ * Registers the given [clock] so Espresso can await the animations subscribed to that clock.
+ */
+fun registerTestClock(clock: TestAnimationClock) {
+    ComposeIdlingResource.registerTestClock(clock)
+}
+
+/**
+ * Unregisters the [clock] that was registered with [registerTestClock].
+ */
+fun unregisterTestClock(clock: TestAnimationClock) {
+    ComposeIdlingResource.unregisterTestClock(clock)
 }
 
 /**
@@ -47,25 +70,100 @@ fun unregisterComposeFromEspresso() {
  * [AndroidComposeTestRule]. If you for some reasons want to only use Espresso but still have it
  * wait for Compose being idle you can register this yourself via [registerSelfIntoEspresso].
  */
-internal object ComposeIdlingResource : IdlingResource {
+internal object ComposeIdlingResource : BaseIdlingResource() {
 
     override fun getName(): String = "ComposeIdlingResource"
 
-    private var callback: IdlingResource.ResourceCallback? = null
+    private var isIdleCheckScheduled = false
 
-    private var isRegistered = false
+    private val clocks = mutableSetOf<TestAnimationClock>()
 
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * Returns whether or not Compose is idle, without starting to poll if it is not.
+     */
+    fun isIdle(): Boolean {
+        return runOnUiThread {
+            !(inFrame && currentFrame().hasPendingChanges()) &&
+                    !Recomposer.current().hasPendingChanges() &&
+                    areAllClocksIdle()
+        }
+    }
+
+    /**
+     * Returns whether or not Compose is idle, and starts polling if it is not. Will always be
+     * called from the main thread by Espresso, and should _only_ be called from Espresso. Use
+     * [isIdle] if you need to query the idleness of Compose manually.
+     */
     override fun isIdleNow(): Boolean {
-        val isIdle = !Recomposer.hasPendingChanges()
-        if (isIdle && callback != null) {
-            // We need to call this otherwise Espresso would yell at us.
-            callback!!.onTransitionToIdle()
+        val isIdle = isIdle()
+        if (!isIdle) {
+            scheduleIdleCheck()
         }
         return isIdle
     }
 
-    override fun registerIdleTransitionCallback(callback: IdlingResource.ResourceCallback?) {
-        this.callback = callback
+    private fun scheduleIdleCheck() {
+        if (!isIdleCheckScheduled) {
+            isIdleCheckScheduled = true
+            handler.post {
+                isIdleCheckScheduled = false
+                if (isIdle()) {
+                    transitionToIdle()
+                } else {
+                    scheduleIdleCheck()
+                }
+            }
+        }
+    }
+
+    internal fun registerTestClock(clock: TestAnimationClock) {
+        synchronized(clocks) {
+            clocks.add(clock)
+        }
+    }
+
+    internal fun unregisterTestClock(clock: TestAnimationClock) {
+        synchronized(clocks) {
+            clocks.remove(clock)
+        }
+    }
+
+    private fun areAllClocksIdle(): Boolean {
+        return synchronized(clocks) {
+            clocks.all { it.isIdle }
+        }
+    }
+}
+
+private object FirstDrawIdlingResource : BaseIdlingResource() {
+    override fun getName(): String = "FirstDrawIdlingResource"
+
+    override fun isIdleNow(): Boolean {
+        return FirstDrawRegistry.haveAllDrawn().also {
+            if (!it) {
+                FirstDrawRegistry.setOnDrawnCallback(::transitionToIdle)
+            }
+        }
+    }
+
+    override fun unregisterSelfFromEspresso() {
+        super.unregisterSelfFromEspresso()
+        FirstDrawRegistry.setOnDrawnCallback(null)
+    }
+}
+
+internal sealed class BaseIdlingResource : IdlingResource {
+    private val isRegistered = AtomicBoolean(false)
+    private var resourceCallback: IdlingResource.ResourceCallback? = null
+
+    final override fun registerIdleTransitionCallback(callback: IdlingResource.ResourceCallback?) {
+        resourceCallback = callback
+    }
+
+    protected fun transitionToIdle() {
+        resourceCallback?.onTransitionToIdle()
     }
 
     /**
@@ -73,12 +171,10 @@ internal object ComposeIdlingResource : IdlingResource {
      *
      * Can be called multiple times.
      */
-    fun registerSelfIntoEspresso() {
-        if (isRegistered) {
-            return
+    internal fun registerSelfIntoEspresso() {
+        if (isRegistered.compareAndSet(false, true)) {
+            IdlingRegistry.getInstance().register(this)
         }
-        IdlingRegistry.getInstance().register(ComposeIdlingResource)
-        isRegistered = true
     }
 
     /**
@@ -86,11 +182,9 @@ internal object ComposeIdlingResource : IdlingResource {
      *
      * Can be called multiple times.
      */
-    fun unRegisterSelfFromEspresso() {
-        if (!isRegistered) {
-            return
+    internal open fun unregisterSelfFromEspresso() {
+        if (isRegistered.compareAndSet(true, false)) {
+            IdlingRegistry.getInstance().unregister(this)
         }
-        IdlingRegistry.getInstance().unregister(ComposeIdlingResource)
-        isRegistered = false
     }
 }

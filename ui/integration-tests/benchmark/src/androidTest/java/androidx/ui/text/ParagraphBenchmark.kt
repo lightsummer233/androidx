@@ -19,15 +19,15 @@ package androidx.ui.text
 import androidx.benchmark.junit4.BenchmarkRule
 import androidx.benchmark.junit4.measureRepeated
 import androidx.test.filters.LargeTest
-import androidx.ui.core.Density
-import androidx.ui.core.sp
+import androidx.ui.unit.Density
+import androidx.ui.unit.sp
 import androidx.ui.graphics.Canvas
-import androidx.ui.graphics.Image
-import androidx.ui.test.Alphabet
-import androidx.ui.test.RandomTextGenerator
-import androidx.ui.test.TextBenchmarkTestRule
-import androidx.ui.test.TextType
-import androidx.ui.test.cartesian
+import androidx.ui.graphics.ImageAsset
+import androidx.ui.integration.test.Alphabet
+import androidx.ui.integration.test.RandomTextGenerator
+import androidx.ui.integration.test.TextBenchmarkTestRule
+import androidx.ui.integration.test.TextType
+import androidx.ui.integration.test.cartesian
 import androidx.ui.text.font.Font
 import androidx.ui.text.style.TextDirectionAlgorithm
 import org.junit.Rule
@@ -79,7 +79,7 @@ class ParagraphBenchmark(
 
     private fun paragraph(
         text: String,
-        spanStyles: List<AnnotatedString.Item<SpanStyle>>,
+        spanStyles: List<AnnotatedString.Range<SpanStyle>>,
         constraints: ParagraphConstraints
     ): Paragraph {
         return Paragraph(
@@ -100,7 +100,7 @@ class ParagraphBenchmark(
 
     private fun paragraphIntrinsics(
         text: String,
-        spanStyles: List<AnnotatedString.Item<SpanStyle>>
+        spanStyles: List<AnnotatedString.Range<SpanStyle>>
     ): ParagraphIntrinsics {
         return ParagraphIntrinsics(
             text = text,
@@ -177,7 +177,7 @@ class ParagraphBenchmark(
                     // some line breaking in the result
                     val paragraph = paragraph(text, style, ParagraphConstraints(width))
                     val canvas = Canvas(
-                        Image(paragraph.width.roundToInt(), paragraph.height.roundToInt())
+                        ImageAsset(paragraph.width.roundToInt(), paragraph.height.roundToInt())
                     )
                     Pair(paragraph, canvas)
                 }
@@ -198,7 +198,7 @@ class ParagraphBenchmark(
             // some line breaking in the result
             val paragraph = paragraph(text, style, ParagraphConstraints(width))
             val canvas = Canvas(
-                Image(paragraph.width.roundToInt(), paragraph.height.roundToInt())
+                ImageAsset(paragraph.width.roundToInt(), paragraph.height.roundToInt())
             )
             // Paint for the first time, so that we only benchmark repaint.
             paragraph.paint(canvas)

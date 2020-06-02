@@ -16,45 +16,44 @@
 
 package androidx.paging
 
-import androidx.paging.PagedList.Callback
+import androidx.annotation.RestrictTo
+import androidx.paging.LoadState.NotLoading
+import androidx.paging.LoadType.APPEND
+import androidx.paging.LoadType.PREPEND
+import androidx.paging.LoadType.REFRESH
 
 /**
- * Presents post-transform paging data as a list, with PagedList.Callback list update notifications
- * when modification events occur.
+ * Callbacks for the presenter/adapter to listen to the state of pagination data.
  *
- * Provides the following data operations:
- *  - Insert Page
- *  - Drop Pages
- *  - Snapshot
+ * Note that these won't map directly to PageEvents, since PageEvents can cause several adapter
+ * events that should all be dispatched to the presentation layer at once - as part of the same
+ * frame.
  *
- *  TODO:
- *   - state observation APIs
+ * @suppress
  */
-internal class PagePresenter<T : Any> : NullPaddedList<T> {
-    private val pages: MutableList<TransformablePage<T>>
-    override var storageCount: Int
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+interface PresenterCallback {
+    fun onChanged(position: Int, count: Int)
+    fun onInserted(position: Int, count: Int)
+    fun onRemoved(position: Int, count: Int)
+    fun onStateUpdate(loadType: LoadType, fromMediator: Boolean, loadState: LoadState)
+}
+
+/**
+ * Presents post-transform paging data as a list, with list update notifications when
+ * PageEvents are dispatched.
+ */
+internal class PagePresenter<T : Any>(
+    insertEvent: PageEvent.Insert<T>
+) : NullPaddedList<T> {
+    private val pages: MutableList<TransformablePage<T>> = insertEvent.pages.toMutableList()
+    override var storageCount: Int = insertEvent.pages.fullCount()
         private set
 
-    override var placeholdersStart: Int
+    override var placeholdersBefore: Int = insertEvent.placeholdersBefore
         private set
-    override var placeholdersEnd: Int
+    override var placeholdersAfter: Int = insertEvent.placeholdersAfter
         private set
-
-    constructor(insertEvent: PageEvent.Insert<T>) {
-        pages = insertEvent.pages.toMutableList()
-        storageCount = insertEvent.pages.fullCount()
-        placeholdersStart = insertEvent.placeholdersStart
-        placeholdersEnd = insertEvent.placeholdersEnd
-    }
-
-    private constructor(other: PagePresenter<T>) {
-        pages = other.pages.toMutableList()
-        storageCount = other.storageCount
-        placeholdersStart = other.placeholdersStart
-        placeholdersEnd = other.placeholdersEnd
-    }
-
-    fun copy(): PagePresenter<T> = PagePresenter(this)
 
     private fun checkIndex(index: Int) {
         if (index < 0 || index >= size) {
@@ -62,10 +61,15 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
         }
     }
 
+    override fun toString(): String {
+        val items = List(storageCount) { getFromStorage(it) }.joinToString()
+        return "[($placeholdersBefore placeholders), $items, ($placeholdersAfter placeholders)]"
+    }
+
     fun get(index: Int): T? {
         checkIndex(index)
 
-        val localIndex = index - placeholdersStart
+        val localIndex = index - placeholdersBefore
         if (localIndex < 0 || localIndex >= storageCount) {
             return null
         }
@@ -97,7 +101,7 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
         checkIndex(index)
 
         var pageIndex = 0
-        var indexInPage = index - placeholdersStart
+        var indexInPage = index - placeholdersBefore
         while (indexInPage >= pages[pageIndex].data.size && pageIndex < pages.lastIndex) {
             // index doesn't appear in current page, keep looking!
             indexInPage -= pages[pageIndex].data.size
@@ -107,18 +111,24 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
     }
 
     override val size: Int
-        get() = placeholdersStart + storageCount + placeholdersEnd
+        get() = placeholdersBefore + storageCount + placeholdersAfter
 
     val loadedCount: Int
         get() = storageCount
 
     private fun List<TransformablePage<T>>.fullCount() = sumBy { it.data.size }
 
-    fun processEvent(pageEvent: PageEvent<T>, callback: Callback) {
+    fun processEvent(pageEvent: PageEvent<T>, callback: PresenterCallback) {
         when (pageEvent) {
             is PageEvent.Insert -> insertPage(pageEvent, callback)
             is PageEvent.Drop -> dropPages(pageEvent, callback)
-            is PageEvent.StateUpdate -> TODO()
+            is PageEvent.LoadStateUpdate -> {
+                callback.onStateUpdate(
+                    loadType = pageEvent.loadType,
+                    fromMediator = pageEvent.fromMediator,
+                    loadState = pageEvent.loadState
+                )
+            }
         }
     }
 
@@ -140,14 +150,14 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
      *     counting or filtering are the most common. In either case, we adjust placeholders at
      *     the far end of the list, so that they don't trigger animations near the user.
      */
-    private fun insertPage(insert: PageEvent.Insert<T>, callback: Callback) {
+    private fun insertPage(insert: PageEvent.Insert<T>, callback: PresenterCallback) {
         val count = insert.pages.fullCount()
         val oldSize = size
         when (insert.loadType) {
-            LoadType.REFRESH -> throw IllegalArgumentException()
-            LoadType.START -> {
-                val placeholdersChangedCount = minOf(placeholdersStart, count)
-                val placeholdersChangedPos = placeholdersStart - placeholdersChangedCount
+            REFRESH -> throw IllegalArgumentException()
+            PREPEND -> {
+                val placeholdersChangedCount = minOf(placeholdersBefore, count)
+                val placeholdersChangedPos = placeholdersBefore - placeholdersChangedCount
 
                 val itemsInsertedCount = count - placeholdersChangedCount
                 val itemsInsertedPos = 0
@@ -155,7 +165,7 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
                 // first update all state...
                 pages.addAll(0, insert.pages)
                 storageCount += count
-                placeholdersStart = insert.placeholdersStart
+                placeholdersBefore = insert.placeholdersBefore
 
                 // ... then trigger callbacks, so callbacks won't see inconsistent state
                 callback.onChanged(placeholdersChangedPos, placeholdersChangedCount)
@@ -167,9 +177,9 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
                     callback.onRemoved(0, -placeholderInsertedCount)
                 }
             }
-            LoadType.END -> {
-                val placeholdersChangedCount = minOf(placeholdersEnd, count)
-                val placeholdersChangedPos = placeholdersStart + storageCount
+            APPEND -> {
+                val placeholdersChangedCount = minOf(placeholdersAfter, count)
+                val placeholdersChangedPos = placeholdersBefore + storageCount
 
                 val itemsInsertedCount = count - placeholdersChangedCount
                 val itemsInsertedPos = placeholdersChangedPos + placeholdersChangedCount
@@ -177,28 +187,35 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
                 // first update all state...
                 pages.addAll(pages.size, insert.pages)
                 storageCount += count
-                placeholdersEnd = insert.placeholdersEnd
+                placeholdersAfter = insert.placeholdersAfter
 
                 // ... then trigger callbacks, so callbacks won't see inconsistent state
                 callback.onChanged(placeholdersChangedPos, placeholdersChangedCount)
                 callback.onInserted(itemsInsertedPos, itemsInsertedCount)
                 val placeholderInsertedCount = size - oldSize - itemsInsertedCount
                 if (placeholderInsertedCount > 0) {
-                    callback.onInserted(size - placeholderInsertedCount, placeholderInsertedCount)
+                    callback.onInserted(
+                        position = size - placeholderInsertedCount,
+                        count = placeholderInsertedCount
+                    )
                 } else if (placeholderInsertedCount < 0) {
                     callback.onRemoved(size, -placeholderInsertedCount)
                 }
             }
         }
+        insert.combinedLoadStates.forEach { type, fromMediator, state ->
+            callback.onStateUpdate(type, fromMediator, state)
+        }
     }
 
-    private fun dropPages(drop: PageEvent.Drop<T>, callback: Callback) {
+    private fun dropPages(drop: PageEvent.Drop<T>, callback: PresenterCallback) {
         val oldSize = size
-        if (drop.loadType == LoadType.START) {
+        if (drop.loadType == PREPEND) {
             val removeCount = pages.take(drop.count).fullCount()
 
             val placeholdersChangedCount = minOf(drop.placeholdersRemaining, removeCount)
-            val placeholdersChangedPos = placeholdersStart + removeCount - placeholdersChangedCount
+            val placeholdersChangedPos = placeholdersBefore + removeCount -
+                    placeholdersChangedCount
 
             val itemsRemovedCount = removeCount - placeholdersChangedCount
             val itemsRemovedPos = 0
@@ -208,7 +225,7 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
                 pages.removeAt(0)
             }
             storageCount -= removeCount
-            placeholdersStart = drop.placeholdersRemaining
+            placeholdersBefore = drop.placeholdersRemaining
 
             // ... then trigger callbacks, so callbacks won't see inconsistent state
             callback.onChanged(placeholdersChangedPos, placeholdersChangedCount)
@@ -219,11 +236,18 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
             } else if (placeholderInsertedCount < 0) {
                 callback.onRemoved(0, -placeholderInsertedCount)
             }
+
+            // Dropping from prepend direction implies NotLoading(endOfPaginationReached = false).
+            callback.onStateUpdate(
+                loadType = PREPEND,
+                fromMediator = false,
+                loadState = NotLoading.Idle
+            )
         } else {
             val removeCount = pages.takeLast(drop.count).fullCount()
 
             val placeholdersChangedCount = minOf(drop.placeholdersRemaining, removeCount)
-            val placeholdersChangedPos = placeholdersStart + storageCount - removeCount
+            val placeholdersChangedPos = placeholdersBefore + storageCount - removeCount
 
             val itemsRemovedCount = removeCount - placeholdersChangedCount
             val itemsRemovedPos = placeholdersChangedPos + placeholdersChangedCount
@@ -233,7 +257,7 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
                 pages.removeAt(pages.lastIndex)
             }
             storageCount -= removeCount
-            placeholdersEnd = drop.placeholdersRemaining
+            placeholdersAfter = drop.placeholdersRemaining
 
             // ... then trigger callbacks, so callbacks won't see inconsistent state
             callback.onChanged(placeholdersChangedPos, placeholdersChangedCount)
@@ -244,6 +268,20 @@ internal class PagePresenter<T : Any> : NullPaddedList<T> {
             } else if (placeholderInsertedCount < 0) {
                 callback.onRemoved(size, -placeholderInsertedCount)
             }
+
+            // Dropping from append direction implies NotLoading(endOfPaginationReached = false).
+            callback.onStateUpdate(
+                loadType = APPEND,
+                fromMediator = false,
+                loadState = NotLoading.Idle
+            )
         }
+    }
+
+    internal companion object {
+        private val INITIAL = PagePresenter<Any>(PageEvent.Insert.EMPTY_REFRESH_LOCAL)
+
+        @Suppress("UNCHECKED_CAST", "SyntheticAccessor")
+        internal fun <T : Any> initial(): PagePresenter<T> = INITIAL as PagePresenter<T>
     }
 }

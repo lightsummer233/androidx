@@ -191,6 +191,7 @@ package androidx.core.app {
     method public static int getGroupAlertBehavior(android.app.Notification!);
     method @RequiresApi(21) public static java.util.List<androidx.core.app.NotificationCompat.Action!>! getInvisibleActions(android.app.Notification!);
     method public static boolean getLocalOnly(android.app.Notification!);
+    method public static androidx.core.content.LocusIdCompat? getLocusId(android.app.Notification);
     method public static String! getShortcutId(android.app.Notification!);
     method public static String! getSortKey(android.app.Notification!);
     method public static long getTimeoutAfter(android.app.Notification!);
@@ -429,6 +430,7 @@ package androidx.core.app {
     method public androidx.core.app.NotificationCompat.Builder! setLargeIcon(android.graphics.Bitmap!);
     method public androidx.core.app.NotificationCompat.Builder! setLights(@ColorInt int, int, int);
     method public androidx.core.app.NotificationCompat.Builder! setLocalOnly(boolean);
+    method public androidx.core.app.NotificationCompat.Builder setLocusId(androidx.core.content.LocusIdCompat?);
     method public androidx.core.app.NotificationCompat.Builder setNotificationSilent();
     method public androidx.core.app.NotificationCompat.Builder! setNumber(int);
     method public androidx.core.app.NotificationCompat.Builder! setOngoing(boolean);
@@ -877,6 +879,13 @@ package androidx.core.content {
     field public static final String EXTRA_START_PLAYBACK = "android.intent.extra.START_PLAYBACK";
   }
 
+  public final class LocusIdCompat {
+    ctor public LocusIdCompat(String);
+    method public String getId();
+    method @RequiresApi(29) public android.content.LocusId toLocusId();
+    method @RequiresApi(29) public static androidx.core.content.LocusIdCompat toLocusIdCompat(android.content.LocusId);
+  }
+
   public final class MimeTypeFilter {
     method public static boolean matches(String?, String);
     method public static String? matches(String?, String![]);
@@ -926,6 +935,7 @@ package androidx.core.content.pm {
     method public String getId();
     method public android.content.Intent getIntent();
     method public android.content.Intent![] getIntents();
+    method public androidx.core.content.LocusIdCompat? getLocusId();
     method public CharSequence? getLongLabel();
     method public int getRank();
     method public CharSequence getShortLabel();
@@ -942,6 +952,7 @@ package androidx.core.content.pm {
     method public androidx.core.content.pm.ShortcutInfoCompat.Builder setIcon(androidx.core.graphics.drawable.IconCompat!);
     method public androidx.core.content.pm.ShortcutInfoCompat.Builder setIntent(android.content.Intent);
     method public androidx.core.content.pm.ShortcutInfoCompat.Builder setIntents(android.content.Intent![]);
+    method public androidx.core.content.pm.ShortcutInfoCompat.Builder setLocusId(androidx.core.content.LocusIdCompat?);
     method public androidx.core.content.pm.ShortcutInfoCompat.Builder setLongLabel(CharSequence);
     method @Deprecated public androidx.core.content.pm.ShortcutInfoCompat.Builder setLongLived();
     method public androidx.core.content.pm.ShortcutInfoCompat.Builder setLongLived(boolean);
@@ -987,6 +998,10 @@ package androidx.core.content.res {
     ctor public ResourcesCompat.FontCallback();
     method public abstract void onFontRetrievalFailed(int);
     method public abstract void onFontRetrieved(android.graphics.Typeface);
+  }
+
+  public static final class ResourcesCompat.ThemeCompat {
+    method public static void rebase(android.content.res.Resources.Theme);
   }
 
 }
@@ -1139,7 +1154,7 @@ package androidx.core.graphics.drawable {
     method public static android.graphics.drawable.Drawable! wrap(android.graphics.drawable.Drawable);
   }
 
-  public class IconCompat extends androidx.versionedparcelable.CustomVersionedParcelable {
+  public class IconCompat implements androidx.versionedparcelable.VersionedParcelable {
     method public static androidx.core.graphics.drawable.IconCompat? createFromBundle(android.os.Bundle);
     method @RequiresApi(23) public static androidx.core.graphics.drawable.IconCompat? createFromIcon(android.content.Context, android.graphics.drawable.Icon);
     method public static androidx.core.graphics.drawable.IconCompat! createWithAdaptiveBitmap(android.graphics.Bitmap!);
@@ -1155,10 +1170,12 @@ package androidx.core.graphics.drawable {
     method public int getType();
     method public android.net.Uri getUri();
     method public android.graphics.drawable.Drawable? loadDrawable(android.content.Context);
+    method public void onPostParceling();
+    method public void onPreParceling(boolean);
     method public androidx.core.graphics.drawable.IconCompat! setTint(@ColorInt int);
     method public androidx.core.graphics.drawable.IconCompat! setTintList(android.content.res.ColorStateList!);
     method public androidx.core.graphics.drawable.IconCompat! setTintMode(android.graphics.PorterDuff.Mode!);
-    method public android.os.Bundle! toBundle();
+    method public android.os.Bundle toBundle();
     method @Deprecated @RequiresApi(23) public android.graphics.drawable.Icon toIcon();
     method @RequiresApi(23) public android.graphics.drawable.Icon toIcon(android.content.Context?);
     field public static final int TYPE_ADAPTIVE_BITMAP = 5; // 0x5
@@ -1215,7 +1232,7 @@ package androidx.core.hardware.display {
 
 package androidx.core.hardware.fingerprint {
 
-  @Deprecated public final class FingerprintManagerCompat {
+  @Deprecated public class FingerprintManagerCompat {
     method @Deprecated @RequiresPermission(android.Manifest.permission.USE_FINGERPRINT) public void authenticate(androidx.core.hardware.fingerprint.FingerprintManagerCompat.CryptoObject?, int, androidx.core.os.CancellationSignal?, androidx.core.hardware.fingerprint.FingerprintManagerCompat.AuthenticationCallback, android.os.Handler?);
     method @Deprecated public static androidx.core.hardware.fingerprint.FingerprintManagerCompat from(android.content.Context);
     method @Deprecated @RequiresPermission(android.Manifest.permission.USE_FINGERPRINT) public boolean hasEnrolledFingerprints();
@@ -1297,13 +1314,13 @@ package androidx.core.net {
 package androidx.core.os {
 
   public class BuildCompat {
-    method @Deprecated public static boolean isAtLeastN();
-    method @Deprecated public static boolean isAtLeastNMR1();
-    method @Deprecated public static boolean isAtLeastO();
-    method @Deprecated public static boolean isAtLeastOMR1();
-    method @Deprecated public static boolean isAtLeastP();
-    method @Deprecated public static boolean isAtLeastQ();
-    method public static boolean isAtLeastR();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.N) public static boolean isAtLeastN();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.N_MR1) public static boolean isAtLeastNMR1();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.O) public static boolean isAtLeastO();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.O_MR1) public static boolean isAtLeastOMR1();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.P) public static boolean isAtLeastP();
+    method @Deprecated @ChecksSdkIntAtLeast(api=android.os.Build.VERSION_CODES.Q) public static boolean isAtLeastQ();
+    method @ChecksSdkIntAtLeast(codename="R") public static boolean isAtLeastR();
   }
 
   public final class CancellationSignal {
@@ -1375,13 +1392,17 @@ package androidx.core.os {
     method @Deprecated public T![]! newArray(int);
   }
 
-  public final class TraceCompat {
-    method public static void beginAsyncSection(String, int);
-    method public static void beginSection(String);
-    method public static void endAsyncSection(String, int);
-    method public static void endSection();
-    method public static boolean isEnabled();
-    method public static void setCounter(String, int);
+  public final class ProcessCompat {
+    method public static boolean isApplicationUid(int);
+  }
+
+  @Deprecated public final class TraceCompat {
+    method @Deprecated public static void beginAsyncSection(String, int);
+    method @Deprecated public static void beginSection(String);
+    method @Deprecated public static void endAsyncSection(String, int);
+    method @Deprecated public static void endSection();
+    method @Deprecated public static boolean isEnabled();
+    method @Deprecated public static void setCounter(String, int);
   }
 
   public class UserManagerCompat {
@@ -1606,10 +1627,10 @@ package androidx.core.util {
   }
 
   public class Pair<F, S> {
-    ctor public Pair(F?, S?);
-    method public static <A, B> androidx.core.util.Pair<A!,B!> create(A?, B?);
-    field public final F? first;
-    field public final S? second;
+    ctor public Pair(F!, S!);
+    method public static <A, B> androidx.core.util.Pair<A!,B!> create(A!, B!);
+    field public final F! first;
+    field public final S! second;
   }
 
   public final class PatternsCompat {
@@ -2049,7 +2070,8 @@ package androidx.core.view {
     method @Deprecated public static boolean canScrollVertically(android.view.View!, int);
     method public static void cancelDragAndDrop(android.view.View);
     method @Deprecated public static int combineMeasuredStates(int, int);
-    method public static androidx.core.view.WindowInsetsCompat! dispatchApplyWindowInsets(android.view.View, androidx.core.view.WindowInsetsCompat!);
+    method public static androidx.core.view.WindowInsetsCompat computeSystemWindowInsets(android.view.View, androidx.core.view.WindowInsetsCompat, android.graphics.Rect);
+    method public static androidx.core.view.WindowInsetsCompat dispatchApplyWindowInsets(android.view.View, androidx.core.view.WindowInsetsCompat);
     method public static void dispatchFinishTemporaryDetach(android.view.View);
     method public static boolean dispatchNestedFling(android.view.View, float, float, boolean);
     method public static boolean dispatchNestedPreFling(android.view.View, float, float);
@@ -2090,6 +2112,7 @@ package androidx.core.view {
     method public static android.view.ViewParent! getParentForAccessibility(android.view.View);
     method @Deprecated public static float getPivotX(android.view.View!);
     method @Deprecated public static float getPivotY(android.view.View!);
+    method public static androidx.core.view.WindowInsetsCompat? getRootWindowInsets(android.view.View);
     method @Deprecated public static float getRotation(android.view.View!);
     method @Deprecated public static float getRotationX(android.view.View!);
     method @Deprecated public static float getRotationY(android.view.View!);
@@ -2129,7 +2152,7 @@ package androidx.core.view {
     method public static android.view.View! keyboardNavigationClusterSearch(android.view.View, android.view.View!, int);
     method public static void offsetLeftAndRight(android.view.View, int);
     method public static void offsetTopAndBottom(android.view.View, int);
-    method public static androidx.core.view.WindowInsetsCompat! onApplyWindowInsets(android.view.View, androidx.core.view.WindowInsetsCompat!);
+    method public static androidx.core.view.WindowInsetsCompat onApplyWindowInsets(android.view.View, androidx.core.view.WindowInsetsCompat);
     method @Deprecated public static void onInitializeAccessibilityEvent(android.view.View!, android.view.accessibility.AccessibilityEvent!);
     method public static void onInitializeAccessibilityNodeInfo(android.view.View, androidx.core.view.accessibility.AccessibilityNodeInfoCompat!);
     method @Deprecated public static void onPopulateAccessibilityEvent(android.view.View!, android.view.accessibility.AccessibilityEvent!);
@@ -2145,6 +2168,7 @@ package androidx.core.view {
     method public static <T extends android.view.View> T requireViewById(android.view.View, @IdRes int);
     method @Deprecated public static int resolveSizeAndState(int, int, int);
     method public static boolean restoreDefaultFocus(android.view.View);
+    method public static void saveAttributeDataForStyleable(android.view.View, android.content.Context, int[], android.util.AttributeSet?, android.content.res.TypedArray, int, int);
     method public static void setAccessibilityDelegate(android.view.View, androidx.core.view.AccessibilityDelegateCompat!);
     method @UiThread public static void setAccessibilityHeading(android.view.View!, boolean);
     method public static void setAccessibilityLiveRegion(android.view.View, int);
@@ -2170,7 +2194,7 @@ package androidx.core.view {
     method public static void setLayoutDirection(android.view.View, int);
     method public static void setNestedScrollingEnabled(android.view.View, boolean);
     method public static void setNextClusterForwardId(android.view.View, int);
-    method public static void setOnApplyWindowInsetsListener(android.view.View, androidx.core.view.OnApplyWindowInsetsListener!);
+    method public static void setOnApplyWindowInsetsListener(android.view.View, androidx.core.view.OnApplyWindowInsetsListener?);
     method @Deprecated public static void setOverScrollMode(android.view.View!, int);
     method public static void setPaddingRelative(android.view.View, @Px int, @Px int, @Px int, @Px int);
     method @Deprecated public static void setPivotX(android.view.View!, float);
@@ -2343,9 +2367,9 @@ package androidx.core.view {
 
   public class WindowInsetsCompat {
     ctor public WindowInsetsCompat(androidx.core.view.WindowInsetsCompat?);
-    method public androidx.core.view.WindowInsetsCompat? consumeDisplayCutout();
-    method public androidx.core.view.WindowInsetsCompat? consumeStableInsets();
-    method public androidx.core.view.WindowInsetsCompat? consumeSystemWindowInsets();
+    method public androidx.core.view.WindowInsetsCompat consumeDisplayCutout();
+    method public androidx.core.view.WindowInsetsCompat consumeStableInsets();
+    method public androidx.core.view.WindowInsetsCompat consumeSystemWindowInsets();
     method public androidx.core.view.DisplayCutoutCompat? getDisplayCutout();
     method public androidx.core.graphics.Insets getMandatorySystemGestureInsets();
     method public int getStableInsetBottom();
@@ -2363,10 +2387,12 @@ package androidx.core.view {
     method public boolean hasInsets();
     method public boolean hasStableInsets();
     method public boolean hasSystemWindowInsets();
+    method public androidx.core.view.WindowInsetsCompat inset(androidx.core.graphics.Insets);
+    method public androidx.core.view.WindowInsetsCompat inset(@IntRange(from=0) int, @IntRange(from=0) int, @IntRange(from=0) int, @IntRange(from=0) int);
     method public boolean isConsumed();
     method public boolean isRound();
-    method @Deprecated public androidx.core.view.WindowInsetsCompat? replaceSystemWindowInsets(int, int, int, int);
-    method @Deprecated public androidx.core.view.WindowInsetsCompat? replaceSystemWindowInsets(android.graphics.Rect);
+    method @Deprecated public androidx.core.view.WindowInsetsCompat replaceSystemWindowInsets(int, int, int, int);
+    method @Deprecated public androidx.core.view.WindowInsetsCompat replaceSystemWindowInsets(android.graphics.Rect);
     method @RequiresApi(20) public android.view.WindowInsets? toWindowInsets();
     method @RequiresApi(20) public static androidx.core.view.WindowInsetsCompat toWindowInsetsCompat(android.view.WindowInsets);
   }
@@ -3020,7 +3046,9 @@ package androidx.core.widget {
     method public void setOnScrollChangeListener(androidx.core.widget.NestedScrollView.OnScrollChangeListener?);
     method public void setSmoothScrollingEnabled(boolean);
     method public final void smoothScrollBy(int, int);
+    method public final void smoothScrollBy(int, int, int);
     method public final void smoothScrollTo(int, int);
+    method public final void smoothScrollTo(int, int, int);
     method public boolean startNestedScroll(int, int);
     method public void stopNestedScroll(int);
   }
@@ -3039,6 +3067,15 @@ package androidx.core.widget {
     method public static void setOverlapAnchor(android.widget.PopupWindow, boolean);
     method public static void setWindowLayoutType(android.widget.PopupWindow, int);
     method public static void showAsDropDown(android.widget.PopupWindow, android.view.View, int, int, int);
+  }
+
+  public abstract class RichContentReceiverCompat<T extends android.view.View> {
+    ctor public RichContentReceiverCompat();
+    method public abstract java.util.Set<java.lang.String!> getSupportedMimeTypes();
+    method public abstract boolean onReceive(T, android.content.ClipData, int, int);
+    field public static final int FLAG_CONVERT_TO_PLAIN_TEXT = 1; // 0x1
+    field public static final int SOURCE_CLIPBOARD = 0; // 0x0
+    field public static final int SOURCE_INPUT_METHOD = 1; // 0x1
   }
 
   @Deprecated public final class ScrollerCompat {
@@ -3093,6 +3130,12 @@ package androidx.core.widget {
     method public static void setTextMetricsParams(android.widget.TextView, androidx.core.text.PrecomputedTextCompat.Params);
     field public static final int AUTO_SIZE_TEXT_TYPE_NONE = 0; // 0x0
     field public static final int AUTO_SIZE_TEXT_TYPE_UNIFORM = 1; // 0x1
+  }
+
+  public abstract class TextViewRichContentReceiverCompat extends androidx.core.widget.RichContentReceiverCompat<android.widget.TextView> {
+    ctor public TextViewRichContentReceiverCompat();
+    method public java.util.Set<java.lang.String!> getSupportedMimeTypes();
+    method public boolean onReceive(android.widget.TextView, android.content.ClipData, int, int);
   }
 
   public interface TintableCompoundButton {

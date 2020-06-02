@@ -16,6 +16,9 @@
 
 package androidx.appcompat.app;
 
+import static android.view.View.GONE;
+import static android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+import static android.view.View.VISIBLE;
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 import static android.view.Window.FEATURE_OPTIONS_PANEL;
@@ -105,6 +108,8 @@ import androidx.appcompat.widget.ViewUtils;
 import androidx.collection.SimpleArrayMap;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NavUtils;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.res.ResourcesCompat;
 import androidx.core.util.ObjectsCompat;
 import androidx.core.view.KeyEventDispatcher;
 import androidx.core.view.LayoutInflaterCompat;
@@ -130,28 +135,21 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         implements MenuBuilder.Callback, LayoutInflater.Factory2 {
 
     private static final SimpleArrayMap<String, Integer> sLocalNightModes = new SimpleArrayMap<>();
-
-    private static final boolean DEBUG = false;
     private static final boolean IS_PRE_LOLLIPOP = Build.VERSION.SDK_INT < 21;
 
     private static final int[] sWindowBackgroundStyleable = {android.R.attr.windowBackground};
 
     /**
-     * AppCompat selectively uses an override configuration for DayNight functionality.
-     * Unfortunately the framework has a few issues around Resources instances,
-     * resulting in the root Resources instance (i.e. Application) being modified when it
-     * shouldn't be. We can work around it by always calling using an override configuration
-     * where available, to force a local resources instance being used.
+     * Flag indicating whether we can return a different context from attachBaseContext().
+     * Unfortunately, doing so breaks Robolectric tests, so we skip night mode application there.
      */
-    private static final boolean sAlwaysOverrideConfiguration = true;
+    private static final boolean sCanReturnDifferentContext =
+            !"robolectric".equals(Build.FINGERPRINT);
 
     /**
-     * Flag whether we can use createConfigurationContext() from attachBaseContext(). The API is
-     * only available on API 17+. Unfortunately the way we use the API also breaks Robolectric
-     * tests, so we skip usage there too.
+     * Flag indicating whether ContextThemeWrapper.applyOverrideConfiguration() is available.
      */
-    private static final boolean sCanUseConfigurationContext =
-            Build.VERSION.SDK_INT >= 17 && !"robolectric".equals(Build.FINGERPRINT);
+    private static final boolean sCanApplyOverrideConfiguration = Build.VERSION.SDK_INT >= 17;
 
     private static boolean sInstalledExceptionHandler;
 
@@ -166,16 +164,17 @@ class AppCompatDelegateImpl extends AppCompatDelegate
 
             Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
                 @Override
-                public void uncaughtException(Thread thread, final Throwable thowable) {
-                    if (shouldWrapException(thowable)) {
+                public void uncaughtException(@NonNull Thread thread,
+                        final @NonNull Throwable throwable) {
+                    if (shouldWrapException(throwable)) {
                         // Now wrap the throwable, but append some extra information to the message
                         final Throwable wrapped = new Resources.NotFoundException(
-                                thowable.getMessage() + EXCEPTION_HANDLER_MESSAGE_SUFFIX);
-                        wrapped.initCause(thowable.getCause());
-                        wrapped.setStackTrace(thowable.getStackTrace());
+                                throwable.getMessage() + EXCEPTION_HANDLER_MESSAGE_SUFFIX);
+                        wrapped.initCause(throwable.getCause());
+                        wrapped.setStackTrace(throwable.getStackTrace());
                         defHandler.uncaughtException(thread, wrapped);
                     } else {
-                        defHandler.uncaughtException(thread, thowable);
+                        defHandler.uncaughtException(thread, throwable);
                     }
                 }
 
@@ -218,7 +217,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
 
     // true if we have installed a window sub-decor layout.
     private boolean mSubDecorInstalled;
-    private ViewGroup mSubDecor;
+    ViewGroup mSubDecor;
 
     private TextView mTitleView;
     private View mStatusGuard;
@@ -343,48 +342,145 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     public Context attachBaseContext2(@NonNull final Context baseContext) {
         mBaseContextAttached = true;
 
-        if (sCanUseConfigurationContext) {
-            final Configuration appConfig = baseContext.getApplicationContext()
-                    .getResources().getConfiguration();
-            final Configuration baseConfig = baseContext.getResources().getConfiguration();
-            final Configuration configOverlay;
-            if (!appConfig.equals(baseConfig)) {
-                configOverlay = generateConfigDelta(appConfig, baseConfig);
-                if (DEBUG) {
-                    Log.d(TAG,
-                            "Application config (" + appConfig + ") does not match base config ("
-                                    + baseConfig + "), using overlay: " + configOverlay);
-                }
-            } else {
-                configOverlay = null;
-                if (DEBUG) {
-                    Log.d(TAG, "Application config matches base context config,"
-                            + " skipping overlay");
-                }
+        // This is a tricky method. Here are some things to avoid:
+        // 1. Don't modify the configuration of the Application context. All changes should remain
+        //    local to the Activity to avoid conflicting with other Activities and internal logic.
+        // 2. Don't use createConfigurationContext() with Robolectric because Robolectric relies on
+        //    method overrides.
+        // 3. Don't use createConfigurationContext() unless you're able to retain the base context's
+        //    theme stack. Not the last theme applied -- the entire stack of applied themes.
+
+        final int modeToApply = mapNightMode(baseContext, calculateNightMode());
+
+        // If the base context is a ContextThemeWrapper (thus not an Application context)
+        // and nobody's touched its Resources yet, we can shortcut and directly apply our
+        // override configuration.
+        if (sCanApplyOverrideConfiguration
+                && baseContext instanceof android.view.ContextThemeWrapper) {
+            final Configuration config = createOverrideConfigurationForDayNight(
+                    baseContext, modeToApply, null);
+            if (DEBUG) {
+                Log.d(TAG, String.format("Attempting to apply config to base context: %s",
+                        config.toString()));
             }
 
-            @ApplyableNightMode final int modeToApply = mapNightMode(baseContext,
-                    calculateNightMode());
-            final Configuration config = createOverrideConfigurationForDayNight(
-                    baseContext, modeToApply, configOverlay);
-
-            final int currentNightMode = baseContext.getResources().getConfiguration().uiMode
-                    & Configuration.UI_MODE_NIGHT_MASK;
-            final int newNightMode = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
-
-            if (sAlwaysOverrideConfiguration || currentNightMode != newNightMode) {
+            try {
+                ContextThemeWrapperCompatApi17Impl.applyOverrideConfiguration(
+                        (android.view.ContextThemeWrapper) baseContext, config);
+                return baseContext;
+            } catch (IllegalStateException e) {
                 if (DEBUG) {
-                    Log.d(TAG, String.format("Applying night mode using "
-                            + "createConfigurationContext(). Config: %s", config.toString()));
+                    Log.d(TAG, "Failed to apply configuration to base context", e);
                 }
-                // If the target night mode is different to the new night mode, return a
-                // configuration context with the new config.
-                return super.attachBaseContext2(baseContext.createConfigurationContext(config));
             }
         }
 
-        // Otherwise just return the original base context
-        return super.attachBaseContext2(baseContext);
+        // Again, but using the AppCompat version of ContextThemeWrapper.
+        if (baseContext instanceof ContextThemeWrapper) {
+            final Configuration config = createOverrideConfigurationForDayNight(
+                    baseContext, modeToApply, null);
+            if (DEBUG) {
+                Log.d(TAG, String.format("Attempting to apply config to base context: %s",
+                        config.toString()));
+            }
+
+            try {
+                ((ContextThemeWrapper) baseContext).applyOverrideConfiguration(config);
+                return baseContext;
+            } catch (IllegalStateException e) {
+                if (DEBUG) {
+                    Log.d(TAG, "Failed to apply configuration to base context", e);
+                }
+            }
+        }
+
+        // We can't apply the configuration directly to the existing base context, so we need to
+        // wrap it. We can't create a new configuration context since the app may rely on method
+        // overrides or a specific theme -- neither of which are preserved when creating a
+        // configuration context. Instead, we'll make a best-effort at wrapping the context and
+        // rebasing the original theme.
+        if (!sCanReturnDifferentContext) {
+            return super.attachBaseContext2(baseContext);
+        }
+
+        // We can't trust the application resources returned from the base context, since they
+        // may have been altered by the caller, so instead we'll obtain them directly from the
+        // Package Manager.
+        final Configuration appConfig;
+        try {
+            appConfig = baseContext.getPackageManager().getResourcesForApplication(
+                    baseContext.getApplicationInfo()).getConfiguration();
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new RuntimeException("Application failed to obtain resources from itself", e);
+        }
+
+        // The caller may have directly modified the base configuration, so we'll defensively
+        // re-structure their changes as a configuration overlay and merge them with our own
+        // night mode changes. Diffing against the application configuration reveals any changes.
+        final Configuration baseConfig = baseContext.getResources().getConfiguration();
+        final Configuration configOverlay;
+        if (!appConfig.equals(baseConfig)) {
+            configOverlay = generateConfigDelta(appConfig, baseConfig);
+            if (DEBUG) {
+                Log.d(TAG,
+                        "Application config (" + appConfig + ") does not match base config ("
+                                + baseConfig + "), using base overlay: " + configOverlay);
+            }
+        } else {
+            configOverlay = null;
+            if (DEBUG) {
+                Log.d(TAG, "Application config (" + appConfig + ") matches base context "
+                        + "config, using empty base overlay");
+            }
+        }
+
+        final Configuration config = createOverrideConfigurationForDayNight(
+                baseContext, modeToApply, configOverlay);
+        if (DEBUG) {
+            Log.d(TAG, String.format("Applying night mode using ContextThemeWrapper and "
+                    + "applyOverrideConfiguration(). Config: %s", config.toString()));
+        }
+
+        // Next, we'll wrap the base context to ensure any method overrides or themes are left
+        // intact. Since ThemeOverlay.AppCompat theme is empty, we'll get the base context's theme.
+        final ContextThemeWrapper wrappedContext = new ContextThemeWrapper(baseContext,
+                R.style.Theme_AppCompat_Empty);
+        wrappedContext.applyOverrideConfiguration(config);
+
+        // Check whether the base context has an explicit theme or is able to obtain one
+        // from its outer context. If it throws an NPE because we're at an invalid point in app
+        // initialization, we don't need to worry about rebasing under the new configuration.
+        boolean needsThemeRebase;
+        try {
+            needsThemeRebase = baseContext.getTheme() != null;
+        } catch (NullPointerException e) {
+            needsThemeRebase = false;
+        }
+
+        if (needsThemeRebase) {
+            // Attempt to rebase the old theme within the new configuration. This will only
+            // work on SDK 23 and up, but it's unlikely that we're keeping the base theme
+            // anyway so maybe nobody will notice. Note that calling getTheme() will clone
+            // the base context's theme into the wrapped context's theme.
+            ResourcesCompat.ThemeCompat.rebase(wrappedContext.getTheme());
+        }
+
+        return super.attachBaseContext2(wrappedContext);
+    }
+
+    /**
+     * Helper for accessing new APIs on {@link android.view.ContextThemeWrapper}.
+     */
+    @RequiresApi(17)
+    private static class ContextThemeWrapperCompatApi17Impl {
+        private ContextThemeWrapperCompatApi17Impl() {
+            // This class is non-instantiable.
+        }
+
+        static void applyOverrideConfiguration(android.view.ContextThemeWrapper context,
+                Configuration overrideConfiguration) {
+            context.applyOverrideConfiguration(overrideConfiguration);
+        }
     }
 
     @Override
@@ -417,6 +513,9 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                     ab.setDefaultDisplayHomeAsUpEnabled(true);
                 }
             }
+
+            // Only activity-hosted delegates should apply night mode changes.
+            addActiveDelegate(this);
         }
 
         mCreated = true;
@@ -560,15 +659,11 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         // This will apply day/night if the time has changed, it will also call through to
         // setupAutoNightModeIfNeeded()
         applyDayNight();
-
-        markStarted(this);
     }
 
     @Override
     public void onStop() {
         mStarted = false;
-
-        markStopped(this);
 
         ActionBar ab = getSupportActionBar();
         if (ab != null) {
@@ -625,8 +720,9 @@ class AppCompatDelegateImpl extends AppCompatDelegate
 
     @Override
     public void onDestroy() {
-        // There are cases where onStop is not called on all API levels. We make sure here.
-        markStopped(this);
+        if (mHost instanceof Activity) {
+            removeActivityDelegate(this);
+        }
 
         if (mInvalidatePanelMenuPosted) {
             mWindow.getDecorView().removeCallbacks(mInvalidatePanelMenuRunnable);
@@ -823,40 +919,6 @@ class AppCompatDelegateImpl extends AppCompatDelegate
             } else {
                 subDecor = (ViewGroup) inflater.inflate(R.layout.abc_screen_simple, null);
             }
-
-            if (Build.VERSION.SDK_INT >= 21) {
-                // If we're running on L or above, we can rely on ViewCompat's
-                // setOnApplyWindowInsetsListener
-                ViewCompat.setOnApplyWindowInsetsListener(subDecor,
-                        new OnApplyWindowInsetsListener() {
-                            @Override
-                            public WindowInsetsCompat onApplyWindowInsets(View v,
-                                    WindowInsetsCompat insets) {
-                                final int top = insets.getSystemWindowInsetTop();
-                                final int newTop = updateStatusGuard(top);
-
-                                if (top != newTop) {
-                                    insets = insets.replaceSystemWindowInsets(
-                                            insets.getSystemWindowInsetLeft(),
-                                            newTop,
-                                            insets.getSystemWindowInsetRight(),
-                                            insets.getSystemWindowInsetBottom());
-                                }
-
-                                // Now apply the insets on our view
-                                return ViewCompat.onApplyWindowInsets(v, insets);
-                            }
-                        });
-            } else {
-                // Else, we need to use our own FitWindowsViewGroup handling
-                ((FitWindowsViewGroup) subDecor).setOnFitSystemWindowsListener(
-                        new FitWindowsViewGroup.OnFitSystemWindowsListener() {
-                            @Override
-                            public void onFitSystemWindows(Rect insets) {
-                                insets.top = updateStatusGuard(insets.top);
-                            }
-                        });
-            }
         }
 
         if (subDecor == null) {
@@ -868,6 +930,39 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                             + ", windowActionModeOverlay: " + mOverlayActionMode
                             + ", windowNoTitle: " + mWindowNoTitle
                             + " }");
+        }
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            // If we're running on L or above, we can rely on ViewCompat's
+            // setOnApplyWindowInsetsListener
+            ViewCompat.setOnApplyWindowInsetsListener(subDecor, new OnApplyWindowInsetsListener() {
+                        @Override
+                        public WindowInsetsCompat onApplyWindowInsets(View v,
+                                WindowInsetsCompat insets) {
+                            final int top = insets.getSystemWindowInsetTop();
+                            final int newTop = updateStatusGuard(insets, null);
+
+                            if (top != newTop) {
+                                insets = insets.replaceSystemWindowInsets(
+                                        insets.getSystemWindowInsetLeft(),
+                                        newTop,
+                                        insets.getSystemWindowInsetRight(),
+                                        insets.getSystemWindowInsetBottom());
+                            }
+
+                            // Now apply the insets on our view
+                            return ViewCompat.onApplyWindowInsets(v, insets);
+                        }
+                    });
+        } else if (subDecor instanceof FitWindowsViewGroup) {
+            // Else, we need to use our own FitWindowsViewGroup handling
+            ((FitWindowsViewGroup) subDecor).setOnFitSystemWindowsListener(
+                    new FitWindowsViewGroup.OnFitSystemWindowsListener() {
+                        @Override
+                        public void onFitSystemWindows(Rect insets) {
+                            insets.top = updateStatusGuard(null, insets);
+                        }
+                    });
         }
 
         if (mDecorContentParent == null) {
@@ -1073,7 +1168,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     }
 
     @Override
-    public boolean onMenuItemSelected(MenuBuilder menu, MenuItem item) {
+    public boolean onMenuItemSelected(@NonNull MenuBuilder menu, @NonNull MenuItem item) {
         final Window.Callback cb = getWindowCallback();
         if (cb != null && !mIsDestroyed) {
             final PanelFeatureState panel = findMenuPanel(menu.getRootMenu());
@@ -1085,7 +1180,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     }
 
     @Override
-    public void onMenuModeChange(MenuBuilder menu) {
+    public void onMenuModeChange(@NonNull MenuBuilder menu) {
         reopenMenu(true);
     }
 
@@ -1195,7 +1290,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                                 mFadeAnim.setListener(new ViewPropertyAnimatorListenerAdapter() {
                                     @Override
                                     public void onAnimationStart(View view) {
-                                        mActionModeView.setVisibility(View.VISIBLE);
+                                        mActionModeView.setVisibility(VISIBLE);
                                     }
 
                                     @Override
@@ -1207,13 +1302,12 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                                 });
                             } else {
                                 mActionModeView.setAlpha(1f);
-                                mActionModeView.setVisibility(View.VISIBLE);
+                                mActionModeView.setVisibility(VISIBLE);
                             }
                         }
                     };
                 } else {
-                    ViewStubCompat stub = (ViewStubCompat) mSubDecor
-                            .findViewById(R.id.action_mode_bar_stub);
+                    ViewStubCompat stub = mSubDecor.findViewById(R.id.action_mode_bar_stub);
                     if (stub != null) {
                         // Set the layout inflater so that it is inflated with the action bar's context
                         stub.setLayoutInflater(LayoutInflater.from(getActionBarThemedContext()));
@@ -1238,7 +1332,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                         mFadeAnim.setListener(new ViewPropertyAnimatorListenerAdapter() {
                             @Override
                             public void onAnimationStart(View view) {
-                                mActionModeView.setVisibility(View.VISIBLE);
+                                mActionModeView.setVisibility(VISIBLE);
                                 mActionModeView.sendAccessibilityEvent(
                                         AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
                                 if (mActionModeView.getParent() instanceof View) {
@@ -1255,7 +1349,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                         });
                     } else {
                         mActionModeView.setAlpha(1f);
-                        mActionModeView.setVisibility(View.VISIBLE);
+                        mActionModeView.setVisibility(VISIBLE);
                         mActionModeView.sendAccessibilityEvent(
                                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
                         if (mActionModeView.getParent() instanceof View) {
@@ -1502,6 +1596,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     /**
      * From {@link LayoutInflater.Factory2}.
      */
+    @SuppressWarnings("NullableProblems")
     @Override
     public final View onCreateView(View parent, String name, Context context, AttributeSet attrs) {
         return createView(parent, name, context, attrs);
@@ -1510,6 +1605,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     /**
      * From {@link LayoutInflater.Factory2}.
      */
+    @SuppressWarnings("NullableProblems")
     @Override
     public View onCreateView(String name, Context context, AttributeSet attrs) {
         return onCreateView(null, name, context, attrs);
@@ -1849,7 +1945,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         return true;
     }
 
-    void checkCloseActionMenu(MenuBuilder menu) {
+    void checkCloseActionMenu(@NonNull MenuBuilder menu) {
         if (mClosingActionMenu) {
             return;
         }
@@ -1952,8 +2048,8 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         }
 
         if (handled) {
-            AudioManager audioManager = (AudioManager) mContext.getSystemService(
-                    Context.AUDIO_SERVICE);
+            AudioManager audioManager = (AudioManager) mContext.getApplicationContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
             if (audioManager != null) {
                 audioManager.playSoundEffect(AudioManager.FX_KEY_CLICK);
             } else {
@@ -2085,11 +2181,20 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     /**
      * Updates the status bar guard
      *
-     * @param insetTop the current top system window inset
+     * @param insets the current system window insets, or null if not available
+     * @param rectInsets the current system window insets if {@code insets} is not available
      * @return the new top system window inset
      */
-    int updateStatusGuard(int insetTop) {
+    final int updateStatusGuard(@Nullable final WindowInsetsCompat insets,
+            @Nullable final Rect rectInsets) {
+        int systemWindowInsetTop = 0;
+        if (insets != null) {
+            systemWindowInsetTop = insets.getSystemWindowInsetTop();
+        } else if (rectInsets != null) {
+            systemWindowInsetTop = rectInsets.top;
+        }
         boolean showStatusGuard = false;
+
         // Show the status guard when the non-overlay contextual action bar is showing
         if (mActionModeView != null) {
             if (mActionModeView.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
@@ -2102,29 +2207,57 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                         mTempRect1 = new Rect();
                         mTempRect2 = new Rect();
                     }
-                    final Rect insets = mTempRect1;
-                    final Rect localInsets = mTempRect2;
-                    insets.set(0, insetTop, 0, 0);
+                    final Rect innerInsets = mTempRect1;
+                    final Rect rect = mTempRect2;
+                    if (insets == null) {
+                        innerInsets.set(rectInsets);
+                    } else {
+                        innerInsets.set(
+                                insets.getSystemWindowInsetLeft(),
+                                insets.getSystemWindowInsetTop(),
+                                insets.getSystemWindowInsetRight(),
+                                insets.getSystemWindowInsetBottom());
+                    }
 
-                    ViewUtils.computeFitSystemWindows(mSubDecor, insets, localInsets);
-                    final int newMargin = localInsets.top == 0 ? insetTop : 0;
-                    if (mlp.topMargin != newMargin) {
+                    ViewUtils.computeFitSystemWindows(mSubDecor, innerInsets, rect);
+                    int newTopMargin = innerInsets.top;
+                    int newLeftMargin = innerInsets.left;
+                    int newRightMargin = innerInsets.right;
+
+                    // Must use root window insets for the guard, because the color views consume
+                    // the navigation bar inset if the window does not request LAYOUT_HIDE_NAV - but
+                    // the status guard is attached at the root.
+                    WindowInsetsCompat rootInsets = ViewCompat.getRootWindowInsets(mSubDecor);
+                    int newGuardLeftMargin =
+                            rootInsets == null ? 0 : rootInsets.getSystemWindowInsetLeft();
+                    int newGuardRightMargin =
+                            rootInsets == null ? 0 : rootInsets.getSystemWindowInsetRight();
+
+                    if (mlp.topMargin != newTopMargin || mlp.leftMargin != newLeftMargin
+                            || mlp.rightMargin != newRightMargin) {
                         mlpChanged = true;
-                        mlp.topMargin = insetTop;
+                        mlp.topMargin = newTopMargin;
+                        mlp.leftMargin = newLeftMargin;
+                        mlp.rightMargin = newRightMargin;
+                    }
 
-                        if (mStatusGuard == null) {
-                            mStatusGuard = new View(mContext);
-                            mStatusGuard.setBackgroundColor(mContext.getResources()
-                                    .getColor(R.color.abc_input_method_navigation_guard));
-                            mSubDecor.addView(mStatusGuard, -1,
-                                    new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                            insetTop));
-                        } else {
-                            ViewGroup.LayoutParams lp = mStatusGuard.getLayoutParams();
-                            if (lp.height != insetTop) {
-                                lp.height = insetTop;
-                                mStatusGuard.setLayoutParams(lp);
-                            }
+                    if (newTopMargin > 0 && mStatusGuard == null) {
+                        mStatusGuard = new View(mContext);
+                        mStatusGuard.setVisibility(GONE);
+                        final FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                                MATCH_PARENT, mlp.topMargin, Gravity.LEFT | Gravity.TOP);
+                        lp.leftMargin = newGuardLeftMargin;
+                        lp.rightMargin = newGuardRightMargin;
+                        mSubDecor.addView(mStatusGuard, -1, lp);
+                    } else if (mStatusGuard != null) {
+                        final ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams)
+                                mStatusGuard.getLayoutParams();
+                        if (lp.height != mlp.topMargin || lp.leftMargin != newGuardLeftMargin
+                                || lp.rightMargin != newGuardRightMargin) {
+                            lp.height = mlp.topMargin;
+                            lp.leftMargin = newGuardLeftMargin;
+                            lp.rightMargin = newGuardRightMargin;
+                            mStatusGuard.setLayoutParams(lp);
                         }
                     }
 
@@ -2132,12 +2265,17 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                     // always show the status guard above it.
                     showStatusGuard = mStatusGuard != null;
 
+                    if (showStatusGuard && mStatusGuard.getVisibility() != VISIBLE) {
+                        // If it wasn't previously shown, the color may be stale
+                        updateStatusGuardColor(mStatusGuard);
+                    }
+
                     // We only need to consume the insets if the action
                     // mode is overlaid on the app content (e.g. it's
                     // sitting in a FrameLayout, see
                     // screen_simple_overlay_action_mode.xml).
                     if (!mOverlayActionMode && showStatusGuard) {
-                        insetTop = 0;
+                        systemWindowInsetTop = 0;
                     }
                 } else {
                     // reset top margin
@@ -2152,10 +2290,18 @@ class AppCompatDelegateImpl extends AppCompatDelegate
             }
         }
         if (mStatusGuard != null) {
-            mStatusGuard.setVisibility(showStatusGuard ? View.VISIBLE : View.GONE);
+            mStatusGuard.setVisibility(showStatusGuard ? VISIBLE : GONE);
         }
 
-        return insetTop;
+        return systemWindowInsetTop;
+    }
+
+    private void updateStatusGuardColor(View v) {
+        boolean lightStatusBar = (ViewCompat.getWindowSystemUiVisibility(v)
+                & SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0;
+        v.setBackgroundColor(lightStatusBar
+                ? ContextCompat.getColor(mContext, R.color.abc_decor_view_status_guard_light)
+                : ContextCompat.getColor(mContext, R.color.abc_decor_view_status_guard));
     }
 
     private void throwFeatureRequestIfSubDecorInstalled() {
@@ -2216,6 +2362,9 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     @SuppressWarnings("deprecation")
     private boolean applyDayNight(final boolean allowRecreation) {
         if (mIsDestroyed) {
+            if (DEBUG) {
+                Log.d(TAG, "applyDayNight. Skipping because host is destroyed");
+            }
             // If we're destroyed, ignore the call
             return false;
         }
@@ -2241,10 +2390,19 @@ class AppCompatDelegateImpl extends AppCompatDelegate
     }
 
     @Override
+    @RequiresApi(17)
     public void setLocalNightMode(@NightMode int mode) {
+        if (DEBUG) {
+            Log.d(TAG, String.format("setLocalNightMode. New: %d, Current: %d",
+                    mode, mLocalNightMode));
+        }
         if (mLocalNightMode != mode) {
             mLocalNightMode = mode;
-            applyDayNight();
+            if (mBaseContextAttached) {
+                // If we the base context is attached, we call through to apply the new value.
+                // Otherwise we just wait for attachBaseContext/onCreate
+                applyDayNight();
+            }
         }
     }
 
@@ -2264,7 +2422,8 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                 return mode;
             case MODE_NIGHT_AUTO_TIME:
                 if (Build.VERSION.SDK_INT >= 23) {
-                    UiModeManager uiModeManager = context.getSystemService(UiModeManager.class);
+                    UiModeManager uiModeManager = context.getApplicationContext()
+                            .getSystemService(UiModeManager.class);
                     if (uiModeManager.getNightMode() == UiModeManager.MODE_NIGHT_AUTO) {
                         // If we're set to AUTO and the system's auto night mode is already enabled,
                         // we'll just let the system handle it by returning FOLLOW_SYSTEM
@@ -2338,39 +2497,49 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                 createOverrideConfigurationForDayNight(mContext, mode, null);
 
         final boolean activityHandlingUiMode = isActivityManifestHandlingUiMode();
-
         final int currentNightMode = mContext.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK;
         final int newNightMode = overrideConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK;
+
+        if (DEBUG) {
+            Log.d(TAG, String.format(
+                    "updateForNightMode [allowRecreation:%s, currentNightMode:%d, "
+                            + "newNightMode:%d, activityHandlingUiMode:%s, baseContextAttached:%s, "
+                            + "created:%s, canReturnDifferentContext:%s, host:%s]",
+                    allowRecreation, currentNightMode, newNightMode, activityHandlingUiMode,
+                    mBaseContextAttached, mCreated, sCanReturnDifferentContext, mHost));
+        }
 
         if (currentNightMode != newNightMode
                 && allowRecreation
                 && !activityHandlingUiMode
                 && mBaseContextAttached
-                && (sCanUseConfigurationContext || mCreated)
-                && mHost instanceof Activity) {
-            // If we're an attached Activity, we can recreate to apply if we can use the
+                && (sCanReturnDifferentContext || mCreated)
+                && mHost instanceof Activity
+                && !((Activity) mHost).isChild()) {
+            // If we're an attached, standalone Activity, we can recreate() to apply using the
             // attachBaseContext() + createConfigurationContext() code path.
-            // If we can't use createConfigurationContext(), we need to use updateConfiguration()
-            // before we're 'created' (below)
+            // Else, we need to use updateConfiguration() before we're 'created' (below)
             if (DEBUG) {
-                Log.d(TAG, "updateForNightMode. Recreating Activity");
+                Log.d(TAG, "updateForNightMode attempting to recreate Activity: " + mHost);
             }
             ActivityCompat.recreate((Activity) mHost);
             handled = true;
+        } else if (DEBUG) {
+            Log.d(TAG, "updateForNightMode not recreating Activity: " + mHost);
         }
 
         if (!handled && currentNightMode != newNightMode) {
             // Else we need to use the updateConfiguration path
             if (DEBUG) {
-                Log.d(TAG, "updateForNightMode. Updating resources config");
+                Log.d(TAG, "updateForNightMode. Updating resources config on host: " + mHost);
             }
             updateResourcesConfigurationForNightMode(newNightMode, activityHandlingUiMode, null);
             handled = true;
         }
 
         if (DEBUG && !handled) {
-            Log.d(TAG, "updateForNightMode. Skipping. Night mode: " + mode);
+            Log.d(TAG, "updateForNightMode. Skipping. Night mode: " + mode + " for host:" + mHost);
         }
 
         // Notify the activity of the night mode. We only notify if we handled the change,
@@ -2513,6 +2682,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
 
         @Override
         public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+            ViewCompat.requestApplyInsets(mSubDecor);
             return mWrapped.onPrepareActionMode(mode, menu);
         }
 
@@ -2534,7 +2704,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                 mFadeAnim.setListener(new ViewPropertyAnimatorListenerAdapter() {
                     @Override
                     public void onAnimationEnd(View view) {
-                        mActionModeView.setVisibility(View.GONE);
+                        mActionModeView.setVisibility(GONE);
                         if (mActionModePopup != null) {
                             mActionModePopup.dismiss();
                         } else if (mActionModeView.getParent() instanceof View) {
@@ -2543,6 +2713,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                         mActionModeView.removeAllViews();
                         mFadeAnim.setListener(null);
                         mFadeAnim = null;
+                        ViewCompat.requestApplyInsets(mSubDecor);
                     }
                 });
             }
@@ -2550,6 +2721,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
                 mAppCompatCallback.onSupportActionModeFinished(mActionMode);
             }
             mActionMode = null;
+            ViewCompat.requestApplyInsets(mSubDecor);
         }
     }
 
@@ -2558,7 +2730,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         }
 
         @Override
-        public void onCloseMenu(MenuBuilder menu, boolean allMenusAreClosing) {
+        public void onCloseMenu(@NonNull MenuBuilder menu, boolean allMenusAreClosing) {
             final Menu parentMenu = menu.getRootMenu();
             final boolean isSubMenu = parentMenu != menu;
             final PanelFeatureState panel = findMenuPanel(isSubMenu ? parentMenu : menu);
@@ -2575,8 +2747,9 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         }
 
         @Override
-        public boolean onOpenSubMenu(MenuBuilder subMenu) {
-            if (subMenu == null && mHasActionBar) {
+        public boolean onOpenSubMenu(@NonNull MenuBuilder subMenu) {
+            // Only dispatch for the root menu
+            if (subMenu == subMenu.getRootMenu() && mHasActionBar) {
                 Window.Callback cb = getWindowCallback();
                 if (cb != null && !mIsDestroyed) {
                     cb.onMenuOpened(FEATURE_SUPPORT_ACTION_BAR, subMenu);
@@ -2591,7 +2764,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         }
 
         @Override
-        public boolean onOpenSubMenu(MenuBuilder subMenu) {
+        public boolean onOpenSubMenu(@NonNull MenuBuilder subMenu) {
             Window.Callback cb = getWindowCallback();
             if (cb != null) {
                 cb.onMenuOpened(FEATURE_SUPPORT_ACTION_BAR, subMenu);
@@ -2600,7 +2773,7 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         }
 
         @Override
-        public void onCloseMenu(MenuBuilder menu, boolean allMenusAreClosing) {
+        public void onCloseMenu(@NonNull MenuBuilder menu, boolean allMenusAreClosing) {
             checkCloseActionMenu(menu);
         }
     }
@@ -3097,7 +3270,8 @@ class AppCompatDelegateImpl extends AppCompatDelegate
         private final PowerManager mPowerManager;
 
         AutoBatteryNightModeManager(@NonNull Context context) {
-            mPowerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            mPowerManager = (PowerManager) context.getApplicationContext()
+                    .getSystemService(Context.POWER_SERVICE);
         }
 
         @ApplyableNightMode

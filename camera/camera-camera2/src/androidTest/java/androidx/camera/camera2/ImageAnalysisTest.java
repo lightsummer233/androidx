@@ -19,26 +19,27 @@ package androidx.camera.camera2;
 import static com.google.common.truth.Truth.assertThat;
 
 import static org.junit.Assume.assumeTrue;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 
 import android.Manifest;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.util.Rational;
 import android.util.Size;
+import android.view.Surface;
 
 import androidx.annotation.GuardedBy;
+import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.CameraXConfig;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageAnalysis.Analyzer;
 import androidx.camera.core.ImageAnalysis.BackpressureStrategy;
-import androidx.camera.core.ImageAnalysisConfig;
 import androidx.camera.core.ImageProxy;
-import androidx.camera.core.UseCase.StateChangeCallback;
+import androidx.camera.core.impl.ImageAnalysisConfig;
+import androidx.camera.core.impl.ImageOutputConfig;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.testing.CameraUtil;
 import androidx.camera.testing.fakes.FakeLifecycleOwner;
@@ -54,7 +55,6 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.Mockito;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -65,10 +65,9 @@ import java.util.concurrent.TimeUnit;
 @LargeTest
 @RunWith(AndroidJUnit4.class)
 public final class ImageAnalysisTest {
+    private static final Size GUARANTEED_RESOLUTION = new Size(640, 480);
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
     private final ImageAnalysisConfig mDefaultConfig = ImageAnalysis.DEFAULT_CONFIG.getConfig(null);
-    private final StateChangeCallback mMockCallback = Mockito.mock(StateChangeCallback.class);
-    private final Analyzer mMockAnalyzer = Mockito.mock(Analyzer.class);
     private final Object mAnalysisResultLock = new Object();
     @GuardedBy("mAnalysisResultLock")
     private Set<ImageProperties> mAnalysisResults;
@@ -100,7 +99,7 @@ public final class ImageAnalysisTest {
                     image.close();
                 };
         Context context = ApplicationProvider.getApplicationContext();
-        CameraXConfig config = Camera2Config.defaultConfig(context);
+        CameraXConfig config = Camera2Config.defaultConfig();
 
         CameraX.initialize(context, config);
 
@@ -126,30 +125,49 @@ public final class ImageAnalysisTest {
     }
 
     @Test
-    @UiThreadTest
-    public void becomesActive_whenHasAnalyzer() {
-        ImageAnalysis useCase = ImageAnalysis.Builder.fromConfig(mDefaultConfig).build();
-        CameraX.bindToLifecycle(mLifecycleOwner, mCameraSelector, useCase);
-        mLifecycleOwner.startAndResume();
+    public void canSupportGuaranteedSize()
+            throws InterruptedException, CameraInfoUnavailableException {
+        // CameraSelector.LENS_FACING_FRONT/LENS_FACING_BACK are defined as constant int 0 and 1.
+        // Using for-loop to check both front and back device cameras can support the guaranteed
+        // 640x480 size.
+        for (int i = 0; i <= 1; i++) {
+            final int lensFacing = i;
+            if (!CameraUtil.hasCameraWithLensFacing(lensFacing)) {
+                continue;
+            }
 
-        useCase.addStateChangeCallback(mMockCallback);
+            // Checks camera device sensor degrees to set correct target rotation value to make sure
+            // the exactly matching result size 640x480 can be selected if the device supports it.
+            Integer sensorOrientation = CameraUtil.getSensorOrientation(
+                    CameraSelector.LENS_FACING_BACK);
+            boolean isRotateNeeded = (sensorOrientation % 180) != 0;
+            ImageAnalysis useCase = new ImageAnalysis.Builder().setTargetResolution(
+                    GUARANTEED_RESOLUTION).setTargetRotation(
+                    isRotateNeeded ? Surface.ROTATION_90 : Surface.ROTATION_0).build();
+            mInstrumentation.runOnMainSync(() -> {
+                CameraSelector cameraSelector = new CameraSelector.Builder().requireLensFacing(
+                        lensFacing).build();
+                CameraX.bindToLifecycle(mLifecycleOwner, cameraSelector, useCase);
+                mLifecycleOwner.startAndResume();
+                useCase.setAnalyzer(CameraXExecutors.newHandlerExecutor(mHandler), mAnalyzer);
+            });
 
-        useCase.setAnalyzer(CameraXExecutors.newHandlerExecutor(mHandler), mMockAnalyzer);
+            assertThat(mAnalysisResultsSemaphore.tryAcquire(5, TimeUnit.SECONDS)).isTrue();
 
-        verify(mMockCallback, times(1)).onUseCaseActive(useCase);
-    }
+            synchronized (mAnalysisResultLock) {
+                // Check the analyzed image exactly matches 640x480 size. This test can also check
+                // whether the guaranteed resolution 640x480 is really supported for YUV_420_888
+                // format on the devices when running the test.
+                assertThat(GUARANTEED_RESOLUTION).isEqualTo(
+                        mAnalysisResults.iterator().next().mResolution);
+            }
 
-    @Test
-    @UiThreadTest
-    public void becomesInactive_whenNoAnalyzer() {
-        ImageAnalysis useCase = ImageAnalysis.Builder.fromConfig(mDefaultConfig).build();
-        CameraX.bindToLifecycle(mLifecycleOwner, mCameraSelector, useCase);
-        mLifecycleOwner.startAndResume();
-        useCase.addStateChangeCallback(mMockCallback);
-        useCase.setAnalyzer(CameraXExecutors.newHandlerExecutor(mHandler), mMockAnalyzer);
-        useCase.clearAnalyzer();
-
-        verify(mMockCallback, times(1)).onUseCaseInactive(useCase);
+            // Reset the environment to run test for the other lens facing camera device.
+            mInstrumentation.runOnMainSync(() -> {
+                CameraX.unbindAll();
+                mLifecycleOwner.pauseAndStop();
+            });
+        }
     }
 
     @Test
@@ -218,6 +236,37 @@ public final class ImageAnalysisTest {
 
         // Should not be less than 1
         assertThat(depth).isAtLeast(1);
+    }
+
+    @Test
+    public void targetRotationCanBeUpdatedAfterUseCaseIsCreated() {
+        ImageAnalysis imageAnalysis =
+                new ImageAnalysis.Builder().setTargetRotation(Surface.ROTATION_0).build();
+        imageAnalysis.setTargetRotation(Surface.ROTATION_90);
+
+        assertThat(imageAnalysis.getTargetRotation()).isEqualTo(Surface.ROTATION_90);
+    }
+
+    @Test
+    public void targetResolutionIsUpdatedAfterTargetRotationIsUpdated() {
+        // setTargetResolution will also set corresponding value to targetAspectRatioCustom.
+        ImageAnalysis imageAnalysis = new ImageAnalysis.Builder().setTargetResolution(
+                GUARANTEED_RESOLUTION).setTargetRotation(Surface.ROTATION_0).build();
+
+        // Updates target rotation from ROTATION_0 to ROTATION_90.
+        imageAnalysis.setTargetRotation(Surface.ROTATION_90);
+
+        ImageOutputConfig newConfig = (ImageOutputConfig) imageAnalysis.getUseCaseConfig();
+        Size expectedTargetResolution = new Size(GUARANTEED_RESOLUTION.getHeight(),
+                GUARANTEED_RESOLUTION.getWidth());
+        Rational expectedTargetAspectRatioCustom = new Rational(GUARANTEED_RESOLUTION.getHeight(),
+                GUARANTEED_RESOLUTION.getWidth());
+
+        // Expected targetResolution and targetAspectRatioCustom will be reversed from original
+        // target resolution.
+        assertThat(newConfig.getTargetResolution().equals(expectedTargetResolution)).isTrue();
+        assertThat(newConfig.getTargetAspectRatioCustom().equals(
+                expectedTargetAspectRatioCustom)).isTrue();
     }
 
     private static class ImageProperties {

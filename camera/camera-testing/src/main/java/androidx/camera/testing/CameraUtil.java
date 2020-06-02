@@ -33,9 +33,9 @@ import androidx.annotation.IntDef;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresPermission;
-import androidx.camera.core.CameraInternal;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.UseCase;
+import androidx.camera.core.impl.CameraInternal;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
 import androidx.core.util.Preconditions;
 import androidx.test.core.app.ApplicationProvider;
@@ -221,26 +221,6 @@ public final class CameraUtil {
     }
 
     /**
-     * Opens a camera and associates the camera with multiple use cases.
-     *
-     * <p>Sets the use case to be online and active, so that the use case is in a state to issue
-     * capture requests to the camera. The caller is responsible for making the use case inactive
-     * and offline and for closing the camera afterwards.
-     *
-     * @param cameraId       to open
-     * @param cameraInternal to open
-     * @param useCases       to associate with
-     */
-    public static void openCameraWithUseCase(String cameraId, CameraInternal cameraInternal,
-            UseCase... useCases) {
-        cameraInternal.addOnlineUseCase(Arrays.asList(useCases));
-        for (UseCase useCase : useCases) {
-            useCase.attachCameraControl(cameraId, cameraInternal.getCameraControlInternal());
-            cameraInternal.onUseCaseActive(useCase);
-        }
-    }
-
-    /**
      * Detach multiple use cases from a camera.
      *
      * <p>Sets the use cases to be inactive and remove from the online list.
@@ -252,7 +232,7 @@ public final class CameraUtil {
         for (UseCase useCase : useCases) {
             cameraInternal.onUseCaseInactive(useCase);
         }
-        cameraInternal.removeOnlineUseCase(Arrays.asList(useCases));
+        cameraInternal.detachUseCases(Arrays.asList(useCases));
     }
 
     /**
@@ -294,20 +274,33 @@ public final class CameraUtil {
      * @throws IllegalStateException if the CAMERA permission is not currently granted.
      */
     public static boolean hasCameraWithLensFacing(@CameraSelector.LensFacing int lensFacing) {
+        return getCameraCharacteristics(lensFacing) != null;
+    }
+
+    /**
+     * Gets the camera id of the first camera with the given lensFacing.
+     *
+     * @param lensFacing The desired camera lensFacing.
+     * @return Camera id of the first camera with the given lensFacing, null if there's no camera
+     * has the lensFacing.
+     * @throws IllegalStateException if the CAMERA permission is not currently granted.
+     */
+    @Nullable
+    public static String getCameraIdWithLensFacing(@CameraSelector.LensFacing int lensFacing) {
         @SupportedLensFacingInt
         int lensFacingInteger = getLensFacingIntFromEnum(lensFacing);
         for (String cameraId : getCameraIdListOrThrow()) {
             CameraCharacteristics characteristics = getCameraCharacteristicsOrThrow(cameraId);
             Integer cameraLensFacing = characteristics.get(CameraCharacteristics.LENS_FACING);
             if (cameraLensFacing != null && cameraLensFacing.intValue() == lensFacingInteger) {
-                return true;
+                return cameraId;
             }
         }
-        return false;
+        return null;
     }
 
     /**
-     * Check if the device has a flash unit with the specified lensFacing.
+     * Checks if the device has a flash unit with the specified lensFacing.
      *
      * @param lensFacing The desired camera lensFacing.
      * @return True if the device has flash unit with the specified LensFacing.
@@ -328,6 +321,27 @@ public final class CameraUtil {
             }
         }
         return false;
+    }
+
+    /**
+     * Gets the {@link CameraCharacteristics} by specified lens facing if possible.
+     *
+     * @return the camera characteristics for the given lens facing or {@code null} if it can't
+     * be retrieved.
+     */
+    @Nullable
+    public static CameraCharacteristics getCameraCharacteristics(
+            @CameraSelector.LensFacing int lensFacing) {
+        @SupportedLensFacingInt
+        int lensFacingInteger = getLensFacingIntFromEnum(lensFacing);
+        for (String cameraId : getCameraIdListOrThrow()) {
+            CameraCharacteristics characteristics = getCameraCharacteristicsOrThrow(cameraId);
+            Integer cameraLensFacing = characteristics.get(CameraCharacteristics.LENS_FACING);
+            if (cameraLensFacing != null && cameraLensFacing.intValue() == lensFacingInteger) {
+                return characteristics;
+            }
+        }
+        return null;
     }
 
     /**
@@ -358,6 +372,28 @@ public final class CameraUtil {
                 throw new IllegalArgumentException(
                         "Unsupported lens facing integer: " + lensFacingInteger);
         }
+    }
+
+    /**
+     * Gets if the sensor orientation of the given lens facing.
+     *
+     * @param lensFacing The desired camera lensFacing.
+     * @return The sensor orientation degrees, or null if it's undefined.
+     * @throws IllegalStateException if the CAMERA permission is not currently granted.
+     */
+    @Nullable
+    public static Integer getSensorOrientation(@CameraSelector.LensFacing int lensFacing) {
+        @SupportedLensFacingInt
+        int lensFacingInteger = getLensFacingIntFromEnum(lensFacing);
+        for (String cameraId : getCameraIdListOrThrow()) {
+            CameraCharacteristics characteristics = getCameraCharacteristicsOrThrow(cameraId);
+            Integer cameraLensFacing = characteristics.get(CameraCharacteristics.LENS_FACING);
+            if (cameraLensFacing == null || cameraLensFacing.intValue() != lensFacingInteger) {
+                continue;
+            }
+            return characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        }
+        return null;
     }
 
     /**
@@ -399,7 +435,8 @@ public final class CameraUtil {
      * @return the camera id list
      * @throws IllegalStateException if the CAMERA permission is not currently granted.
      */
-    private static CameraCharacteristics getCameraCharacteristicsOrThrow(String cameraId) {
+    @NonNull
+    private static CameraCharacteristics getCameraCharacteristicsOrThrow(@NonNull String cameraId) {
         try {
             return getCameraManager().getCameraCharacteristics(cameraId);
         } catch (CameraAccessException e) {

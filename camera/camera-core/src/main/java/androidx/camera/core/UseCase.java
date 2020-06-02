@@ -16,23 +16,27 @@
 
 package androidx.camera.core;
 
+import android.graphics.Rect;
+import android.media.ImageReader;
 import android.util.Size;
+import android.view.Surface;
 
-import androidx.annotation.CallSuper;
 import androidx.annotation.GuardedBy;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
-import androidx.camera.core.Config.Option;
-import androidx.camera.core.UseCaseConfig.Builder;
 import androidx.camera.core.impl.CameraControlInternal;
+import androidx.camera.core.impl.CameraInternal;
+import androidx.camera.core.impl.Config.Option;
+import androidx.camera.core.impl.ImageOutputConfig;
+import androidx.camera.core.impl.MutableConfig;
+import androidx.camera.core.impl.SessionConfig;
+import androidx.camera.core.impl.UseCaseConfig;
 import androidx.core.util.Preconditions;
 
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.HashSet;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
 
@@ -44,50 +48,33 @@ import java.util.Set;
  * the Camera.
  */
 public abstract class UseCase {
-    private static final String TAG = "UseCase";
-
     /**
      * The set of {@link StateChangeCallback} that are currently listening state transitions of this
      * use case.
      */
     private final Set<StateChangeCallback> mStateChangeCallbacks = new HashSet<>();
 
-    /**
-     * A map of camera id and CameraControlInternal. A CameraControlInternal will be attached
-     * into the usecase after usecase is bound to lifecycle. It is used for controlling
-     * zoom/focus/flash/triggering Af or AE.
-     */
-    private final Map<String, CameraControlInternal> mAttachedCameraControlMap = new HashMap<>();
+    // The currently attached session config
+    private SessionConfig mAttachedSessionConfig = SessionConfig.defaultEmptySessionConfig();
 
     /**
-     * A map of the names of the {@link android.hardware.camera2.CameraDevice} to the {@link
-     * SessionConfig} that have been attached to this UseCase
+     * The resolution assigned to the {@link UseCase} based on the attached camera.
      */
-    private final Map<String, SessionConfig> mAttachedCameraIdToSessionConfigMap = new HashMap<>();
+    private Size mAttachedResolution;
 
     /**
-     * A map of the names of the {@link android.hardware.camera2.CameraDevice} to the surface
-     * resolution that have been attached to this UseCase
+     * The crop rect calculated at the time of binding based on {@link ViewPort}.
      */
-    private final Map<String, Size> mAttachedSurfaceResolutionMap = new HashMap<>();
+    @Nullable
+    private Rect mViewPortCropRect;
 
     private State mState = State.INACTIVE;
 
     private UseCaseConfig<?> mUseCaseConfig;
 
-    private final Object mBoundCameraLock = new Object();
-    @GuardedBy("mBoundCameraLock")
-    private CameraInternal mBoundCamera;
-
-    /**
-     * Except for ImageFormat.JPEG or ImageFormat.YUV, other image formats like SurfaceTexture or
-     * MediaCodec classes will be mapped to internal format HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED
-     * (0x22) in StreamConfigurationMap.java. 0x22 is also the code for ImageFormat.PRIVATE. But
-     * there is no ImageFormat.PRIVATE supported before Android level 23. There is same internal
-     * code 0x22 for internal corresponding format HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED.
-     * Therefore, setting 0x22 as default image format.
-     */
-    private int mImageFormat = ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE;
+    private final Object mCameraLock = new Object();
+    @GuardedBy("mCameraLock")
+    private CameraInternal mCamera;
 
     /**
      * Creates a named instance of the use case.
@@ -109,13 +96,14 @@ public abstract class UseCase {
      * the pre-populated builder. If <code>null</code> is returned, then the user-supplied
      * configuration will be used directly.
      *
-     * @param lensFacing The lensFacing that the default builder will target to.
+     * @param cameraInfo The {@link CameraInfo} of the camera that the default builder will
+     *                   target to, null if it doesn't target to any camera.
      * @return A builder pre-populated with use case default options.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable Integer lensFacing) {
+    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable CameraInfo cameraInfo) {
         return null;
     }
 
@@ -124,8 +112,8 @@ public abstract class UseCase {
      *
      * <p>This configuration will be combined with the default configuration that is contained in
      * the pre-populated builder supplied by {@link #getDefaultBuilder}, if it exists and the
-     * behavior of {@link #applyDefaults(UseCaseConfig, Builder)} is not overridden. Once this
-     * method returns, the combined use case configuration can be retrieved with
+     * behavior of {@link #applyDefaults(UseCaseConfig, UseCaseConfig.Builder)} is not overridden.
+     * Once this method returns, the combined use case configuration can be retrieved with
      * {@link #getUseCaseConfig()}.
      *
      * <p>This method alone will not make any changes to the {@link SessionConfig}, it is up to
@@ -137,17 +125,9 @@ public abstract class UseCase {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     protected final void updateUseCaseConfig(@NonNull UseCaseConfig<?> useCaseConfig) {
-        updateUseCaseConfig(useCaseConfig, getBoundCamera());
-    }
-
-    private void updateUseCaseConfig(@NonNull UseCaseConfig<?> useCaseConfig,
-            @Nullable CameraInternal boundCamera) {
         // Attempt to retrieve builder containing defaults for this use case's config
-        Integer lensFacing = null;
-        if (boundCamera != null) {
-            lensFacing = boundCamera.getCameraInfoInternal().getLensFacing();
-        }
-        UseCaseConfig.Builder<?, ?, ?> defaultBuilder = getDefaultBuilder(lensFacing);
+        UseCaseConfig.Builder<?, ?, ?> defaultBuilder =
+                getDefaultBuilder(getCamera() == null ? null : getCamera().getCameraInfo());
 
         // Combine with default configuration.
         mUseCaseConfig = applyDefaults(useCaseConfig, defaultBuilder);
@@ -175,73 +155,46 @@ public abstract class UseCase {
             return userConfig;
         }
 
+        MutableConfig defaultMutableConfig = defaultConfigBuilder.getMutableConfig();
+
+        // If OPTION_TARGET_ASPECT_RATIO has been set by the user, remove
+        // OPTION_TARGET_ASPECT_RATIO_CUSTOM from defaultConfigBuilder. Otherwise, it may cause
+        // aspect ratio mismatched issue.
+        if (userConfig.containsOption(ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO)
+                && defaultMutableConfig.containsOption(
+                ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM)) {
+            defaultMutableConfig.removeOption(ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM);
+        }
+
         // If any options need special handling, this is the place to do it. For now we'll just copy
         // over all options.
         for (Option<?> opt : userConfig.listOptions()) {
             @SuppressWarnings("unchecked") // Options/values are being copied directly
                     Option<Object> objectOpt = (Option<Object>) opt;
 
-            defaultConfigBuilder.getMutableConfig().insertOption(
-                    objectOpt, userConfig.retrieveOption(objectOpt));
+            defaultMutableConfig.insertOption(objectOpt,
+                    userConfig.getOptionPriority(opt), userConfig.retrieveOption(objectOpt));
         }
 
-        // Since builder is a UseCaseConfig.Builder, it should produce a UseCaseConfig
-        @SuppressWarnings("unchecked")
-        UseCaseConfig<?> defaultConfig = defaultConfigBuilder.getUseCaseConfig();
-        return defaultConfig;
+        return defaultConfigBuilder.getUseCaseConfig();
     }
 
     /**
-     * Get the names of the cameras which are attached to this use case.
-     *
-     * <p>The names will correspond to those of the camera as defined by {@link
-     * android.hardware.camera2.CameraManager}.
+     * Sets the {@link SessionConfig} that will be used by the attached {@link Camera}.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public Set<String> getAttachedCameraIds() {
-        return mAttachedCameraIdToSessionConfigMap.keySet();
-    }
-
-    /**
-     * Attaches the UseCase to a {@link android.hardware.camera2.CameraDevice} with the
-     * corresponding name.
-     *
-     * @param cameraId The name of the camera as defined by {@link
-     *                 android.hardware.camera2.CameraManager#getCameraIdList()}.
-     * @hide
-     */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    protected void attachToCamera(String cameraId, SessionConfig sessionConfig) {
-        mAttachedCameraIdToSessionConfigMap.put(cameraId, sessionConfig);
+    protected void updateSessionConfig(@NonNull SessionConfig sessionConfig) {
+        mAttachedSessionConfig = sessionConfig;
     }
 
     /**
      * Add a {@link StateChangeCallback}, which listens to this UseCase's active and inactive
      * transition events.
-     *
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    public void addStateChangeCallback(@NonNull StateChangeCallback callback) {
+    private void addStateChangeCallback(@NonNull StateChangeCallback callback) {
         mStateChangeCallbacks.add(callback);
-    }
-
-    /**
-     * Attach a CameraControlInternal to this use case.
-     *
-     * @hide
-     */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    public final void attachCameraControl(String cameraId, CameraControlInternal cameraControl) {
-        mAttachedCameraControlMap.put(cameraId, cameraControl);
-        onCameraControlReady(cameraId);
-    }
-
-    /** Detach a CameraControlInternal from this use case. */
-    final void detachCameraControl(String cameraId) {
-        mAttachedCameraControlMap.remove(cameraId);
     }
 
     /**
@@ -249,30 +202,20 @@ public abstract class UseCase {
      * transition events.
      *
      * <p>If the listener isn't currently listening to the UseCase then this call does nothing.
-     *
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    public void removeStateChangeCallback(@NonNull StateChangeCallback callback) {
+    private void removeStateChangeCallback(@NonNull StateChangeCallback callback) {
         mStateChangeCallbacks.remove(callback);
     }
 
     /**
-     * Get the {@link SessionConfig} for the specified camera id.
+     * Get the current {@link SessionConfig}.
      *
-     * @param cameraId the id of the camera as referred to be {@link
-     *                 android.hardware.camera2.CameraManager}
-     * @throws IllegalArgumentException if no camera with the specified cameraId is attached
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public SessionConfig getSessionConfig(String cameraId) {
-        SessionConfig sessionConfig = mAttachedCameraIdToSessionConfigMap.get(cameraId);
-        if (sessionConfig == null) {
-            throw new IllegalArgumentException("Invalid camera: " + cameraId);
-        } else {
-            return sessionConfig;
-        }
+    @Nullable
+    public SessionConfig getSessionConfig() {
+        return mAttachedSessionConfig;
     }
 
     /**
@@ -348,26 +291,29 @@ public abstract class UseCase {
     }
 
     /**
-     * Returns the camera ID for the currently bound camera, or throws an exception if no camera is
-     * bound.
+     * Returns the camera ID for the currently attached camera, or throws an exception if no
+     * camera is attached.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    protected String getBoundCameraId() {
-        return Preconditions.checkNotNull(getBoundCamera(),
-                "No camera bound to use case: " + this).getCameraInfoInternal().getCameraId();
+    protected String getCameraId() {
+        return Preconditions.checkNotNull(getCamera(),
+                "No camera attached to use case: " + this).getCameraInfoInternal().getCameraId();
     }
 
     /**
-     * Checks whether the provided camera ID is the currently bound camera ID.
+     * Checks whether the provided camera ID is the currently attached camera ID.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected boolean isCurrentlyBoundCamera(@NonNull String cameraId) {
-        return Objects.equals(cameraId, getBoundCameraId());
+    protected boolean isCurrentCamera(@NonNull String cameraId) {
+        if (getCamera() == null) {
+            return false;
+        }
+        return Objects.equals(cameraId, getCameraId());
     }
 
     /**
@@ -376,18 +322,22 @@ public abstract class UseCase {
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    @CallSuper
-    protected void clear() {
-        EventCallback eventCallback = mUseCaseConfig.getUseCaseEventCallback(null);
-        if (eventCallback != null) {
-            eventCallback.onUnbind();
-        }
+    public void clear() {
+    }
 
-        synchronized (mBoundCameraLock) {
-            mBoundCamera = null;
-        }
-
-        mStateChangeCallbacks.clear();
+    /**
+     * Called use case is unbound from lifecycle or the bound lifecycle is destroyed.
+     *
+     * TODO(b/152430679): remove this once UseCase can be reused. UseCase holds reference to user
+     * callbacks which causes memory leak. (see https://issuetracker.google.com/141188637) As
+     * long as the UseCase is never reused, it's safe to clear user callbacks when the lifecycle
+     * ends or unbinds. The proper fix should be breaking reference between Camera->UseCase
+     * when camera is detached (ON_STOP).
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    public void onDestroy() {
     }
 
     /** @hide */
@@ -409,67 +359,56 @@ public abstract class UseCase {
     }
 
     /**
-     * Returns the currently bound {@link Camera} or {@code null} if none is bound.
+     * Returns the currently attached {@link Camera} or {@code null} if none is attached.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    public CameraInternal getBoundCamera() {
-        synchronized (mBoundCameraLock) {
-            return mBoundCamera;
+    public CameraInternal getCamera() {
+        synchronized (mCameraLock) {
+            return mCamera;
         }
     }
 
     /**
      * Retrieves the currently attached surface resolution.
      *
-     * @param cameraId the camera id for the desired surface.
      * @return the currently attached surface resolution for the given camera id.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public Size getAttachedSurfaceResolution(String cameraId) {
-        return mAttachedSurfaceResolutionMap.get(cameraId);
+    @Nullable
+    public Size getAttachedSurfaceResolution() {
+        return mAttachedResolution;
     }
 
     /**
-     * Offers suggested resolutions.
-     *
-     * <p>The keys of suggestedResolutionMap should only be cameraIds that are valid for this use
-     * case.
+     * Offers suggested resolution for the UseCase.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public void updateSuggestedResolution(Map<String, Size> suggestedResolutionMap) {
-        Map<String, Size> resolutionMap = onSuggestedResolutionUpdated(suggestedResolutionMap);
-
-        for (Entry<String, Size> entry : resolutionMap.entrySet()) {
-            mAttachedSurfaceResolutionMap.put(entry.getKey(), entry.getValue());
-        }
+    public void updateSuggestedResolution(@NonNull Size suggestedResolution) {
+        mAttachedResolution = onSuggestedResolutionUpdated(suggestedResolution);
     }
 
     /**
      * Called when binding new use cases via {@code CameraX#bindToLifecycle(LifecycleOwner,
      * CameraSelector, UseCase...)}.
      *
-     * <p>Override to create necessary objects like {@link android.media.ImageReader} depending
+     * <p>Override to create necessary objects like {@link ImageReader} depending
      * on the resolution.
      *
-     * @param suggestedResolutionMap A map of the names of the {@link
-     *                               android.hardware.camera2.CameraDevice} to the suggested
-     *                               resolution that depends on camera
-     *                               device capability and what and how many use cases will be
-     *                               bound.
-     * @return The map with the resolutions that finally used to create the SessionConfig to
+     * @param suggestedResolution The suggested resolution that depends on camera device
+     *                            capability and what and how many use cases will be bound.
+     * @return The resolution that finally used to create the SessionConfig to
      * attach to the camera device.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    protected abstract Map<String, Size> onSuggestedResolutionUpdated(
-            @NonNull Map<String, Size> suggestedResolutionMap);
+    protected abstract Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution);
 
     /**
      * Called when CameraControlInternal is attached into the UseCase. UseCase may need to
@@ -479,43 +418,69 @@ public abstract class UseCase {
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected void onCameraControlReady(String cameraId) {
+    protected void onCameraControlReady() {
     }
 
     /**
-     * Called when use case is binding to life cycle via
-     * {@code CameraX#bindToLifecycle(LifecycleOwner, CameraSelector, UseCase...)}.
+     * Called when use case is attaching to a camera.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected void onBind(@NonNull CameraInternal camera) {
-        synchronized (mBoundCameraLock) {
-            mBoundCamera = camera;
+    protected void onAttach(@NonNull CameraInternal camera) {
+        synchronized (mCameraLock) {
+            mCamera = camera;
+            addStateChangeCallback(camera);
         }
-        updateUseCaseConfig(mUseCaseConfig, camera);
+        updateUseCaseConfig(mUseCaseConfig);
         EventCallback eventCallback = mUseCaseConfig.getUseCaseEventCallback(null);
         if (eventCallback != null) {
             eventCallback.onBind(camera.getCameraInfoInternal().getCameraId());
         }
+        onCameraControlReady();
     }
 
     /**
-     * Called when use case is online in camera. This method is called on main thread.
+     * Called when use case is detaching from a camera.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY)
+    public void onDetach() {
+        // Do any cleanup required by the UseCase implementation
+        clear();
+
+        // Cleanup required for any type of UseCase
+        EventCallback eventCallback = mUseCaseConfig.getUseCaseEventCallback(null);
+        if (eventCallback != null) {
+            eventCallback.onUnbind();
+        }
+
+        synchronized (mCameraLock) {
+            if (mCamera != null) {
+                mCamera.detachUseCases(Collections.singleton(this));
+                removeStateChangeCallback(mCamera);
+                mCamera = null;
+            }
+        }
+    }
+
+    /**
+     * Called when use case is attached to the camera. This method is called on main thread.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public void onStateOnline(@NonNull String cameraId) {
+    public void onStateAttached() {
     }
 
     /**
-     * Called when use case is offline in camera. This method is called on main thread.
+     * Called when use case is detached from the camera. This method is called on main thread.
      *
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public void onStateOffline(@NonNull String cameraId) {
+    public void onStateDetached() {
     }
 
     /**
@@ -524,12 +489,35 @@ public abstract class UseCase {
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected CameraControlInternal getCameraControl(String cameraId) {
-        CameraControlInternal cameraControl = mAttachedCameraControlMap.get(cameraId);
-        if (cameraControl == null) {
-            return CameraControlInternal.DEFAULT_EMPTY_INSTANCE;
+    @NonNull
+    protected CameraControlInternal getCameraControl() {
+        synchronized (mCameraLock) {
+            if (mCamera == null) {
+                return CameraControlInternal.DEFAULT_EMPTY_INSTANCE;
+            }
+            return mCamera.getCameraControlInternal();
         }
-        return cameraControl;
+    }
+
+    /**
+     * Sets the view port crop rect calculated at the time of binding.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    protected void setViewPortCropRect(@Nullable Rect viewPortCropRect) {
+        mViewPortCropRect = viewPortCropRect;
+    }
+
+    /**
+     * Gets the view port crop rect.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @Nullable
+    protected Rect getViewPortCropRect() {
+        return mViewPortCropRect;
     }
 
     /**
@@ -540,13 +528,7 @@ public abstract class UseCase {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     public int getImageFormat() {
-        return mImageFormat;
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    protected void setImageFormat(int imageFormat) {
-        mImageFormat = imageFormat;
+        return mUseCaseConfig.getInputFormat();
     }
 
     enum State {
@@ -594,7 +576,7 @@ public abstract class UseCase {
          * camera.
          *
          * <p>Updating certain parameters of the use case require a full reset of the camera. This
-         * includes updating the {@link android.view.Surface} used by the use case.
+         * includes updating the {@link Surface} used by the use case.
          */
         void onUseCaseReset(@NonNull UseCase useCase);
     }
@@ -604,7 +586,7 @@ public abstract class UseCase {
      *
      * @hide
      */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @RestrictTo(Scope.LIBRARY_GROUP)
     public interface EventCallback {
 
         /**

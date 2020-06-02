@@ -38,14 +38,16 @@ dependencies {
 
     implementation project(":compose:compose-runtime")
     api project(":ui:ui-core")
-    implementation project(":ui:ui-framework")
-    implementation(CONSTRAINT_LAYOUT_SOLVER)
+    implementation project(":ui:ui-text")
+    implementation project(":ui:ui-util")
+    implementation(CONSTRAINT_LAYOUT_CORE)
 
     testImplementation(ANDROIDX_TEST_RULES)
     testImplementation(ANDROIDX_TEST_RUNNER)
     testImplementation(JUNIT)
 
-    androidTestImplementation project(":ui:ui-platform")
+    androidTestImplementation project(":ui:ui-foundation")
+    androidTestImplementation project(":ui:ui-test")
 
     androidTestImplementation(ANDROIDX_TEST_RULES)
     androidTestImplementation(ANDROIDX_TEST_RUNNER)

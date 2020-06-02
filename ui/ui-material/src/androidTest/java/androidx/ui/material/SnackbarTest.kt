@@ -16,28 +16,41 @@
 
 package androidx.ui.material
 
+import android.os.Build
+import androidx.compose.Providers
 import androidx.test.filters.MediumTest
-import androidx.ui.core.FirstBaseline
-import androidx.ui.core.IntPx
-import androidx.ui.core.LastBaseline
+import androidx.test.filters.SdkSuppress
+import androidx.ui.text.FirstBaseline
+import androidx.ui.text.LastBaseline
 import androidx.ui.core.LayoutCoordinates
-import androidx.ui.core.OnChildPositioned
-import androidx.ui.core.PxPosition
-import androidx.ui.core.Text
-import androidx.ui.core.dp
-import androidx.ui.core.round
-import androidx.ui.core.withDensity
+import androidx.ui.core.Modifier
+import androidx.ui.core.globalPosition
+import androidx.ui.core.onPositioned
+import androidx.ui.core.positionInParent
+import androidx.ui.core.semantics.semantics
+import androidx.ui.core.testTag
+import androidx.ui.foundation.Text
+import androidx.ui.foundation.shape.corner.CutCornerShape
+import androidx.ui.graphics.Color
+import androidx.ui.graphics.compositeOver
 import androidx.ui.layout.DpConstraints
-import androidx.ui.layout.Wrap
-import androidx.ui.test.assertIsVisible
+import androidx.ui.layout.Stack
+import androidx.ui.test.assertShape
+import androidx.ui.test.captureToBitmap
 import androidx.ui.test.createComposeRule
 import androidx.ui.test.doClick
+import androidx.ui.test.findByTag
 import androidx.ui.test.findByText
-import com.google.common.truth.Truth
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.PxPosition
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import kotlin.math.roundToInt
 
 @MediumTest
 @RunWith(JUnit4::class)
@@ -46,28 +59,31 @@ class SnackbarTest {
     @get:Rule
     val composeTestRule = createComposeRule(disableTransitions = true)
 
-    val longText = "Message Is very long and long and long and long and long " +
+    private val longText = "Message is very long and long and long and long and long " +
             "and long and long and long and long and long and long"
 
     @Test
     fun defaultSnackbar_semantics() {
         var clicked = false
         composeTestRule.setMaterialContent {
-            Wrap {
-                Snackbar(text = "Message", actionText = "UNDO", onActionClick = { clicked = true })
+            Stack {
+                Snackbar(text = { Text("Message") }, action = {
+                    TextButton(onClick = { clicked = true }) {
+                        Text("UNDO")
+                    }
+                })
             }
         }
 
         findByText("Message")
-            .assertIsVisible()
+            .assertExists()
 
-        Truth.assertThat(clicked).isFalse()
+        assertThat(clicked).isFalse()
 
         findByText("UNDO")
-            .assertIsVisible()
             .doClick()
 
-        Truth.assertThat(clicked).isTrue()
+        assertThat(clicked).isTrue()
     }
 
     @Test
@@ -78,23 +94,24 @@ class SnackbarTest {
         ) {
             Snackbar(
                 text = {
-                    OnChildPositioned(onPositioned = { textCoords = it }) {
-                        Text("Message")
-                    }
+                    Text("Message",
+                        Modifier.onPositioned { textCoords = it }
+                    )
                 }
             )
         }
         sizes
             .assertHeightEqualsTo(48.dp)
             .assertWidthEqualsTo(300.dp)
-        Truth.assertThat(textCoords).isNotNull()
+        assertThat(textCoords).isNotNull()
         textCoords?.let {
-            withDensity(composeTestRule.density) {
-                val alignmentLines = it.providedAlignmentLines
-                Truth.assertThat(alignmentLines.get(FirstBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(alignmentLines.get(FirstBaseline))
-                    .isEqualTo(alignmentLines.get(LastBaseline))
-                Truth.assertThat(it.position.y.round() + alignmentLines.getValue(FirstBaseline))
+            with(composeTestRule.density) {
+                assertThat(it[FirstBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(it[FirstBaseline])
+                    .isEqualTo(it[LastBaseline])
+                // TODO(aelias): Remove 'parentCoordinates!!' when Semantics no longer using PassThroughLayout
+                assertThat(it.parentCoordinates!!.positionInParent.y.roundToInt().ipx +
+                        it[FirstBaseline]!!)
                     .isEqualTo(30.dp.toIntPx())
             }
         }
@@ -109,32 +126,32 @@ class SnackbarTest {
         val sizes = composeTestRule.setMaterialContentAndCollectSizes(
             parentConstraints = DpConstraints(maxWidth = 300.dp)
         ) {
-            OnChildPositioned(onPositioned = { snackCoords = it }) {
-                Snackbar(
-                    text = {
-                        OnChildPositioned(onPositioned = { textCoords = it }) {
-                            Text("Message")
-                        }
-                    },
-                    action = {
-                        OnChildPositioned(onPositioned = { buttonCoords = it }) {
-                            Button(style = TextButtonStyle(), onClick = {}) {
-                                OnChildPositioned(onPositioned = { buttonTextCoords = it }) {
-                                    Text("Undo")
-                                }
-                            }
-                        }
+            Snackbar(
+                modifier = Modifier.onPositioned { snackCoords = it },
+                text = {
+                    Text("Message",
+                        Modifier.onPositioned { textCoords = it }
+                    )
+                },
+                action = {
+                    TextButton(
+                        onClick = {},
+                        modifier = Modifier.onPositioned { buttonCoords = it }
+                    ) {
+                        Text("Undo",
+                            Modifier.onPositioned { buttonTextCoords = it }
+                        )
                     }
-                )
-            }
+                }
+            )
         }
         sizes
             .assertHeightEqualsTo(48.dp)
             .assertWidthEqualsTo(300.dp)
-        Truth.assertThat(textCoords).isNotNull()
-        Truth.assertThat(buttonCoords).isNotNull()
-        Truth.assertThat(buttonTextCoords).isNotNull()
-        Truth.assertThat(snackCoords).isNotNull()
+        assertThat(textCoords).isNotNull()
+        assertThat(buttonCoords).isNotNull()
+        assertThat(buttonTextCoords).isNotNull()
+        assertThat(snackCoords).isNotNull()
         val localTextCoords = textCoords
         val localButtonCoords = buttonCoords
         val localButtonTextCoords = buttonTextCoords
@@ -145,18 +162,17 @@ class SnackbarTest {
             localButtonTextCoords != null &&
             localSnackCoords != null
         ) {
-            withDensity(composeTestRule.density) {
-                val textAlignmentLines = localTextCoords.providedAlignmentLines
-                val buttonAlignmentLines = localButtonTextCoords.providedAlignmentLines
+            with(composeTestRule.density) {
                 val buttonTextPos =
                     localSnackCoords.childToLocal(localButtonTextCoords, PxPosition.Origin)
-                Truth.assertThat(textAlignmentLines.get(FirstBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(buttonAlignmentLines.get(FirstBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(
-                    localTextCoords.position.y.round() + textAlignmentLines.getValue(FirstBaseline)
+                assertThat(localTextCoords[FirstBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(localButtonTextCoords[FirstBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(
+                    localTextCoords.globalPosition.y.roundToInt().ipx +
+                            localTextCoords[FirstBaseline]!!
                 ).isEqualTo(30.dp.toIntPx())
-                Truth.assertThat(
-                    buttonTextPos.y.round() + buttonAlignmentLines.getValue(FirstBaseline)
+                assertThat(
+                    buttonTextPos.y.roundToInt().ipx + localButtonTextCoords[FirstBaseline]!!
                 ).isEqualTo(30.dp.toIntPx())
             }
         }
@@ -170,26 +186,25 @@ class SnackbarTest {
         ) {
             Snackbar(
                 text = {
-                    OnChildPositioned(onPositioned = { textCoords = it }) {
-                        Text(longText, maxLines = 2)
-                    }
+                    Text(longText,
+                        Modifier.onPositioned { textCoords = it }, maxLines = 2)
                 }
             )
         }
         sizes
             .assertHeightEqualsTo(68.dp)
             .assertWidthEqualsTo(300.dp)
-        Truth.assertThat(textCoords).isNotNull()
+        assertThat(textCoords).isNotNull()
         textCoords?.let {
-            withDensity(composeTestRule.density) {
-                val alignmentLines = it.providedAlignmentLines
-
-                Truth.assertThat(alignmentLines.get(FirstBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(alignmentLines.get(LastBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(alignmentLines.get(FirstBaseline))
-                    .isNotEqualTo(alignmentLines.get(LastBaseline))
-                Truth.assertThat(it.position.y.round() + alignmentLines.getValue(FirstBaseline))
-                    .isEqualTo(30.dp.toIntPx())
+            with(composeTestRule.density) {
+                assertThat(it[FirstBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(it[LastBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(it[FirstBaseline]).isNotEqualTo(it[LastBaseline])
+                // TODO(aelias): Remove 'parentCoordinates!!' when Semantics no longer using PassThroughLayout
+                assertThat(
+                    it.parentCoordinates!!.positionInParent.y.roundToInt().ipx +
+                            it[FirstBaseline]!!
+                ).isEqualTo(30.dp.toIntPx())
             }
         }
     }
@@ -202,48 +217,52 @@ class SnackbarTest {
         val sizes = composeTestRule.setMaterialContentAndCollectSizes(
             parentConstraints = DpConstraints(maxWidth = 300.dp)
         ) {
-            OnChildPositioned(onPositioned = { snackCoords = it }) {
-                Snackbar(
-                    text = {
-                        OnChildPositioned(onPositioned = { textCoords = it }) {
-                            Text(longText, maxLines = 2)
-                        }
-                    },
-                    action = {
-                        OnChildPositioned(onPositioned = { buttonCoords = it }) {
-                            Button(text = "Undo", style = TextButtonStyle(), onClick = {})
-                        }
+            Snackbar(
+                modifier = Modifier.onPositioned { snackCoords = it },
+                text = {
+                    Text(longText,
+                        Modifier.onPositioned { textCoords = it }, maxLines = 2)
+                },
+                action = {
+                    TextButton(
+                        modifier = Modifier.onPositioned { buttonCoords = it },
+                        onClick = {}
+                    ) {
+                        Text("Undo")
                     }
-                )
-            }
+                }
+            )
         }
         sizes
             .assertHeightEqualsTo(68.dp)
             .assertWidthEqualsTo(300.dp)
-        Truth.assertThat(textCoords).isNotNull()
-        Truth.assertThat(buttonCoords).isNotNull()
-        Truth.assertThat(snackCoords).isNotNull()
+        assertThat(textCoords).isNotNull()
+        assertThat(buttonCoords).isNotNull()
+        assertThat(snackCoords).isNotNull()
         val localTextCoords = textCoords
         val localButtonCoords = buttonCoords
         val localSnackCoords = snackCoords
 
         if (localTextCoords != null && localButtonCoords != null && localSnackCoords != null) {
-            withDensity(composeTestRule.density) {
-                val textAlignmentLines = localTextCoords.providedAlignmentLines
+            with(composeTestRule.density) {
                 val buttonPositionInSnack =
                     localSnackCoords.childToLocal(localButtonCoords, PxPosition.Origin)
                 val buttonCenter =
-                    buttonPositionInSnack.y + localButtonCoords.size.height / 2
+                    buttonPositionInSnack.y.roundToInt() +
+                            (localButtonCoords.size.height / 2).value.toFloat()
 
-                Truth.assertThat(textAlignmentLines.get(FirstBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(textAlignmentLines.get(LastBaseline)).isNotEqualTo(IntPx.Zero)
-                Truth.assertThat(textAlignmentLines.get(FirstBaseline))
-                    .isNotEqualTo(textAlignmentLines.get(LastBaseline))
-                Truth.assertThat(
-                    localTextCoords.position.y.round() + textAlignmentLines.getValue(FirstBaseline)
+                assertThat(localTextCoords[FirstBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(localTextCoords[LastBaseline]).isNotEqualTo(IntPx.Zero)
+                assertThat(localTextCoords[FirstBaseline])
+                    .isNotEqualTo(localTextCoords[LastBaseline])
+                assertThat(
+                    localTextCoords.globalPosition.y.roundToInt().ipx +
+                            localTextCoords[FirstBaseline]!!
                 ).isEqualTo(30.dp.toIntPx())
 
-                Truth.assertThat(buttonCenter).isEqualTo(localSnackCoords.size.height / 2)
+                assertThat(buttonCenter).isEqualTo(
+                    (localSnackCoords.size.height / 2).value.toFloat()
+                )
             }
         }
     }
@@ -256,56 +275,92 @@ class SnackbarTest {
         composeTestRule.setMaterialContentAndCollectSizes(
             parentConstraints = DpConstraints(maxWidth = 300.dp)
         ) {
-            OnChildPositioned(onPositioned = { snackCoords = it }) {
-                Snackbar(
-                    text = {
-                        OnChildPositioned(onPositioned = { textCoords = it }) {
-                            Text("Message")
-                        }
-                    },
-                    action = {
-                        OnChildPositioned(onPositioned = { buttonCoords = it }) {
-                            Button(text = "Undo", style = TextButtonStyle(), onClick = {})
-                        }
-                    },
-                    actionOnNewLine = true
-                )
-            }
+            Snackbar(
+                modifier = Modifier.onPositioned { snackCoords = it },
+                text = {
+                    Text("Message",
+                        Modifier.onPositioned { textCoords = it }
+                    )
+                },
+                action = {
+                    TextButton(
+                        onClick = {},
+                        modifier = Modifier.onPositioned { buttonCoords = it }
+                    ) {
+                        Text("Undo")
+                    }
+                },
+                actionOnNewLine = true
+            )
         }
-        Truth.assertThat(textCoords).isNotNull()
-        Truth.assertThat(buttonCoords).isNotNull()
-        Truth.assertThat(snackCoords).isNotNull()
+        assertThat(textCoords).isNotNull()
+        assertThat(buttonCoords).isNotNull()
+        assertThat(snackCoords).isNotNull()
         val localTextCoords = textCoords
         val localButtonCoords = buttonCoords
         val localSnackCoords = snackCoords
 
         if (localTextCoords != null && localButtonCoords != null && localSnackCoords != null) {
-            withDensity(composeTestRule.density) {
-                val textAlignmentLines = localTextCoords.providedAlignmentLines
+            with(composeTestRule.density) {
                 val buttonPositionInSnack =
                     localSnackCoords.childToLocal(localButtonCoords, PxPosition.Origin)
                 val textPositionInSnack =
                     localSnackCoords.childToLocal(localTextCoords, PxPosition.Origin)
 
-                Truth.assertThat(
-                    textPositionInSnack.y.round() + textAlignmentLines.getValue(FirstBaseline)
+                assertThat(
+                    textPositionInSnack.y.roundToInt().ipx + localTextCoords[FirstBaseline]!!
                 ).isEqualTo(30.dp.toIntPx())
 
-                Truth.assertThat(
-                    buttonPositionInSnack.y.round() - textPositionInSnack.y.round() -
-                            textAlignmentLines.getValue(LastBaseline)
+                assertThat(
+                    buttonPositionInSnack.y.roundToInt().ipx -
+                            textPositionInSnack.y.roundToInt().ipx -
+                            localTextCoords[LastBaseline]!!
                 ).isEqualTo(18.dp.toIntPx())
 
-                Truth.assertThat(
-                    localSnackCoords.size.height.round() - buttonPositionInSnack.y.round() -
-                            localButtonCoords.size.height.round()
+                assertThat(
+                    localSnackCoords.size.height - buttonPositionInSnack.y.roundToInt().ipx -
+                            localButtonCoords.size.height
                 ).isEqualTo(8.dp.toIntPx())
 
-                Truth.assertThat(
-                    localSnackCoords.size.width.round() - buttonPositionInSnack.x.round() -
-                            localButtonCoords.size.width.round()
+                assertThat(
+                    localSnackCoords.size.width - buttonPositionInSnack.x.roundToInt().ipx -
+                            localButtonCoords.size.width
                 ).isEqualTo(8.dp.toIntPx())
             }
         }
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
+    @Test
+    fun shapeAndColorFromThemeIsUsed() {
+        val shape = CutCornerShape(8.dp)
+        var background = Color.Yellow
+        var snackBarColor = Color.Transparent
+        composeTestRule.setMaterialContent {
+            Stack {
+                background = MaterialTheme.colors.surface
+                // Snackbar has a background color of onSurface with an alpha applied blended
+                // on top of surface
+                snackBarColor = MaterialTheme.colors.onSurface.copy(alpha = 0.8f)
+                    .compositeOver(background)
+                Providers(ShapesAmbient provides Shapes(medium = shape)) {
+                    Snackbar(modifier = Modifier
+                        .semantics(mergeAllDescendants = true)
+                        .testTag("snackbar"),
+                        text = { Text("") }
+                    )
+                }
+            }
+        }
+
+        findByTag("snackbar")
+            .captureToBitmap()
+            .assertShape(
+                density = composeTestRule.density,
+                shape = shape,
+                shapeColor = snackBarColor,
+                backgroundColor = background,
+                shapeOverlapPixelCount = with(composeTestRule.density) { 2.dp.toPx() }
+            )
     }
 }

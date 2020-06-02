@@ -16,15 +16,23 @@
 
 package androidx.fragment.app;
 
+import static androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult.EXTRA_ACTIVITY_OPTIONS_BUNDLE;
+import static androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult.ACTION_INTENT_SENDER_REQUEST;
+import static androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult.EXTRA_INTENT_SENDER_REQUEST;
 import static androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
+import android.content.IntentSender;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.Parcelable;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -38,6 +46,14 @@ import android.view.ViewParent;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.OnBackPressedDispatcher;
 import androidx.activity.OnBackPressedDispatcherOwner;
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.ActivityResultRegistry;
+import androidx.activity.result.ActivityResultRegistryOwner;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContract;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.IdRes;
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
@@ -48,16 +64,21 @@ import androidx.collection.ArraySet;
 import androidx.core.os.CancellationSignal;
 import androidx.fragment.R;
 import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ViewModelStore;
 import androidx.lifecycle.ViewModelStoreOwner;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -71,9 +92,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * you can acquire the {@link FragmentManager} by calling
  * {@link FragmentActivity#getSupportFragmentManager}.
  */
-public abstract class FragmentManager {
+public abstract class FragmentManager implements FragmentResultOwner {
     private static boolean DEBUG = false;
     static final String TAG = "FragmentManager";
+    static boolean USE_STATE_MANAGER = false;
 
     /**
      * Control whether the framework's internal fragment manager debugging
@@ -182,6 +204,30 @@ public abstract class FragmentManager {
     }
 
     /**
+     * A {@link FragmentResultListener} that is lifecycle aware so that
+     * the listener can be fired when the lifecycle is {@link Lifecycle.State#STARTED}.
+     */
+    private static class LifecycleAwareResultListener implements FragmentResultListener {
+        private final Lifecycle mLifecycle;
+        private final FragmentResultListener mListener;
+
+        LifecycleAwareResultListener(@NonNull Lifecycle lifecycle,
+                @NonNull FragmentResultListener listener) {
+            mLifecycle = lifecycle;
+            mListener = listener;
+        }
+
+        public boolean isAtLeast(Lifecycle.State state) {
+            return mLifecycle.getCurrentState().isAtLeast(state);
+        }
+
+        @Override
+        public void onFragmentResult(@NonNull String requestKey, @NonNull Bundle result) {
+            mListener.onFragmentResult(requestKey, result);
+        }
+    }
+
+    /**
      * Callback interface for listening to fragment state changes that happen
      * within a given FragmentManager.
      */
@@ -242,7 +288,14 @@ public abstract class FragmentManager {
          * @param fm Host FragmentManager
          * @param f Fragment changing state
          * @param savedInstanceState Saved instance bundle from a previous instance
+         *
+         * @deprecated To get a callback specifically when a Fragment activity's
+         * {@link android.app.Activity#onCreate(Bundle)} is called, register a
+         * {@link androidx.lifecycle.LifecycleObserver} on the Activity's {@link Lifecycle} in
+         * {@link #onFragmentAttached(FragmentManager, Fragment, Context)}, removing it when it
+         * receives the {@link Lifecycle.State#CREATED} callback.
          */
+        @Deprecated
         public void onFragmentActivityCreated(@NonNull FragmentManager fm, @NonNull Fragment f,
                 @Nullable Bundle savedInstanceState) {}
 
@@ -352,6 +405,10 @@ public abstract class FragmentManager {
 
     private final AtomicInteger mBackStackIndex = new AtomicInteger();
 
+    private final ConcurrentHashMap<String, Bundle> mResults = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, LifecycleAwareResultListener> mResultListeners =
+            new ConcurrentHashMap<>();
+
     private ArrayList<OnBackStackChangedListener> mBackStackChangeListeners;
     private ConcurrentHashMap<Fragment, HashSet<CancellationSignal>>
             mExitAnimationCancellationSignals = new ConcurrentHashMap<>();
@@ -372,6 +429,8 @@ public abstract class FragmentManager {
             };
     private final FragmentLifecycleCallbacksDispatcher mLifecycleCallbacksDispatcher =
             new FragmentLifecycleCallbacksDispatcher(this);
+    private final CopyOnWriteArrayList<FragmentOnAttachListener> mOnAttachListeners =
+            new CopyOnWriteArrayList<>();
 
     int mCurState = Fragment.INITIALIZING;
     private FragmentHostCallback<?> mHost;
@@ -389,6 +448,24 @@ public abstract class FragmentManager {
             return getHost().instantiate(getHost().getContext(), className, null);
         }
     };
+    private SpecialEffectsControllerFactory mSpecialEffectsControllerFactory = null;
+    private SpecialEffectsControllerFactory mDefaultSpecialEffectsControllerFactory =
+            new SpecialEffectsControllerFactory() {
+                @NonNull
+                @Override
+                public SpecialEffectsController createController(@NonNull ViewGroup container) {
+                    return new DefaultSpecialEffectsController(container);
+                }
+            };
+
+    // Key to retrieve the request code from any intents that are started
+    private static final String EXTRA_KEY_REQUEST_CODE = "activity.result.requestCode";
+
+    private ActivityResultLauncher<Intent> mStartActivityForResult;
+    private ActivityResultLauncher<IntentSenderRequest> mStartIntentSenderForResult;
+    private ActivityResultLauncher<String[]> mRequestPermissions;
+
+    ArrayDeque<LaunchedFragmentInfo> mLaunchedFragments = new ArrayDeque<>();
 
     private boolean mNeedMenuInvalidate;
     private boolean mStateSaved;
@@ -526,6 +603,18 @@ public abstract class FragmentManager {
         // the primary navigation fragment, recursively up the stack
         return parent.equals(primaryNavigationFragment)
                 && isPrimaryNavigation(parentFragmentManager.mParent);
+    }
+
+    /**
+     * Recursively check up the FragmentManager hierarchy of Fragments to see
+     * if the menus are all visible.
+     */
+    boolean isParentMenuVisible(@Nullable Fragment parent) {
+        if (parent == null) {
+            return true;
+        }
+
+        return parent.isMenuVisible();
     }
 
     @SuppressWarnings("WeakerAccess") /* synthetic access */
@@ -732,6 +821,64 @@ public abstract class FragmentManager {
         }
     }
 
+    @Override
+    public final void setFragmentResult(@NonNull String requestKey, @NonNull Bundle result) {
+        // Check if there is a listener waiting for a result with this key
+        LifecycleAwareResultListener resultListener = mResultListeners.get(requestKey);
+        // if there is and it is started, fire the callback
+        if (resultListener != null && resultListener.isAtLeast(Lifecycle.State.STARTED)) {
+            resultListener.onFragmentResult(requestKey, result);
+        } else {
+            // else, save the result for later
+            mResults.put(requestKey, result);
+        }
+    }
+
+    @Override
+    public final void clearFragmentResult(@NonNull String requestKey) {
+        mResults.remove(requestKey);
+    }
+
+    @SuppressLint("SyntheticAccessor")
+    @Override
+    public final void setFragmentResultListener(@NonNull final String requestKey,
+            @NonNull final LifecycleOwner lifecycleOwner,
+            @NonNull final FragmentResultListener listener) {
+        final Lifecycle lifecycle = lifecycleOwner.getLifecycle();
+        if (lifecycle.getCurrentState() == Lifecycle.State.DESTROYED) {
+            return;
+        }
+
+        LifecycleEventObserver observer = new LifecycleEventObserver() {
+            @Override
+            public void onStateChanged(@NonNull LifecycleOwner source,
+                    @NonNull Lifecycle.Event event) {
+                if (event == Lifecycle.Event.ON_START) {
+                    // once we are started, check for any stored results
+                    Bundle storedResult = mResults.get(requestKey);
+                    if (storedResult != null) {
+                        // if there is a result, fire the callback
+                        listener.onFragmentResult(requestKey, storedResult);
+                        // and clear the result
+                        clearFragmentResult(requestKey);
+                    }
+                }
+
+                if (event == Lifecycle.Event.ON_DESTROY) {
+                    lifecycle.removeObserver(this);
+                    mResultListeners.remove(requestKey);
+                }
+            }
+        };
+        lifecycle.addObserver(observer);
+        mResultListeners.put(requestKey, new LifecycleAwareResultListener(lifecycle, listener));
+    }
+
+    @Override
+    public final void clearFragmentResultListener(@NonNull String requestKey) {
+        mResultListeners.remove(requestKey);
+    }
+
     /**
      * Put a reference to a fragment in a Bundle.  This Bundle can be
      * persisted as saved state, and when later restoring
@@ -844,6 +991,11 @@ public abstract class FragmentManager {
         // If there is a Fragment in the hierarchy, get its childFragmentManager, otherwise
         // use the fragmentManager of the Activity.
         if (fragment != null) {
+            if (!fragment.isAdded()) {
+                throw new IllegalStateException("The Fragment " + fragment + " that owns View "
+                        + view + " has already been destroyed. Nested fragments should always "
+                        + "use the child FragmentManager.");
+            }
             fm = fragment.getChildFragmentManager();
         } else {
             Context context = view.getContext();
@@ -1081,7 +1233,8 @@ public abstract class FragmentManager {
         }
     }
 
-    void performPendingDeferredStart(@NonNull Fragment f) {
+    void performPendingDeferredStart(@NonNull FragmentStateManager fragmentStateManager) {
+        Fragment f = fragmentStateManager.getFragment();
         if (f.mDeferStart) {
             if (mExecutingActions) {
                 // Wait until we're done executing our pending transactions
@@ -1089,7 +1242,11 @@ public abstract class FragmentManager {
                 return;
             }
             f.mDeferStart = false;
-            moveToState(f, mCurState);
+            if (USE_STATE_MANAGER) {
+                fragmentStateManager.moveToExpectedState();
+            } else {
+                moveToState(f);
+            }
         }
     }
 
@@ -1141,7 +1298,6 @@ public abstract class FragmentManager {
                     if (newState > Fragment.CREATED) {
                         fragmentStateManager.createView();
                         fragmentStateManager.activityCreated();
-                        fragmentStateManager.restoreViewState();
                     }
                     // fall through
                 case Fragment.ACTIVITY_CREATED:
@@ -1215,26 +1371,12 @@ public abstract class FragmentManager {
                         // If a fragment has an exit animation (or transition), do not destroy
                         // its view immediately and set the state after animating
                         if (mExitAnimationCancellationSignals.get(f) == null) {
-                            destroyFragmentView(f);
+                            fragmentStateManager.destroyFragmentView();
                         }
                     }
                     // fall through
                 case Fragment.CREATED:
                     if (newState < Fragment.CREATED) {
-                        boolean beingRemoved = f.mRemoving && !f.isInBackStack();
-                        if (beingRemoved || mNonConfig.shouldDestroy(f)) {
-                            mFragmentStore.makeInactive(fragmentStateManager);
-                        } else {
-                            if (f.mTargetWho != null) {
-                                Fragment target = findActiveFragment(f.mTargetWho);
-                                if (target != null && target.getRetainInstance()) {
-                                    // Only keep references to other retained Fragments
-                                    // to avoid developers accessing Fragments that
-                                    // are never coming back
-                                    f.mTarget = target;
-                                }
-                            }
-                        }
                         if (mExitAnimationCancellationSignals.get(f) != null) {
                             // We are waiting for the fragment's view to finish animating away.
                             newState = Fragment.CREATED;
@@ -1380,19 +1522,6 @@ public abstract class FragmentManager {
         moveToState(f);
 
         if (f.mView != null) {
-            // Move the view if it is out of order
-            Fragment underFragment = mFragmentStore.findFragmentUnder(f);
-            if (underFragment != null) {
-                final View underView = underFragment.mView;
-                // make sure this fragment is in the right order.
-                final ViewGroup container = f.mContainer;
-                int underIndex = container.indexOfChild(underView);
-                int viewIndex = container.indexOfChild(f.mView);
-                if (viewIndex < underIndex) {
-                    container.removeViewAt(viewIndex);
-                    container.addView(f.mView, underIndex);
-                }
-            }
             if (f.mIsNewlyAdded && f.mContainer != null) {
                 // Make it visible and run the animations
                 if (f.mPostponedAlpha > 0f) {
@@ -1438,16 +1567,26 @@ public abstract class FragmentManager {
 
         mCurState = newState;
 
-        // Must add them in the proper order. mActive fragments may be out of order
-        for (Fragment f : mFragmentStore.getFragments()) {
-            moveFragmentToExpectedState(f);
-        }
-
-        // Now iterate through all active fragments. These will include those that are removed
-        // and detached.
-        for (Fragment f : mFragmentStore.getActiveFragments()) {
-            if (f != null && !f.mIsNewlyAdded) {
+        if (USE_STATE_MANAGER) {
+            mFragmentStore.moveToExpectedState();
+        } else {
+            // Must add them in the proper order. mActive fragments may be out of order
+            for (Fragment f : mFragmentStore.getFragments()) {
                 moveFragmentToExpectedState(f);
+            }
+
+            // Now iterate through all active fragments. These will include those that are removed
+            // and detached.
+            for (FragmentStateManager fragmentStateManager :
+                    mFragmentStore.getActiveFragmentStateManagers()) {
+                Fragment f = fragmentStateManager.getFragment();
+                if (!f.mIsNewlyAdded) {
+                    moveFragmentToExpectedState(f);
+                }
+                boolean beingRemoved = f.mRemoving && !f.isInBackStack();
+                if (beingRemoved) {
+                    mFragmentStore.makeInactive(fragmentStateManager);
+                }
             }
         }
 
@@ -1460,10 +1599,9 @@ public abstract class FragmentManager {
     }
 
     private void startPendingDeferredFragments() {
-        for (Fragment f : mFragmentStore.getActiveFragments()) {
-            if (f != null) {
-                performPendingDeferredStart(f);
-            }
+        for (FragmentStateManager fragmentStateManager :
+                mFragmentStore.getActiveFragmentStateManagers()) {
+            performPendingDeferredStart(fragmentStateManager);
         }
     }
 
@@ -1603,6 +1741,10 @@ public abstract class FragmentManager {
      * searches through fragments that are currently added to the manager's
      * activity; if no such fragment is found, then all fragments currently
      * on the back stack are searched.
+     * <p>
+     * If provided a {@code null} tag, this method returns null.
+     *
+     * @param tag the tag used to search for the fragment
      * @return The fragment if found or null otherwise.
      */
     @Nullable
@@ -1919,29 +2061,60 @@ public abstract class FragmentManager {
         mTmpAddedFragments.clear();
 
         if (!allowReordering && mCurState >= Fragment.CREATED) {
-            FragmentTransition.startTransitions(mHost.getContext(), mContainer,
-                    records, isRecordPop, startIndex, endIndex,
-                    false, mFragmentTransitionCallback);
+            if (USE_STATE_MANAGER) {
+                // When reordering isn't allowed, we may be operating on Fragments that haven't
+                // been made active
+                for (int index = startIndex; index < endIndex; index++) {
+                    BackStackRecord record = records.get(index);
+                    for (FragmentTransaction.Op op : record.mOps) {
+                        Fragment fragment = op.mFragment;
+                        if (fragment != null) {
+                            FragmentStateManager fragmentStateManager =
+                                    createOrGetFragmentStateManager(fragment);
+                            mFragmentStore.makeActive(fragmentStateManager);
+                        }
+                    }
+                }
+            } else {
+                FragmentTransition.startTransitions(mHost.getContext(), mContainer,
+                        records, isRecordPop, startIndex, endIndex,
+                        false, mFragmentTransitionCallback);
+            }
         }
         executeOps(records, isRecordPop, startIndex, endIndex);
 
-        int postponeIndex = endIndex;
-        if (allowReordering) {
-            ArraySet<Fragment> addedFragments = new ArraySet<>();
-            addAddedFragments(addedFragments);
-            postponeIndex = postponePostponableTransactions(records, isRecordPop,
-                    startIndex, endIndex, addedFragments);
-            makeRemovedFragmentsInvisible(addedFragments);
-        }
-
-        if (postponeIndex != startIndex && allowReordering) {
-            // need to run something now
-            if (mCurState >= Fragment.CREATED) {
-                FragmentTransition.startTransitions(mHost.getContext(), mContainer,
-                        records, isRecordPop, startIndex,
-                        postponeIndex, true, mFragmentTransitionCallback);
+        if (USE_STATE_MANAGER) {
+            if (allowReordering) {
+                moveToState(mCurState, true);
             }
-            moveToState(mCurState, true);
+            // The last operation determines the overall direction, this ensures that operations
+            // such as push, push, pop, push are correctly considered a push
+            boolean isPop = isRecordPop.get(endIndex - 1);
+            Set<SpecialEffectsController> changedControllers = collectChangedControllers(
+                    records, startIndex, endIndex);
+            for (SpecialEffectsController controller : changedControllers) {
+                controller.updateOperationDirection(isPop);
+                controller.executePendingOperations();
+            }
+        } else {
+            int postponeIndex = endIndex;
+            if (allowReordering) {
+                ArraySet<Fragment> addedFragments = new ArraySet<>();
+                addAddedFragments(addedFragments);
+                postponeIndex = postponePostponableTransactions(records, isRecordPop,
+                        startIndex, endIndex, addedFragments);
+                makeRemovedFragmentsInvisible(addedFragments);
+            }
+
+            if (postponeIndex != startIndex && allowReordering) {
+                // need to run something now
+                if (mCurState >= Fragment.CREATED) {
+                    FragmentTransition.startTransitions(mHost.getContext(), mContainer,
+                            records, isRecordPop, startIndex,
+                            postponeIndex, true, mFragmentTransitionCallback);
+                }
+                moveToState(mCurState, true);
+            }
         }
 
         for (int recordNum = startIndex; recordNum < endIndex; recordNum++) {
@@ -1955,6 +2128,25 @@ public abstract class FragmentManager {
         if (addToBackStack) {
             reportBackStackChanged();
         }
+    }
+
+    private Set<SpecialEffectsController> collectChangedControllers(
+            @NonNull ArrayList<BackStackRecord> records, int startIndex, int endIndex) {
+        Set<SpecialEffectsController> controllers = new HashSet<>();
+        for (int index = startIndex; index < endIndex; index++) {
+            BackStackRecord record = records.get(index);
+            for (FragmentTransaction.Op op : record.mOps) {
+                Fragment fragment = op.mFragment;
+                if (fragment != null) {
+                    ViewGroup container = fragment.mContainer;
+                    if (container != null) {
+                        controllers.add(SpecialEffectsController.getOrCreateController(
+                                container, this));
+                    }
+                }
+            }
+        }
+        return controllers;
     }
 
     /**
@@ -2127,6 +2319,10 @@ public abstract class FragmentManager {
     }
 
     private ViewGroup getFragmentContainer(@NonNull Fragment f) {
+        // If there's already a container, just return it
+        if (f.mContainer != null) {
+            return f.mContainer;
+        }
         // If the fragment has no containerId we should return null immediately.
         if (f.mContainerId <= 0) {
             return null;
@@ -2183,12 +2379,32 @@ public abstract class FragmentManager {
      * This is used prior to saving the state so that the correct state is saved.
      */
     private void endAnimatingAwayFragments() {
-        if (!mExitAnimationCancellationSignals.isEmpty()) {
-            for (Fragment fragment: mExitAnimationCancellationSignals.keySet()) {
-                cancelExitAnimation(fragment);
-                moveToState(fragment);
+        if (USE_STATE_MANAGER) {
+            Set<SpecialEffectsController> controllers = collectAllSpecialEffectsController();
+            for (SpecialEffectsController controller : controllers) {
+                controller.cancelAllOperations();
+            }
+        } else {
+            if (!mExitAnimationCancellationSignals.isEmpty()) {
+                for (Fragment fragment: mExitAnimationCancellationSignals.keySet()) {
+                    cancelExitAnimation(fragment);
+                    moveToState(fragment);
+                }
             }
         }
+    }
+
+    private Set<SpecialEffectsController> collectAllSpecialEffectsController() {
+        Set<SpecialEffectsController> controllers = new HashSet<>();
+        for (FragmentStateManager fragmentStateManager :
+                mFragmentStore.getActiveFragmentStateManagers()) {
+            ViewGroup container = fragmentStateManager.getFragment().mContainer;
+            if (container != null) {
+                controllers.add(SpecialEffectsController.getOrCreateController(container,
+                        getSpecialEffectsControllerFactory()));
+            }
+        }
+        return controllers;
     }
 
     /**
@@ -2356,6 +2572,9 @@ public abstract class FragmentManager {
         if (mPrimaryNav != null) {
             fms.mPrimaryNavActiveWho = mPrimaryNav.mWho;
         }
+        fms.mResultKeys.addAll(mResults.keySet());
+        fms.mResults.addAll(mResults.values());
+        fms.mLaunchedFragments = new ArrayList<>(mLaunchedFragments);
         return fms;
     }
 
@@ -2416,6 +2635,7 @@ public abstract class FragmentManager {
                     Log.v(TAG, "Discarding retained Fragment " + f
                             + " that was not found in the set of active Fragments " + fms.mActive);
                 }
+                mNonConfig.removeRetainedFragment(f);
                 // We need to ensure that onDestroy and any other clean up is done
                 // so move the Fragment up to CREATED, then mark it as being removed, then
                 // destroy it without actually adding the Fragment to the FragmentStore
@@ -2456,6 +2676,14 @@ public abstract class FragmentManager {
             mPrimaryNav = findActiveFragment(fms.mPrimaryNavActiveWho);
             dispatchParentPrimaryNavigationFragmentChanged(mPrimaryNav);
         }
+
+        ArrayList<String> savedResultKeys = fms.mResultKeys;
+        if (savedResultKeys != null) {
+            for (int i = 0; i < savedResultKeys.size(); i++) {
+                mResults.put(savedResultKeys.get(i), fms.mResults.get(i));
+            }
+        }
+        mLaunchedFragments = new ArrayDeque<>(fms.mLaunchedFragments);
     }
 
     @NonNull
@@ -2478,12 +2706,30 @@ public abstract class FragmentManager {
         return mFragmentStore;
     }
 
+    @SuppressWarnings("deprecation")
+    @SuppressLint("SyntheticAccessor")
     void attachController(@NonNull FragmentHostCallback<?> host,
             @NonNull FragmentContainer container, @Nullable final Fragment parent) {
         if (mHost != null) throw new IllegalStateException("Already attached");
         mHost = host;
         mContainer = container;
         mParent = parent;
+
+        // Add a FragmentOnAttachListener to the parent fragment / host to support
+        // backward compatibility with the deprecated onAttachFragment() APIs
+        if (mParent != null) {
+            addFragmentOnAttachListener(new FragmentOnAttachListener() {
+                @SuppressWarnings("deprecation")
+                @Override
+                public void onAttachFragment(@NonNull FragmentManager fragmentManager,
+                        @NonNull Fragment fragment) {
+                    parent.onAttachFragment(fragment);
+                }
+            });
+        } else if (host instanceof FragmentOnAttachListener) {
+            addFragmentOnAttachListener((FragmentOnAttachListener) host);
+        }
+
         if (mParent != null) {
             // Since the callback depends on us being the primary navigation fragment,
             // update our callback now that we have a parent so that we have the correct
@@ -2510,9 +2756,113 @@ public abstract class FragmentManager {
         // Ensure that the state is in sync with FragmentManager
         mNonConfig.setIsStateSaved(isStateSaved());
         mFragmentStore.setNonConfig(mNonConfig);
+
+        if (mHost instanceof ActivityResultRegistryOwner) {
+            ActivityResultRegistry registry =
+                    ((ActivityResultRegistryOwner) mHost).getActivityResultRegistry();
+
+            String parentId = parent != null ? parent.mWho + ":" : "";
+            String keyPrefix = "FragmentManager:" + parentId;
+
+            mStartActivityForResult = registry.register(keyPrefix + "StartActivityForResult",
+                    new ActivityResultContracts.StartActivityForResult(),
+                    new ActivityResultCallback<ActivityResult>() {
+                        @Override
+                        public void onActivityResult(ActivityResult result) {
+                            LaunchedFragmentInfo requestInfo = mLaunchedFragments.pollFirst();
+                            if (requestInfo == null) {
+                                Log.w(TAG, "No Activities were started for result for " + this);
+                                return;
+                            }
+                            String fragmentWho = requestInfo.mWho;
+                            int requestCode = requestInfo.mRequestCode;
+                            Fragment fragment =  mFragmentStore.findFragmentByWho(fragmentWho);
+                            // Although unlikely, it is possible this fragment could be null if a
+                            // fragment transactions was committed immediately after the for
+                            // result call
+                            if (fragment == null) {
+                                Log.w(TAG,
+                                        "Activity result delivered for unknown Fragment "
+                                                + fragmentWho);
+                                return;
+                            }
+                            fragment.onActivityResult(requestCode, result.getResultCode(),
+                                    result.getData());
+                        }
+                    });
+
+            mStartIntentSenderForResult = registry.register(keyPrefix
+                            + "StartIntentSenderForResult",
+                    new FragmentManager.FragmentIntentSenderContract(),
+                    new ActivityResultCallback<ActivityResult>() {
+                        @Override
+                        public void onActivityResult(ActivityResult result) {
+                            LaunchedFragmentInfo requestInfo = mLaunchedFragments.pollFirst();
+                            if (requestInfo == null) {
+                                Log.w(TAG, "No IntentSenders were started for " + this);
+                                return;
+                            }
+                            String fragmentWho = requestInfo.mWho;
+                            int requestCode = requestInfo.mRequestCode;
+                            Fragment fragment =  mFragmentStore.findFragmentByWho(fragmentWho);
+                            // Although unlikely, it is possible this fragment could be null if a
+                            // fragment transactions was committed immediately after the for
+                            // result call
+                            if (fragment == null) {
+                                Log.w(TAG,
+                                        "Intent Sender result delivered for unknown Fragment "
+                                                + fragmentWho);
+                                return;
+                            }
+                            fragment.onActivityResult(requestCode, result.getResultCode(),
+                                    result.getData());
+                        }
+                    });
+
+            mRequestPermissions = registry.register(keyPrefix + "RequestPermissions",
+                    new ActivityResultContracts.RequestMultiplePermissions(),
+                    new ActivityResultCallback<Map<String, Boolean>>() {
+                        @SuppressLint("SyntheticAccessor")
+                        @Override
+                        public void onActivityResult(Map<String, Boolean> result) {
+                            String[] permissions = result.keySet().toArray(new String[0]);
+                            ArrayList<Boolean> resultValues = new ArrayList<>(result.values());
+                            int[] grantResults = new int[resultValues.size()];
+                            for (int i = 0; i < resultValues.size(); i++) {
+                                grantResults[i] = resultValues.get(i)
+                                        ? PackageManager.PERMISSION_GRANTED
+                                        : PackageManager.PERMISSION_DENIED;
+                            }
+                            LaunchedFragmentInfo requestInfo = mLaunchedFragments.pollFirst();
+                            if (requestInfo == null) {
+                                Log.w(TAG, "No permissions were requested for " + this);
+                                return;
+                            }
+                            String fragmentWho = requestInfo.mWho;
+                            int requestCode = requestInfo.mRequestCode;
+                            Fragment fragment =  mFragmentStore.findFragmentByWho(fragmentWho);
+                            // Although unlikely, it is possible this fragment could be null if a
+                            // fragment transactions was committed immediately after the request
+                            // permissions call
+                            if (fragment == null) {
+                                Log.w(TAG, "Permission request result delivered for unknown "
+                                        + "Fragment " + fragmentWho);
+                                return;
+                            }
+                            fragment.onRequestPermissionsResult(requestCode, permissions,
+                                    grantResults);
+                        }
+                    });
+        }
     }
 
     void noteStateNotSaved() {
+        // A fragment added via the <fragment> tag can have noteStateNotSaved() called
+        // by its parent fragment before attachController() has been called. In this case,
+        // we should early return as the state not being saved is the default.
+        if (mHost == null) {
+            return;
+        }
         mStateSaved = false;
         mStopped = false;
         mNonConfig.setIsStateSaved(false);
@@ -2521,6 +2871,64 @@ public abstract class FragmentManager {
                 fragment.noteStateNotSaved();
             }
         }
+    }
+
+    void launchStartActivityForResult(@NonNull Fragment f,
+            @SuppressLint("UnknownNullness") Intent intent,
+            int requestCode, @Nullable Bundle options) {
+        if (mStartActivityForResult != null) {
+            LaunchedFragmentInfo info = new LaunchedFragmentInfo(f.mWho, requestCode);
+            mLaunchedFragments.addLast(info);
+            if (options != null) {
+                intent.putExtra(EXTRA_ACTIVITY_OPTIONS_BUNDLE, options);
+            }
+            mStartActivityForResult.launch(intent);
+        } else {
+            mHost.onStartActivityFromFragment(f, intent, requestCode, options);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    void launchStartIntentSenderForResult(@NonNull Fragment f,
+            @SuppressLint("UnknownNullness") IntentSender intent,
+            int requestCode, @Nullable Intent fillInIntent, int flagsMask, int flagsValues,
+            int extraFlags, @Nullable Bundle options) throws IntentSender.SendIntentException {
+        if (mStartIntentSenderForResult != null) {
+            IntentSenderRequest request =
+                    new IntentSenderRequest.Builder(intent).setFillInIntent(fillInIntent)
+                            .setFlags(flagsValues, flagsMask).build();
+            if (options != null) {
+                if (fillInIntent == null) {
+                    fillInIntent = new Intent();
+                }
+                fillInIntent.putExtra(EXTRA_ACTIVITY_OPTIONS_BUNDLE, options);
+            }
+            LaunchedFragmentInfo info = new LaunchedFragmentInfo(f.mWho, requestCode);
+            mLaunchedFragments.addLast(info);
+            mStartIntentSenderForResult.launch(request);
+        } else {
+            mHost.onStartIntentSenderFromFragment(f, intent, requestCode, fillInIntent,
+                    flagsMask, flagsValues, extraFlags, options);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    void launchRequestPermissions(@NonNull Fragment f, @NonNull String[] permissions,
+            int requestCode) {
+        if (mRequestPermissions != null) {
+            LaunchedFragmentInfo info = new LaunchedFragmentInfo(f.mWho, requestCode);
+            mLaunchedFragments.addLast(info);
+            mRequestPermissions.launch(permissions);
+        } else {
+            mHost.onRequestPermissionsFromFragment(f, permissions, requestCode);
+        }
+    }
+
+    void dispatchAttach() {
+        mStateSaved = false;
+        mStopped = false;
+        mNonConfig.setIsStateSaved(false);
+        dispatchStateChange(Fragment.ATTACHED);
     }
 
     void dispatchCreate() {
@@ -2579,6 +2987,11 @@ public abstract class FragmentManager {
             mOnBackPressedCallback.remove();
             mOnBackPressedDispatcher = null;
         }
+        if (mStartActivityForResult != null) {
+            mStartActivityForResult.unregister();
+            mStartIntentSenderForResult.unregister();
+            mRequestPermissions.unregister();
+        }
     }
 
     private void dispatchStateChange(int nextState) {
@@ -2586,6 +2999,12 @@ public abstract class FragmentManager {
             mExecutingActions = true;
             mFragmentStore.dispatchStateChange(nextState);
             moveToState(nextState, false);
+            if (USE_STATE_MANAGER) {
+                Set<SpecialEffectsController> controllers = collectAllSpecialEffectsController();
+                for (SpecialEffectsController controller : controllers) {
+                    controller.executePendingOperations();
+                }
+            }
         } finally {
             mExecutingActions = false;
         }
@@ -2632,7 +3051,7 @@ public abstract class FragmentManager {
         ArrayList<Fragment> newMenus = null;
         for (Fragment f : mFragmentStore.getFragments()) {
             if (f != null) {
-                if (f.performCreateOptionsMenu(menu, inflater)) {
+                if (isParentMenuVisible(f) && f.performCreateOptionsMenu(menu, inflater)) {
                     show = true;
                     if (newMenus == null) {
                         newMenus = new ArrayList<>();
@@ -2798,6 +3217,39 @@ public abstract class FragmentManager {
         return mHostFragmentFactory;
     }
 
+    /**
+     * Set a {@link SpecialEffectsControllerFactory} for this FragmentManager that will be used
+     * to create new SpecialEffectsController instances from this point onward.
+     *
+     * @param specialEffectsControllerFactory the factory to use to create new
+     *                                        SpecialEffectsController instances.
+     */
+    void setSpecialEffectsControllerFactory(
+            @NonNull SpecialEffectsControllerFactory specialEffectsControllerFactory) {
+        mSpecialEffectsControllerFactory = specialEffectsControllerFactory;
+    }
+
+    /**
+     * Gets the current {@link SpecialEffectsControllerFactory} used to instantiate new
+     * SpecialEffectsController instances.
+     *
+     * @return the current SpecialEffectsControllerFactory
+     */
+    @NonNull
+    SpecialEffectsControllerFactory getSpecialEffectsControllerFactory() {
+        if (mSpecialEffectsControllerFactory != null) {
+            return mSpecialEffectsControllerFactory;
+        }
+        if (mParent != null) {
+            // This can't call setSpecialEffectsControllerFactory since we need to
+            // compute this each time getSpecialEffectsControllerFactory() is called
+            // so that if the parent's SpecialEffectsControllerFactory changes, we
+            // pick the change up here.
+            return mParent.mFragmentManager.getSpecialEffectsControllerFactory();
+        }
+        return mDefaultSpecialEffectsControllerFactory;
+    }
+
     @NonNull
     FragmentLifecycleCallbacksDispatcher getLifecycleCallbacksDispatcher() {
         return mLifecycleCallbacksDispatcher;
@@ -2825,6 +3277,40 @@ public abstract class FragmentManager {
      */
     public void unregisterFragmentLifecycleCallbacks(@NonNull FragmentLifecycleCallbacks cb) {
         mLifecycleCallbacksDispatcher.unregisterFragmentLifecycleCallbacks(cb);
+    }
+
+    /**
+     * Add a {@link FragmentOnAttachListener} that should receive a call to
+     * {@link FragmentOnAttachListener#onAttachFragment(FragmentManager, Fragment)} when a
+     * new Fragment is attached to this FragmentManager.
+     *
+     * @param listener Listener to add
+     */
+    public void addFragmentOnAttachListener(@NonNull FragmentOnAttachListener listener) {
+        mOnAttachListeners.add(listener);
+    }
+
+    /**
+     * Dispatch {@link FragmentOnAttachListener#onAttachFragment(FragmentManager, Fragment)} to
+     * each listener registered via {@link #addFragmentOnAttachListener(FragmentOnAttachListener)}.
+     *
+     * @param fragment The Fragment that was attached
+     */
+    void dispatchOnAttachFragment(@NonNull Fragment fragment) {
+        for (FragmentOnAttachListener listener : mOnAttachListeners) {
+            listener.onAttachFragment(this, fragment);
+        }
+    }
+
+    /**
+     * Remove a {@link FragmentOnAttachListener} that was previously added via
+     * {@link #addFragmentOnAttachListener(FragmentOnAttachListener)}. It will no longer
+     * get called when a new Fragment is attached.
+     *
+     * @param listener Listener to remove
+     */
+    public void removeFragmentOnAttachListener(@NonNull FragmentOnAttachListener listener) {
+        mOnAttachListeners.remove(listener);
     }
 
     // Checks if fragments that belong to this fragment manager (or their children) have menus,
@@ -2991,6 +3477,74 @@ public abstract class FragmentManager {
          */
         void cancelTransaction() {
             mRecord.mManager.completeExecute(mRecord, mIsBack, false, false);
+        }
+    }
+
+    @SuppressLint("BanParcelableUsage")
+    static class LaunchedFragmentInfo implements Parcelable {
+        String mWho;
+        int mRequestCode;
+
+        LaunchedFragmentInfo(@NonNull String who, int requestCode) {
+            mWho = who;
+            mRequestCode = requestCode;
+        }
+
+        LaunchedFragmentInfo(@NonNull Parcel in) {
+            mWho = in.readString();
+            mRequestCode = in.readInt();
+        }
+
+        @Override
+        public int describeContents() {
+            return 0;
+        }
+
+        @Override
+        public void writeToParcel(Parcel dest, int flags) {
+            dest.writeString(mWho);
+            dest.writeInt(mRequestCode);
+        }
+
+        public static final Parcelable.Creator<LaunchedFragmentInfo> CREATOR =
+                new Creator<LaunchedFragmentInfo>() {
+                    @Override
+                    public LaunchedFragmentInfo createFromParcel(Parcel in) {
+                        return new LaunchedFragmentInfo(in);
+                    }
+
+                    @Override
+                    public LaunchedFragmentInfo[] newArray(int size) {
+                        return new LaunchedFragmentInfo[size];
+                    }
+                };
+    }
+
+    static class FragmentIntentSenderContract extends ActivityResultContract<IntentSenderRequest,
+            ActivityResult> {
+
+        @NonNull
+        @Override
+        public Intent createIntent(@NonNull Context context, IntentSenderRequest input) {
+            Intent result = new Intent(ACTION_INTENT_SENDER_REQUEST);
+            if (input.getFillInIntent() != null) {
+                Bundle activityOptions =
+                        input.getFillInIntent().getBundleExtra(EXTRA_ACTIVITY_OPTIONS_BUNDLE);
+                int requestCode =
+                        input.getFillInIntent().getIntExtra(EXTRA_KEY_REQUEST_CODE, -1);
+                if (activityOptions != null) {
+                    result.putExtra(EXTRA_KEY_REQUEST_CODE, requestCode);
+                    result.putExtra(EXTRA_ACTIVITY_OPTIONS_BUNDLE, activityOptions);
+                }
+            }
+            result.putExtra(EXTRA_INTENT_SENDER_REQUEST, input);
+            return result;
+        }
+
+        @NonNull
+        @Override
+        public ActivityResult parseResult(int resultCode, @Nullable Intent intent) {
+            return new ActivityResult(resultCode, intent);
         }
     }
 }

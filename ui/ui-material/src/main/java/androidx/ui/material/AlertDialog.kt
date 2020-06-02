@@ -18,22 +18,23 @@ package androidx.ui.material
 
 import androidx.compose.Composable
 import androidx.ui.core.Alignment
-import androidx.ui.core.CurrentTextStyleProvider
-import androidx.ui.core.dp
+import androidx.ui.core.Modifier
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.ContentGravity
 import androidx.ui.foundation.Dialog
-import androidx.ui.foundation.shape.corner.RoundedCornerShape
+import androidx.ui.foundation.ProvideTextStyle
+import androidx.ui.graphics.Shape
 import androidx.ui.layout.Arrangement
 import androidx.ui.layout.Column
-import androidx.ui.layout.Container
-import androidx.ui.layout.EdgeInsets
-import androidx.ui.layout.LayoutExpandedWidth
-import androidx.ui.layout.LayoutHeight
-import androidx.ui.layout.Spacer
 import androidx.ui.layout.Row
-import androidx.ui.layout.LayoutWidth
+import androidx.ui.layout.Spacer
+import androidx.ui.layout.fillMaxWidth
+import androidx.ui.layout.padding
+import androidx.ui.layout.preferredHeight
+import androidx.ui.layout.preferredWidth
 import androidx.ui.material.AlertDialogButtonLayout.SideBySide
 import androidx.ui.material.AlertDialogButtonLayout.Stacked
-import androidx.ui.material.surface.Surface
+import androidx.ui.unit.dp
 
 /**
  * Alert dialog is a [Dialog] which interrupts the user with urgent information, details or actions.
@@ -61,16 +62,17 @@ import androidx.ui.material.surface.Surface
  * @param dismissButton A button which is meant to dismiss the dialog.
  * @param buttonLayout An enum which specifies how the buttons are positioned inside the dialog:
  * SideBySide or Stacked.
- *
+ * @param shape Defines the Dialog's shape
  */
 @Composable
 fun AlertDialog(
     onCloseRequest: () -> Unit,
-    title: @Composable() (() -> Unit)? = null,
-    text: @Composable() () -> Unit,
-    confirmButton: @Composable() () -> Unit,
-    dismissButton: @Composable() (() -> Unit)? = null,
-    buttonLayout: AlertDialogButtonLayout = AlertDialogButtonLayout.SideBySide
+    title: @Composable (() -> Unit)? = null,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable (() -> Unit)? = null,
+    buttonLayout: AlertDialogButtonLayout = SideBySide,
+    shape: Shape = MaterialTheme.shapes.medium
 ) {
     AlertDialog(
         onCloseRequest = onCloseRequest,
@@ -82,7 +84,8 @@ fun AlertDialog(
                 dismissButton = dismissButton,
                 buttonLayout = buttonLayout
             )
-        }
+        },
+        shape = shape
     )
 }
 
@@ -101,43 +104,48 @@ fun AlertDialog(
  * @param text The text which presents the details regarding the Dialog's purpose. Provided text
  * style will be [Typography.body1].
  * @param buttons Function that emits the layout with the buttons
+ * @param shape Defines the Dialog's shape
  */
 @Composable
 fun AlertDialog(
     onCloseRequest: () -> Unit,
-    title: (@Composable() () -> Unit)? = null,
-    text: @Composable() () -> Unit,
-    buttons: @Composable() () -> Unit
+    title: (@Composable () -> Unit)? = null,
+    text: @Composable () -> Unit,
+    buttons: @Composable () -> Unit,
+    shape: Shape = MaterialTheme.shapes.medium
 ) {
     // TODO: Find a cleaner way to pass the properties of the MaterialTheme
-    val currentColors = MaterialTheme.colors()
-    val currentTypography = MaterialTheme.typography()
+    val currentColors = MaterialTheme.colors
+    val currentTypography = MaterialTheme.typography
     Dialog(onCloseRequest = onCloseRequest) {
         MaterialTheme(colors = currentColors, typography = currentTypography) {
-            Surface(shape = AlertDialogShape) {
-                Container(width = AlertDialogWidth) {
-                    Column {
-                        if (title != null) {
-                            Container(
-                                alignment = Alignment.CenterLeft,
-                                padding = TitlePadding
-                            ) {
-                                val textStyle = MaterialTheme.typography().h6
-                                CurrentTextStyleProvider(textStyle, title)
+            Surface(
+                modifier = AlertDialogWidth,
+                shape = shape
+            ) {
+                val emphasisLevels = EmphasisAmbient.current
+                Column {
+                    if (title != null) {
+                        Box(TitlePadding.gravity(Alignment.Start)) {
+                            ProvideEmphasis(emphasisLevels.high) {
+                                val textStyle = MaterialTheme.typography.h6
+                                ProvideTextStyle(textStyle, title)
                             }
-                        } else {
-                            // TODO(b/138924683): Temporary until padding for the Text's
-                            //  baseline
-                            Spacer(LayoutHeight(NoTitleExtraHeight))
                         }
-
-                        Container(alignment = Alignment.CenterLeft, padding = TextPadding) {
-                            val textStyle = MaterialTheme.typography().body1
-                            CurrentTextStyleProvider(textStyle, text)
-                        }
-                        Spacer(LayoutHeight(TextToButtonsHeight))
-                        buttons()
+                    } else {
+                        // TODO(b/138924683): Temporary until padding for the Text's
+                        //  baseline
+                        Spacer(NoTitleExtraHeight)
                     }
+
+                    Box(TextPadding.gravity(Alignment.Start)) {
+                        ProvideEmphasis(emphasisLevels.medium) {
+                            val textStyle = MaterialTheme.typography.body1
+                            ProvideTextStyle(textStyle, text)
+                        }
+                    }
+                    Spacer(TextToButtonsHeight)
+                    buttons()
                 }
             }
         }
@@ -148,7 +156,8 @@ fun AlertDialog(
 /**
  * An enum which specifies how the buttons are positioned inside the [AlertDialog]:
  *
- * [SideBySide] - positions the dismiss button on the left side of the confirm button.
+ * [SideBySide] - positions the dismiss button to the left side of the confirm button in LTR
+ * layout direction contexts, and to the right otherwise.
  * [Stacked] - positions the dismiss button below the confirm button.
  */
 enum class AlertDialogButtonLayout {
@@ -158,16 +167,16 @@ enum class AlertDialogButtonLayout {
 
 @Composable
 private fun AlertDialogButtonLayout(
-    confirmButton: @Composable() () -> Unit,
-    dismissButton: @Composable() (() -> Unit)?,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable (() -> Unit)?,
     buttonLayout: AlertDialogButtonLayout
 ) {
-    Container(LayoutExpandedWidth, padding = ButtonsPadding, alignment = Alignment.CenterRight) {
-        if (buttonLayout == AlertDialogButtonLayout.SideBySide) {
-            Row(arrangement = Arrangement.End) {
+    Box(ButtonsBoxModifier, gravity = ContentGravity.CenterEnd) {
+        if (buttonLayout == SideBySide) {
+            Row(horizontalArrangement = Arrangement.End) {
                 if (dismissButton != null) {
                     dismissButton()
-                    Spacer(LayoutWidth(ButtonsWidthSpace))
+                    Spacer(ButtonsWidthSpace)
                 }
 
                 confirmButton()
@@ -177,7 +186,7 @@ private fun AlertDialogButtonLayout(
                 confirmButton()
 
                 if (dismissButton != null) {
-                    Spacer(LayoutHeight(ButtonsHeightSpace))
+                    Spacer(ButtonsHeightSpace)
                     dismissButton()
                 }
             }
@@ -185,17 +194,15 @@ private fun AlertDialogButtonLayout(
     }
 }
 
-private val AlertDialogWidth = 280.dp
-private val ButtonsPadding = EdgeInsets(all = 8.dp)
-private val ButtonsWidthSpace = 8.dp
-private val ButtonsHeightSpace = 12.dp
+private val AlertDialogWidth = Modifier.preferredWidth(280.dp)
+private val ButtonsBoxModifier = Modifier.fillMaxWidth().padding(all = 8.dp)
+private val ButtonsWidthSpace = Modifier.preferredWidth(8.dp)
+private val ButtonsHeightSpace = Modifier.preferredHeight(12.dp)
 // TODO(b/138924683): Top padding should be actually be a distance between the Text baseline and
 //  the Title baseline
-private val TextPadding = EdgeInsets(left = 24.dp, top = 20.dp, right = 24.dp, bottom = 0.dp)
+private val TextPadding = Modifier.padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 0.dp)
 // TODO(b/138924683): Top padding should be actually be relative to the Text baseline
-private val TitlePadding = EdgeInsets(left = 24.dp, top = 24.dp, right = 24.dp, bottom = 0.dp)
+private val TitlePadding = Modifier.padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 0.dp)
 // The height difference of the padding between a Dialog with a title and one without a title
-private val NoTitleExtraHeight = 2.dp
-private val TextToButtonsHeight = 28.dp
-// TODO: The corner radius should be customizable
-private val AlertDialogShape = RoundedCornerShape(4.dp)
+private val NoTitleExtraHeight = Modifier.preferredHeight(2.dp)
+private val TextToButtonsHeight = Modifier.preferredHeight(28.dp)

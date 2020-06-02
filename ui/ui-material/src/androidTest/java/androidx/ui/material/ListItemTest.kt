@@ -16,27 +16,22 @@
 
 package androidx.ui.material
 
-import androidx.compose.Composable
 import androidx.test.filters.SmallTest
-import androidx.ui.core.Alignment
-import androidx.ui.core.Dp
-import androidx.ui.core.FirstBaseline
-import androidx.ui.core.OnChildPositioned
-import androidx.ui.core.Px
-import androidx.ui.core.PxPosition
-import androidx.ui.core.PxSize
+import androidx.ui.text.FirstBaseline
+import androidx.ui.core.LayoutCoordinates
+import androidx.ui.core.Modifier
 import androidx.ui.core.Ref
-import androidx.ui.core.Text
-import androidx.ui.core.dp
-import androidx.ui.core.ipx
-import androidx.ui.core.px
-import androidx.ui.core.round
-import androidx.ui.core.toPx
-import androidx.ui.core.withDensity
-import androidx.ui.foundation.SimpleImage
-import androidx.ui.graphics.Image
-import androidx.ui.layout.Container
+import androidx.ui.core.onPositioned
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.Image
+import androidx.ui.foundation.Text
+import androidx.ui.graphics.ImageAsset
 import androidx.ui.test.createComposeRule
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.PxPosition
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
 import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -51,9 +46,9 @@ class ListItemTest {
     @get:Rule
     val composeTestRule = createComposeRule()
 
-    val icon24x24 by lazy { Image(width = 24.dp.toIntPx(), height = 24.dp.toIntPx()) }
-    val icon40x40 by lazy { Image(width = 40.dp.toIntPx(), height = 40.dp.toIntPx()) }
-    val icon56x56 by lazy { Image(width = 56.dp.toIntPx(), height = 56.dp.toIntPx()) }
+    val icon24x24 by lazy { ImageAsset(width = 24.dp.toIntPx(), height = 24.dp.toIntPx()) }
+    val icon40x40 by lazy { ImageAsset(width = 40.dp.toIntPx(), height = 40.dp.toIntPx()) }
+    val icon56x56 by lazy { ImageAsset(width = 56.dp.toIntPx(), height = 56.dp.toIntPx()) }
 
     @Test
     fun listItem_oneLine_size() {
@@ -193,31 +188,32 @@ class ListItemTest {
         val expectedRightPadding = 16.dp
 
         val textPosition = Ref<PxPosition>()
-        val textSize = Ref<PxSize>()
+        val textSize = Ref<IntPxSize>()
         val trailingPosition = Ref<PxPosition>()
-        val trailingSize = Ref<PxSize>()
+        val trailingSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
-                    text = { SaveLayout(textPosition, textSize) { Text("Primary text") } },
+                    text = { Text("Primary text", saveLayout(textPosition, textSize)) },
                     trailing = {
-                        SaveLayout(trailingPosition, trailingSize) { SimpleImage(icon24x24) }
+                        Image(icon24x24, saveLayout(trailingPosition, trailingSize))
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
-            assertThat(textPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+        composeTestRule.runOnIdleComposeWithDensity {
+            assertThat(textPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx()
+                .value.toFloat())
             assertThat(textPosition.value!!.y).isEqualTo(
-                ((listItemHeight.toIntPx() - textSize.value!!.height.round()) / 2).toPx()
+                ((listItemHeight.toIntPx() - textSize.value!!.height) / 2).value.toFloat()
             )
             val dm = composeTestRule.displayMetrics
             assertThat(trailingPosition.value!!.x).isEqualTo(
-                dm.widthPixels.px - trailingSize.value!!.width -
-                        expectedRightPadding.toIntPx().toPx()
+                dm.widthPixels - trailingSize.value!!.width.value -
+                        expectedRightPadding.toIntPx().value.toFloat()
             )
             assertThat(trailingPosition.value!!.y).isEqualTo(
-                ((listItemHeight.toIntPx() - trailingSize.value!!.height.round()) / 2).toPx()
+                ((listItemHeight.toIntPx() - trailingSize.value!!.height) / 2).value.toFloat()
             )
         }
     }
@@ -229,28 +225,31 @@ class ListItemTest {
         val expectedTextLeftPadding = 32.dp
 
         val textPosition = Ref<PxPosition>()
-        val textSize = Ref<PxSize>()
+        val textSize = Ref<IntPxSize>()
         val iconPosition = Ref<PxPosition>()
-        val iconSize = Ref<PxSize>()
+        val iconSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
-                    text = { SaveLayout(textPosition, textSize) { Text("Primary text") } },
-                    icon = { SaveLayout(iconPosition, iconSize) { SimpleImage(icon24x24) } }
+                    text = { Text("Primary text", saveLayout(textPosition, textSize)) },
+                    icon = { Image(icon24x24, saveLayout(iconPosition, iconSize)) }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
-            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+        composeTestRule.runOnIdleComposeWithDensity {
+            assertThat(iconPosition.value!!.x).isEqualTo(
+                expectedLeftPadding.toIntPx().value.toFloat()
+            )
             assertThat(iconPosition.value!!.y).isEqualTo(
-                ((listItemHeight.toIntPx() - iconSize.value!!.height.round()) / 2).toPx()
+                ((listItemHeight.toIntPx() - iconSize.value!!.height) / 2).value.toFloat()
             )
             assertThat(textPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedTextLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedTextLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(textPosition.value!!.y).isEqualTo(
-                ((listItemHeight.toIntPx() - textSize.value!!.height.round()) / 2).toPx()
+                ((listItemHeight.toIntPx() - textSize.value!!.height) / 2).value.toFloat()
             )
         }
     }
@@ -263,56 +262,57 @@ class ListItemTest {
         val expectedSecondaryTextBaselineOffset = 20.dp
 
         val textPosition = Ref<PxPosition>()
-        val textBaseline = Ref<Px>()
-        val textSize = Ref<PxSize>()
+        val textBaseline = Ref<Float>()
+        val textSize = Ref<IntPxSize>()
         val secondaryTextPosition = Ref<PxPosition>()
-        val secondaryTextBaseline = Ref<Px>()
-        val secondaryTextSize = Ref<PxSize>()
+        val secondaryTextBaseline = Ref<Float>()
+        val secondaryTextSize = Ref<IntPxSize>()
         val trailingPosition = Ref<PxPosition>()
-        val trailingBaseline = Ref<Px>()
-        val trailingSize = Ref<PxSize>()
+        val trailingBaseline = Ref<Float>()
+        val trailingSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
                     text = {
-                        SaveLayout(textPosition, textSize, textBaseline) {
-                            Text("Primary text")
-                        }
+                        Text("Primary text", saveLayout(textPosition, textSize, textBaseline))
                     },
                     secondaryText = {
-                        SaveLayout(
-                            secondaryTextPosition,
-                            secondaryTextSize,
-                            secondaryTextBaseline
-                        ) {
-                            Text("Secondary text")
-                        }
+                        Text(
+                            "Secondary text",
+                            saveLayout(
+                                secondaryTextPosition,
+                                secondaryTextSize,
+                                secondaryTextBaseline
+                            )
+                        )
                     },
                     trailing = {
-                        SaveLayout(trailingPosition, trailingSize, trailingBaseline) {
-                            Text("meta")
-                        }
+                        Text("meta", saveLayout(trailingPosition, trailingSize, trailingBaseline))
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
-            assertThat(textPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
-            assertThat(textBaseline.value!!).isEqualTo(expectedTextBaseline.toIntPx().toPx())
+        composeTestRule.runOnIdleComposeWithDensity {
+            assertThat(textPosition.value!!.x).isEqualTo(
+                expectedLeftPadding.toIntPx().value.toFloat()
+            )
+            assertThat(textBaseline.value!!).isEqualTo(
+                expectedTextBaseline.toIntPx().value.toFloat()
+            )
             assertThat(secondaryTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextBaseline.value!!).isEqualTo(
-                expectedTextBaseline.toIntPx().toPx() +
-                        expectedSecondaryTextBaselineOffset.toIntPx().toPx()
+                expectedTextBaseline.toIntPx().value.toFloat() +
+                        expectedSecondaryTextBaselineOffset.toIntPx().value.toFloat()
             )
             val dm = composeTestRule.displayMetrics
             assertThat(trailingPosition.value!!.x).isEqualTo(
-                dm.widthPixels.px - trailingSize.value!!.width -
-                        expectedRightPadding.toIntPx().toPx()
+                dm.widthPixels - trailingSize.value!!.width.value -
+                        expectedRightPadding.toIntPx().value.toFloat()
             )
             assertThat(trailingBaseline.value!!).isEqualTo(
-                expectedTextBaseline.toIntPx().toPx()
+                expectedTextBaseline.toIntPx().value.toFloat()
             )
         }
     }
@@ -326,53 +326,57 @@ class ListItemTest {
         val expectedSecondaryTextBaselineOffset = 20.dp
 
         val textPosition = Ref<PxPosition>()
-        val textBaseline = Ref<Px>()
-        val textSize = Ref<PxSize>()
+        val textBaseline = Ref<Float>()
+        val textSize = Ref<IntPxSize>()
         val secondaryTextPosition = Ref<PxPosition>()
-        val secondaryTextBaseline = Ref<Px>()
-        val secondaryTextSize = Ref<PxSize>()
+        val secondaryTextBaseline = Ref<Float>()
+        val secondaryTextSize = Ref<IntPxSize>()
         val iconPosition = Ref<PxPosition>()
-        val iconSize = Ref<PxSize>()
+        val iconSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
                     text = {
-                        SaveLayout(textPosition, textSize, textBaseline) {
-                            Text("Primary text")
-                        }
+                        Text("Primary text", saveLayout(textPosition, textSize, textBaseline))
                     },
                     secondaryText = {
-                        SaveLayout(
-                            secondaryTextPosition,
-                            secondaryTextSize,
-                            secondaryTextBaseline
-                        ) {
-                            Text("Secondary text")
-                        }
+                        Text(
+                            "Secondary text",
+                            saveLayout(
+                                secondaryTextPosition,
+                                secondaryTextSize,
+                                secondaryTextBaseline
+                            )
+                        )
                     },
                     icon = {
-                        SaveLayout(iconPosition, iconSize) { SimpleImage(icon24x24) }
+                        Image(icon24x24, saveLayout(iconPosition, iconSize))
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
+        composeTestRule.runOnIdleComposeWithDensity {
             assertThat(textPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() + iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
-            assertThat(textBaseline.value!!).isEqualTo(expectedTextBaseline.toIntPx().toPx())
+            assertThat(textBaseline.value!!).isEqualTo(
+                expectedTextBaseline.toIntPx().value.toFloat()
+            )
             assertThat(secondaryTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextBaseline.value!!).isEqualTo(
-                expectedTextBaseline.toIntPx().toPx() +
-                        expectedSecondaryTextBaselineOffset.toIntPx().toPx()
+                expectedTextBaseline.toIntPx().value.toFloat() +
+                        expectedSecondaryTextBaselineOffset.toIntPx().value.toFloat()
             )
-            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+            assertThat(iconPosition.value!!.x).isEqualTo(
+                expectedLeftPadding.toIntPx().value.toFloat()
+            )
             assertThat(iconPosition.value!!.y).isEqualTo(
-                expectedIconTopPadding.toIntPx().toPx()
+                expectedIconTopPadding.toIntPx().value.toFloat()
             )
         }
     }
@@ -388,66 +392,70 @@ class ListItemTest {
         val expectedRightPadding = 16.dp
 
         val textPosition = Ref<PxPosition>()
-        val textBaseline = Ref<Px>()
-        val textSize = Ref<PxSize>()
+        val textBaseline = Ref<Float>()
+        val textSize = Ref<IntPxSize>()
         val secondaryTextPosition = Ref<PxPosition>()
-        val secondaryTextBaseline = Ref<Px>()
-        val secondaryTextSize = Ref<PxSize>()
+        val secondaryTextBaseline = Ref<Float>()
+        val secondaryTextSize = Ref<IntPxSize>()
         val iconPosition = Ref<PxPosition>()
-        val iconSize = Ref<PxSize>()
+        val iconSize = Ref<IntPxSize>()
         val trailingPosition = Ref<PxPosition>()
-        val trailingSize = Ref<PxSize>()
+        val trailingSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
                     text = {
-                        SaveLayout(textPosition, textSize, textBaseline) {
-                            Text("Primary text")
-                        }
+                        Text("Primary text", saveLayout(textPosition, textSize, textBaseline))
                     },
                     secondaryText = {
-                        SaveLayout(
-                            secondaryTextPosition,
-                            secondaryTextSize,
-                            secondaryTextBaseline
-                        ) {
-                            Text("Secondary text")
-                        }
+                        Text(
+                            "Secondary text",
+                            saveLayout(
+                                secondaryTextPosition,
+                                secondaryTextSize,
+                                secondaryTextBaseline
+                            )
+                        )
                     },
                     icon = {
-                        SaveLayout(iconPosition, iconSize) { SimpleImage(icon40x40) }
+                        Image(icon40x40, saveLayout(iconPosition, iconSize))
                     },
                     trailing = {
-                        SaveLayout(trailingPosition, trailingSize) { SimpleImage(icon24x24) }
+                        Image(icon24x24, saveLayout(trailingPosition, trailingSize))
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
+        composeTestRule.runOnIdleComposeWithDensity {
             assertThat(textPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() + iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
-            assertThat(textBaseline.value!!).isEqualTo(expectedTextBaseline.toIntPx().toPx())
+            assertThat(textBaseline.value!!).isEqualTo(
+                expectedTextBaseline.toIntPx().value.toFloat()
+            )
             assertThat(secondaryTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextBaseline.value!!).isEqualTo(
-                expectedTextBaseline.toIntPx().toPx() +
-                        expectedSecondaryTextBaselineOffset.toIntPx().toPx()
+                expectedTextBaseline.toIntPx().value.toFloat() +
+                        expectedSecondaryTextBaselineOffset.toIntPx().value.toFloat()
             )
-            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+            assertThat(iconPosition.value!!.x).isEqualTo(
+                expectedLeftPadding.toIntPx().value.toFloat()
+            )
             assertThat(iconPosition.value!!.y).isEqualTo(
-                expectedIconTopPadding.toIntPx().toPx()
+                expectedIconTopPadding.toIntPx().value.toFloat()
             )
             val dm = composeTestRule.displayMetrics
             assertThat(trailingPosition.value!!.x).isEqualTo(
-                dm.widthPixels.px - trailingSize.value!!.width -
-                        expectedRightPadding.toIntPx().toPx()
+                dm.widthPixels - trailingSize.value!!.width.value -
+                        expectedRightPadding.toIntPx().value.toFloat()
             )
             assertThat(trailingPosition.value!!.y).isEqualTo(
-                ((listItemHeight.toIntPx() - trailingSize.value!!.height.round()) / 2).toPx()
+                ((listItemHeight.toIntPx() - trailingSize.value!!.height) / 2).value.toFloat()
             )
         }
     }
@@ -462,67 +470,69 @@ class ListItemTest {
         val expectedRightPadding = 16.dp
 
         val textPosition = Ref<PxPosition>()
-        val textBaseline = Ref<Px>()
-        val textSize = Ref<PxSize>()
+        val textBaseline = Ref<Float>()
+        val textSize = Ref<IntPxSize>()
         val secondaryTextPosition = Ref<PxPosition>()
-        val secondaryTextBaseline = Ref<Px>()
-        val secondaryTextSize = Ref<PxSize>()
+        val secondaryTextBaseline = Ref<Float>()
+        val secondaryTextSize = Ref<IntPxSize>()
         val iconPosition = Ref<PxPosition>()
-        val iconSize = Ref<PxSize>()
+        val iconSize = Ref<IntPxSize>()
         val trailingPosition = Ref<PxPosition>()
-        val trailingSize = Ref<PxSize>()
+        val trailingSize = Ref<IntPxSize>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
                     text = {
-                        SaveLayout(textPosition, textSize, textBaseline) {
-                            Text("Primary text")
-                        }
+                        Text("Primary text", saveLayout(textPosition, textSize, textBaseline))
                     },
                     secondaryText = {
-                        SaveLayout(
-                            secondaryTextPosition,
-                            secondaryTextSize,
-                            secondaryTextBaseline
-                        ) {
-                            Text("Secondary text")
-                        }
+                        Text(
+                            "Secondary text",
+                            saveLayout(
+                                secondaryTextPosition,
+                                secondaryTextSize,
+                                secondaryTextBaseline
+                            )
+                        )
                     },
                     singleLineSecondaryText = false,
                     icon = {
-                        SaveLayout(iconPosition, iconSize) { SimpleImage(icon24x24) }
+                        Image(icon24x24, saveLayout(iconPosition, iconSize))
                     },
                     trailing = {
-                        SaveLayout(trailingPosition, trailingSize) { SimpleImage(icon24x24) }
+                        Image(icon24x24, saveLayout(trailingPosition, trailingSize))
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
+        composeTestRule.runOnIdleComposeWithDensity {
             assertThat(textPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() + iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
-            assertThat(textBaseline.value!!).isEqualTo(expectedTextBaseline.toIntPx().toPx())
+            assertThat(textBaseline.value!!).isEqualTo(
+                expectedTextBaseline.toIntPx().value.toFloat()
+            )
             assertThat(secondaryTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() + iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextBaseline.value!!).isEqualTo(
-                expectedTextBaseline.toIntPx().toPx() +
-                        expectedSecondaryTextBaselineOffset.toIntPx().toPx()
+                expectedTextBaseline.toIntPx().value.toFloat() +
+                        expectedSecondaryTextBaselineOffset.toIntPx().value.toFloat()
             )
-            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx()
+                .value.toFloat())
             assertThat(iconPosition.value!!.y).isEqualTo(
-                expectedIconTopPadding.toIntPx().toPx()
+                expectedIconTopPadding.toIntPx().value.toFloat()
             )
             val dm = composeTestRule.displayMetrics
             assertThat(trailingPosition.value!!.x).isEqualTo(
-                dm.widthPixels.px - trailingSize.value!!.width -
-                        expectedRightPadding.toIntPx().toPx()
+                dm.widthPixels - trailingSize.value!!.width.value.toFloat() -
+                        expectedRightPadding.toIntPx().value.toFloat()
             )
             assertThat(trailingPosition.value!!.y).isEqualTo(
-                expectedIconTopPadding.toIntPx().toPx()
+                expectedIconTopPadding.toIntPx().value.toFloat()
             )
         }
     }
@@ -538,118 +548,120 @@ class ListItemTest {
         val expectedRightPadding = 16.dp
 
         val textPosition = Ref<PxPosition>()
-        val textBaseline = Ref<Px>()
-        val textSize = Ref<PxSize>()
+        val textBaseline = Ref<Float>()
+        val textSize = Ref<IntPxSize>()
         val overlineTextPosition = Ref<PxPosition>()
-        val overlineTextBaseline = Ref<Px>()
-        val overlineTextSize = Ref<PxSize>()
+        val overlineTextBaseline = Ref<Float>()
+        val overlineTextSize = Ref<IntPxSize>()
         val secondaryTextPosition = Ref<PxPosition>()
-        val secondaryTextBaseline = Ref<Px>()
-        val secondaryTextSize = Ref<PxSize>()
+        val secondaryTextBaseline = Ref<Float>()
+        val secondaryTextSize = Ref<IntPxSize>()
         val iconPosition = Ref<PxPosition>()
-        val iconSize = Ref<PxSize>()
+        val iconSize = Ref<IntPxSize>()
         val trailingPosition = Ref<PxPosition>()
-        val trailingSize = Ref<PxSize>()
-        val trailingBaseline = Ref<Px>()
+        val trailingSize = Ref<IntPxSize>()
+        val trailingBaseline = Ref<Float>()
         composeTestRule.setMaterialContent {
-            Container(alignment = Alignment.TopLeft) {
+            Box {
                 ListItem(
                     overlineText = {
-                        SaveLayout(
-                            overlineTextPosition,
-                            overlineTextSize,
-                            overlineTextBaseline
-                        ) {
-                            Text("OVERLINE")
-                        }
+                        Text(
+                            "OVERLINE",
+                            saveLayout(
+                                overlineTextPosition,
+                                overlineTextSize,
+                                overlineTextBaseline
+                            )
+                        )
                     },
                     text = {
-                        SaveLayout(textPosition, textSize, textBaseline) {
-                            Text("Primary text")
-                        }
+                        Text("Primary text", saveLayout(textPosition, textSize, textBaseline))
                     },
                     secondaryText = {
-                        SaveLayout(
-                            secondaryTextPosition,
-                            secondaryTextSize,
-                            secondaryTextBaseline
-                        ) {
-                            Text("Secondary text")
-                        }
+                        Text(
+                            "Secondary text",
+                            saveLayout(
+                                secondaryTextPosition,
+                                secondaryTextSize,
+                                secondaryTextBaseline
+                            )
+                        )
                     },
                     icon = {
-                        SaveLayout(iconPosition, iconSize) { SimpleImage(icon40x40) }
+                        Image(
+                            icon40x40,
+                            saveLayout(iconPosition, iconSize)
+                        )
                     },
                     trailing = {
-                        SaveLayout(
-                            trailingPosition,
-                            trailingSize,
-                            trailingBaseline
-                        ) {
-                            Text("meta")
-                        }
+                        Text(
+                            "meta",
+                            saveLayout(
+                                trailingPosition,
+                                trailingSize,
+                                trailingBaseline
+                            )
+                        )
                     }
                 )
             }
         }
-        withDensity(composeTestRule.density) {
+        composeTestRule.runOnIdleComposeWithDensity {
             assertThat(textPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(textBaseline.value!!).isEqualTo(
-                expectedOverlineBaseline.toIntPx().toPx() +
-                        expectedTextBaselineOffset.toIntPx().toPx()
+                expectedOverlineBaseline.toIntPx().value.toFloat() +
+                        expectedTextBaselineOffset.toIntPx().value.toFloat()
             )
             assertThat(overlineTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(overlineTextBaseline.value!!).isEqualTo(
-                expectedOverlineBaseline.toIntPx().toPx()
+                expectedOverlineBaseline.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextPosition.value!!.x).isEqualTo(
-                expectedLeftPadding.toIntPx().toPx() + iconSize.value!!.width +
-                        expectedContentLeftPadding.toIntPx().toPx()
+                expectedLeftPadding.toIntPx().value.toFloat() +
+                        iconSize.value!!.width.value +
+                        expectedContentLeftPadding.toIntPx().value.toFloat()
             )
             assertThat(secondaryTextBaseline.value!!).isEqualTo(
-                expectedOverlineBaseline.toIntPx().toPx() +
-                        expectedTextBaselineOffset.toIntPx().toPx() +
-                        expectedSecondaryTextBaselineOffset.toIntPx().toPx()
+                expectedOverlineBaseline.toIntPx().value.toFloat() +
+                        expectedTextBaselineOffset.toIntPx().value.toFloat() +
+                        expectedSecondaryTextBaselineOffset.toIntPx().value.toFloat()
             )
-            assertThat(iconPosition.value!!.x).isEqualTo(expectedLeftPadding.toIntPx().toPx())
+            assertThat(iconPosition.value!!.x).isEqualTo(
+                expectedLeftPadding.toIntPx().value.toFloat()
+            )
             assertThat(iconPosition.value!!.y).isEqualTo(
-                expectedIconTopPadding.toIntPx().toPx()
+                expectedIconTopPadding.toIntPx().value.toFloat()
             )
             val dm = composeTestRule.displayMetrics
             assertThat(trailingPosition.value!!.x).isEqualTo(
-                dm.widthPixels.px - trailingSize.value!!.width -
-                        expectedRightPadding.toIntPx().toPx()
+                dm.widthPixels - trailingSize.value!!.width.value -
+                        expectedRightPadding.toIntPx().value.toFloat()
             )
             assertThat(trailingBaseline.value!!).isEqualTo(
-                expectedOverlineBaseline.toIntPx().toPx()
+                expectedOverlineBaseline.toIntPx().value.toFloat()
             )
         }
     }
 
     private fun Dp.toIntPx() = (this.value * composeTestRule.density.density).roundToInt()
 
-    @Composable
-    private fun SaveLayout(
+    private fun saveLayout(
         coords: Ref<PxPosition>,
-        size: Ref<PxSize>,
-        baseline: Ref<Px> = Ref(),
-        children: @Composable() () -> Unit
-    ) {
-        OnChildPositioned(
-            { coordinates ->
-                coords.value = coordinates.localToGlobal(PxPosition(0.px, 0.px))
-                baseline.value = coordinates.providedAlignmentLines[FirstBaseline]?.toPx()?.let {
-                    it + coords.value!!.y
-                }
-                size.value = coordinates.size
-            },
-            children
-        )
+        size: Ref<IntPxSize>,
+        baseline: Ref<Float> = Ref()
+    ): Modifier = Modifier.onPositioned { coordinates: LayoutCoordinates ->
+        coords.value = coordinates.localToGlobal(PxPosition.Origin)
+        baseline.value = coordinates[FirstBaseline]?.value?.toFloat()?.let {
+            it + coords.value!!.y
+        }
+        size.value = coordinates.size
     }
 }

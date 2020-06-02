@@ -16,11 +16,21 @@
 
 package androidx.ui.core
 
+import androidx.ui.unit.IntPx
+
 /**
  * The receiver scope of a layout's measure lambda. The return value of the
- * measure lambda is [LayoutResult], which should be returned by [layout]
+ * measure lambda is [MeasureResult], which should be returned by [layout]
  */
-abstract class MeasureScope : DensityScope {
+abstract class MeasureScope : IntrinsicMeasureScope() {
+    /**
+     * Measures the layout with [constraints], returning a [Placeable]
+     * layout that has its new size. A [Measurable] can only be measured
+     * once inside a layout pass. The layout will inherit the layout
+     * direction from its parent layout.
+     */
+    fun Measurable.measure(constraints: Constraints) = measure(constraints, layoutDirection)
+
     /**
      * Interface holding the size and alignment lines of the measured layout, as well as the
      * children positioning logic.
@@ -30,11 +40,11 @@ abstract class MeasureScope : DensityScope {
      * using the [Placeable.get] operator. Note that alignment lines will be inherited by parent
      * layouts, such that indirect parents will be able to query them as well.
      */
-    interface LayoutResult {
+    interface MeasureResult {
         val width: IntPx
         val height: IntPx
         val alignmentLines: Map<AlignmentLine, IntPx>
-        fun placeChildren(placementScope: Placeable.PlacementScope)
+        fun placeChildren(layoutDirection: LayoutDirection)
     }
 
     /**
@@ -57,16 +67,31 @@ abstract class MeasureScope : DensityScope {
         alignmentLines: Map<AlignmentLine, IntPx> = emptyMap(),
         /*crossinline*/
         placementBlock: Placeable.PlacementScope.() -> Unit
-    ) = object : LayoutResult {
+    ) = object : MeasureResult {
         override val width = width
         override val height = height
         override val alignmentLines = alignmentLines
-        override fun placeChildren(placementScope: Placeable.PlacementScope) =
-            placementScope.placementBlock()
+        override fun placeChildren(layoutDirection: LayoutDirection) {
+            with(InnerPlacementScope) {
+                this.parentLayoutDirection = layoutDirection
+                val previousParentWidth = parentWidth
+                parentWidth = width
+                placementBlock()
+                parentWidth = previousParentWidth
+            }
+        }
+    }
+
+    internal companion object {
+        object InnerPlacementScope : Placeable.PlacementScope() {
+            override var parentLayoutDirection = LayoutDirection.Ltr
+            override var parentWidth = IntPx.Zero
+        }
     }
 }
 
 /**
  * A function for performing layout measurement.
  */
-typealias MeasureBlock = MeasureScope.(List<Measurable>, Constraints) -> MeasureScope.LayoutResult
+typealias MeasureBlock =
+        MeasureScope.(List<Measurable>, Constraints, LayoutDirection) -> MeasureScope.MeasureResult

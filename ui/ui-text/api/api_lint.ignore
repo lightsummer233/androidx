@@ -1,9 +1,0 @@
-// Baseline format: 1.0
-KotlinOperator: androidx.ui.text.font.FontFamily#contains(androidx.ui.text.font.Font):
-    Note that adding the `operator` keyword would allow calling this method using operator syntax
-KotlinOperator: androidx.ui.text.style.TextDecoration#contains(androidx.ui.text.style.TextDecoration):
-    Note that adding the `operator` keyword would allow calling this method using operator syntax
-
-
-MissingBuildMethod: androidx.ui.text.AnnotatedString.Builder:
-    androidx.ui.text.AnnotatedString.Builder does not declare a `build()` method, but builder classes are expected to

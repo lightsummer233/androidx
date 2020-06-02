@@ -2,19 +2,19 @@
 package androidx.ui.tooling {
 
   public final class CallGroup extends androidx.ui.tooling.Group {
-    ctor public CallGroup(Object? key, androidx.ui.core.PxBounds box, Object![] data, androidx.ui.tooling.Group![] children);
+    ctor public CallGroup(Object? key, androidx.ui.unit.PxBounds box, Object![] data, androidx.ui.tooling.Group![] children);
   }
 
   public abstract sealed class Group {
-    method public final androidx.ui.core.PxBounds getBox();
+    method public final androidx.ui.unit.PxBounds getBox();
     method public final androidx.ui.tooling.Group![] getChildren();
     method public final Object![] getData();
     method public final Object? getKey();
   }
 
   public final class InspectableKt {
-    method public static void InInspectionModeOnly(kotlin.jvm.functions.Function0<kotlin.Unit> children);
-    method public static void Inspectable(kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void InInspectionModeOnly(kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void Inspectable(kotlin.jvm.functions.Function0<kotlin.Unit> children);
     method public static java.util.Set<androidx.compose.SlotTable>! getTables();
   }
 
@@ -28,7 +28,7 @@ package androidx.ui.tooling {
   }
 
   public final class NodeGroup extends androidx.ui.tooling.Group {
-    ctor public NodeGroup(Object? key, Object node, androidx.ui.core.PxBounds box, Object![] data, androidx.ui.tooling.Group![] children);
+    ctor public NodeGroup(Object? key, Object node, androidx.ui.unit.PxBounds box, Object![] data, androidx.ui.tooling.Group![] children);
     method public Object getNode();
   }
 
@@ -54,6 +54,9 @@ package androidx.ui.tooling.preview {
     method public abstract String name() default "";
     method public abstract String theme() default "";
     method public abstract int widthDp() default -1;
+  }
+
+  public final class PreviewUtilsKt {
   }
 
 }

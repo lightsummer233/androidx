@@ -16,24 +16,25 @@
 
 package androidx.camera.camera2;
 
-import android.content.Context;
-
 import androidx.annotation.NonNull;
-import androidx.camera.camera2.impl.Camera2CameraFactory;
-import androidx.camera.camera2.impl.Camera2DeviceSurfaceManager;
-import androidx.camera.camera2.impl.ImageAnalysisConfigProvider;
-import androidx.camera.camera2.impl.ImageCaptureConfigProvider;
-import androidx.camera.camera2.impl.PreviewConfigProvider;
-import androidx.camera.camera2.impl.VideoCaptureConfigProvider;
-import androidx.camera.core.CameraDeviceSurfaceManager;
-import androidx.camera.core.CameraFactory;
+import androidx.annotation.RestrictTo;
+import androidx.camera.camera2.internal.Camera2CameraFactory;
+import androidx.camera.camera2.internal.Camera2DeviceSurfaceManager;
+import androidx.camera.camera2.internal.ImageAnalysisConfigProvider;
+import androidx.camera.camera2.internal.ImageCaptureConfigProvider;
+import androidx.camera.camera2.internal.PreviewConfigProvider;
+import androidx.camera.camera2.internal.VideoCaptureConfigProvider;
+import androidx.camera.core.CameraUnavailableException;
 import androidx.camera.core.CameraXConfig;
-import androidx.camera.core.ExtendableUseCaseConfigFactory;
-import androidx.camera.core.ImageAnalysisConfig;
-import androidx.camera.core.ImageCaptureConfig;
-import androidx.camera.core.PreviewConfig;
-import androidx.camera.core.VideoCaptureConfig;
-import androidx.core.util.Preconditions;
+import androidx.camera.core.InitializationException;
+import androidx.camera.core.impl.CameraDeviceSurfaceManager;
+import androidx.camera.core.impl.CameraFactory;
+import androidx.camera.core.impl.ExtendableUseCaseConfigFactory;
+import androidx.camera.core.impl.ImageAnalysisConfig;
+import androidx.camera.core.impl.ImageCaptureConfig;
+import androidx.camera.core.impl.PreviewConfig;
+import androidx.camera.core.impl.UseCaseConfigFactory;
+import androidx.camera.core.impl.VideoCaptureConfig;
 
 /**
  * Convenience class for generating a pre-populated Camera2 {@link CameraXConfig}.
@@ -47,32 +48,53 @@ public final class Camera2Config {
      * Creates a {@link CameraXConfig} containing the default Camera2 implementation for CameraX.
      */
     @NonNull
-    public static CameraXConfig defaultConfig(@NonNull Context context) {
-        Preconditions.checkNotNull(context);
+    public static CameraXConfig defaultConfig() {
 
         // Create the camera factory for creating Camera2 camera objects
-        CameraFactory cameraFactory = new Camera2CameraFactory(context);
+        CameraFactory.Provider cameraFactoryProvider = Camera2CameraFactory::new;
 
         // Create the DeviceSurfaceManager for Camera2
-        CameraDeviceSurfaceManager surfaceManager = new Camera2DeviceSurfaceManager(context);
+        CameraDeviceSurfaceManager.Provider surfaceManagerProvider = context -> {
+            try {
+                return new Camera2DeviceSurfaceManager(context);
+            } catch (CameraUnavailableException e) {
+                throw new InitializationException(e);
+            }
+        };
 
         // Create default configuration factory
-        ExtendableUseCaseConfigFactory configFactory = new ExtendableUseCaseConfigFactory();
-        configFactory.installDefaultProvider(
-                ImageAnalysisConfig.class, new ImageAnalysisConfigProvider(cameraFactory, context));
-        configFactory.installDefaultProvider(
-                ImageCaptureConfig.class, new ImageCaptureConfigProvider(cameraFactory, context));
-        configFactory.installDefaultProvider(
-                VideoCaptureConfig.class, new VideoCaptureConfigProvider(cameraFactory, context));
-        configFactory.installDefaultProvider(
-                PreviewConfig.class, new PreviewConfigProvider(cameraFactory, context));
+        UseCaseConfigFactory.Provider configFactoryProvider = context -> {
+            ExtendableUseCaseConfigFactory factory = new ExtendableUseCaseConfigFactory();
+            factory.installDefaultProvider(
+                    ImageAnalysisConfig.class, new ImageAnalysisConfigProvider(context));
+            factory.installDefaultProvider(
+                    ImageCaptureConfig.class, new ImageCaptureConfigProvider(context));
+            factory.installDefaultProvider(
+                    VideoCaptureConfig.class, new VideoCaptureConfigProvider(context));
+            factory.installDefaultProvider(
+                    PreviewConfig.class, new PreviewConfigProvider(context));
+            return factory;
+        };
 
         CameraXConfig.Builder appConfigBuilder =
                 new CameraXConfig.Builder()
-                        .setCameraFactory(cameraFactory)
-                        .setDeviceSurfaceManager(surfaceManager)
-                        .setUseCaseConfigFactory(configFactory);
+                        .setCameraFactoryProvider(cameraFactoryProvider)
+                        .setDeviceSurfaceManagerProvider(surfaceManagerProvider)
+                        .setUseCaseConfigFactoryProvider(configFactoryProvider);
 
         return appConfigBuilder.build();
     }
+
+    /** @hide */
+    @RestrictTo(RestrictTo.Scope.LIBRARY)
+    public static final class DefaultProvider implements CameraXConfig.Provider {
+
+        @NonNull
+        @Override
+        public CameraXConfig getCameraXConfig() {
+            return defaultConfig();
+        }
+    }
+
+
 }

@@ -17,11 +17,11 @@
 package androidx.camera.testing.fakes;
 
 import androidx.annotation.NonNull;
-import androidx.camera.core.CameraDeviceSurfaceManager;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraXConfig;
-import androidx.camera.core.ExtendableUseCaseConfigFactory;
-import androidx.camera.core.UseCaseConfigFactory;
+import androidx.camera.core.impl.CameraDeviceSurfaceManager;
+import androidx.camera.core.impl.CameraFactory;
+import androidx.camera.core.impl.ExtendableUseCaseConfigFactory;
 
 /**
  * Convenience class for generating a fake {@link CameraXConfig}.
@@ -38,22 +38,28 @@ public final class FakeAppConfig {
     /** Generates a fake {@link CameraXConfig}. */
     @NonNull
     public static CameraXConfig create() {
-        FakeCameraFactory cameraFactory = new FakeCameraFactory();
-        cameraFactory.insertCamera(CameraSelector.LENS_FACING_BACK, CAMERA_ID_0,
-                () -> new FakeCamera(null,
-                        new FakeCameraInfoInternal(0, CameraSelector.LENS_FACING_BACK)));
-        cameraFactory.insertCamera(CameraSelector.LENS_FACING_FRONT, CAMERA_ID_1,
-                () -> new FakeCamera(null,
-                        new FakeCameraInfoInternal(0, CameraSelector.LENS_FACING_FRONT)));
+        CameraFactory.Provider cameraFactoryProvider = (ignored1, ignored2) -> {
+            FakeCameraFactory cameraFactory = new FakeCameraFactory();
+            cameraFactory.insertCamera(CameraSelector.LENS_FACING_BACK, CAMERA_ID_0,
+                    () -> new FakeCamera(CAMERA_ID_0, null,
+                            new FakeCameraInfoInternal(CAMERA_ID_0, 0,
+                                    CameraSelector.LENS_FACING_BACK)));
+            cameraFactory.insertCamera(CameraSelector.LENS_FACING_FRONT, CAMERA_ID_1,
+                    () -> new FakeCamera(CAMERA_ID_1, null,
+                            new FakeCameraInfoInternal(CAMERA_ID_1, 0,
+                                    CameraSelector.LENS_FACING_FRONT)));
+            return cameraFactory;
+        };
 
-        CameraDeviceSurfaceManager surfaceManager = new FakeCameraDeviceSurfaceManager();
-        UseCaseConfigFactory defaultConfigFactory = new ExtendableUseCaseConfigFactory();
+        CameraDeviceSurfaceManager.Provider surfaceManagerProvider =
+                ignored -> new FakeCameraDeviceSurfaceManager();
 
         CameraXConfig.Builder appConfigBuilder =
                 new CameraXConfig.Builder()
-                        .setCameraFactory(cameraFactory)
-                        .setDeviceSurfaceManager(surfaceManager)
-                        .setUseCaseConfigFactory(defaultConfigFactory);
+                        .setCameraFactoryProvider(cameraFactoryProvider)
+                        .setDeviceSurfaceManagerProvider(surfaceManagerProvider)
+                        .setUseCaseConfigFactoryProvider(ignored ->
+                                new ExtendableUseCaseConfigFactory());
 
         return appConfigBuilder.build();
     }

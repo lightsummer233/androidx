@@ -1,592 +1,106 @@
 package androidx.compose.plugins.kotlin.compiler.lower
 
-import androidx.compose.plugins.kotlin.COMPOSABLE_EMIT_OR_CALL
-import androidx.compose.plugins.kotlin.ComposableAnnotationChecker
-import androidx.compose.plugins.kotlin.ComposableCallableDescriptor
-import androidx.compose.plugins.kotlin.ComposableEmitDescriptor
-import androidx.compose.plugins.kotlin.ComposableFunctionDescriptor
-import androidx.compose.plugins.kotlin.ComposeFqNames
+import androidx.compose.plugins.kotlin.ComposableEmitMetadata
 import androidx.compose.plugins.kotlin.EmitChildrenValueParameterDescriptor
 import androidx.compose.plugins.kotlin.KtxNameConventions
 import androidx.compose.plugins.kotlin.ValidatedAssignment
 import androidx.compose.plugins.kotlin.ValidationType
 import androidx.compose.plugins.kotlin.analysis.ComposeWritableSlices
-import androidx.compose.plugins.kotlin.analysis.ComposeWritableSlices.COMPOSABLE_EMIT_DESCRIPTOR
-import androidx.compose.plugins.kotlin.analysis.ComposeWritableSlices.COMPOSABLE_FUNCTION_DESCRIPTOR
-import androidx.compose.plugins.kotlin.analysis.ComposeWritableSlices.COMPOSABLE_PROPERTY_DESCRIPTOR
-import androidx.compose.plugins.kotlin.hasPivotalAnnotation
 import androidx.compose.plugins.kotlin.irTrace
-import androidx.compose.plugins.kotlin.isMarkedStable
-import androidx.compose.plugins.kotlin.isSpecialType
 import org.jetbrains.kotlin.backend.common.FileLoweringPass
-import org.jetbrains.kotlin.backend.common.ir.copyTo
-import org.jetbrains.kotlin.backend.common.ir.createImplicitParameterDeclarationWithWrappedDescriptor
-import org.jetbrains.kotlin.backend.common.lower.createIrBuilder
+import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
+import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.backend.common.pop
 import org.jetbrains.kotlin.backend.common.push
-import org.jetbrains.kotlin.backend.jvm.JvmBackendContext
-import org.jetbrains.kotlin.backend.jvm.JvmLoweredDeclarationOrigin
-import org.jetbrains.kotlin.backend.jvm.ir.createJvmIrBuilder
-import org.jetbrains.kotlin.builtins.KotlinBuiltIns
-import org.jetbrains.kotlin.builtins.extractParameterNameFromFunctionTypeArgument
-import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
-import org.jetbrains.kotlin.builtins.getReturnTypeFromFunctionType
-import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
-import org.jetbrains.kotlin.builtins.isFunctionType
-import org.jetbrains.kotlin.descriptors.CallableMemberDescriptor
 import org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor
-import org.jetbrains.kotlin.descriptors.ClassDescriptor
-import org.jetbrains.kotlin.descriptors.ClassKind
-import org.jetbrains.kotlin.descriptors.DeclarationDescriptor
 import org.jetbrains.kotlin.descriptors.FunctionDescriptor
-import org.jetbrains.kotlin.descriptors.Modality
-import org.jetbrains.kotlin.descriptors.ParameterDescriptor
 import org.jetbrains.kotlin.descriptors.PropertyDescriptor
-import org.jetbrains.kotlin.descriptors.SimpleFunctionDescriptor
-import org.jetbrains.kotlin.descriptors.SourceElement
-import org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
 import org.jetbrains.kotlin.descriptors.ValueParameterDescriptor
-import org.jetbrains.kotlin.descriptors.Visibilities
-import org.jetbrains.kotlin.descriptors.annotations.Annotations
-import org.jetbrains.kotlin.descriptors.impl.AnonymousFunctionDescriptor
-import org.jetbrains.kotlin.descriptors.impl.ValueParameterDescriptorImpl
 import org.jetbrains.kotlin.ir.IrStatement
-import org.jetbrains.kotlin.ir.UNDEFINED_OFFSET
-import org.jetbrains.kotlin.ir.builders.IrBlockBodyBuilder
 import org.jetbrains.kotlin.ir.builders.IrBlockBuilder
 import org.jetbrains.kotlin.ir.builders.IrBuilderWithScope
-import org.jetbrains.kotlin.ir.builders.at
-import org.jetbrains.kotlin.ir.builders.declarations.addConstructor
-import org.jetbrains.kotlin.ir.builders.declarations.addFunction
-import org.jetbrains.kotlin.ir.builders.declarations.buildClass
 import org.jetbrains.kotlin.ir.builders.irBlock
-import org.jetbrains.kotlin.ir.builders.irBlockBody
 import org.jetbrains.kotlin.ir.builders.irCall
-import org.jetbrains.kotlin.ir.builders.irDelegatingConstructorCall
-import org.jetbrains.kotlin.ir.builders.irFalse
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irInt
 import org.jetbrains.kotlin.ir.builders.irReturn
 import org.jetbrains.kotlin.ir.builders.irReturnUnit
 import org.jetbrains.kotlin.ir.builders.irTemporary
-import org.jetbrains.kotlin.ir.builders.irTrue
-import org.jetbrains.kotlin.ir.builders.setSourceRange
-import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
-import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrFunction
+import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
+import org.jetbrains.kotlin.ir.declarations.IrSymbolOwner
+import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.getIrValueParameter
-import org.jetbrains.kotlin.ir.declarations.impl.IrFunctionImpl
-import org.jetbrains.kotlin.ir.declarations.impl.IrTypeParameterImpl
-import org.jetbrains.kotlin.ir.declarations.impl.IrValueParameterImpl
-import org.jetbrains.kotlin.ir.declarations.impl.IrVariableImpl
-import org.jetbrains.kotlin.ir.expressions.IrBlock
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
-import org.jetbrains.kotlin.ir.expressions.IrGetValue
-import org.jetbrains.kotlin.ir.expressions.IrReturn
 import org.jetbrains.kotlin.ir.expressions.IrStatementOrigin
-import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
-import org.jetbrains.kotlin.ir.expressions.IrTypeOperatorCall
-import org.jetbrains.kotlin.ir.expressions.copyTypeArgumentsFrom
 import org.jetbrains.kotlin.ir.expressions.getValueArgument
-import org.jetbrains.kotlin.ir.expressions.impl.IrFunctionReferenceImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrInstanceInitializerCallImpl
+import org.jetbrains.kotlin.ir.expressions.impl.IrConstructorCallImpl
 import org.jetbrains.kotlin.ir.expressions.putTypeArguments
 import org.jetbrains.kotlin.ir.expressions.putValueArgument
-import org.jetbrains.kotlin.ir.expressions.typeParametersCount
-import org.jetbrains.kotlin.ir.symbols.impl.IrSimpleFunctionSymbolImpl
-import org.jetbrains.kotlin.ir.symbols.impl.IrTypeParameterSymbolImpl
-import org.jetbrains.kotlin.ir.types.IrSimpleType
-import org.jetbrains.kotlin.ir.types.IrType
-import org.jetbrains.kotlin.ir.types.IrTypeProjection
-import org.jetbrains.kotlin.ir.types.getClass
-import org.jetbrains.kotlin.ir.types.toKotlinType
-import org.jetbrains.kotlin.ir.types.typeWith
-import org.jetbrains.kotlin.ir.util.ConstantValueGenerator
-import org.jetbrains.kotlin.ir.util.TypeTranslator
-import org.jetbrains.kotlin.ir.util.constructors
-import org.jetbrains.kotlin.ir.util.defaultType
-import org.jetbrains.kotlin.ir.util.endOffset
-import org.jetbrains.kotlin.ir.util.explicitParameters
-import org.jetbrains.kotlin.ir.util.findAnnotation
-import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
-import org.jetbrains.kotlin.ir.util.functions
-import org.jetbrains.kotlin.ir.util.getArgumentsWithIr
-import org.jetbrains.kotlin.ir.util.isSuspend
-import org.jetbrains.kotlin.ir.util.parentAsClass
-import org.jetbrains.kotlin.ir.util.referenceFunction
-import org.jetbrains.kotlin.ir.util.startOffset
-import org.jetbrains.kotlin.ir.util.statements
-import org.jetbrains.kotlin.ir.util.substitute
-import org.jetbrains.kotlin.ir.util.typeSubstitutionMap
-import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
+import org.jetbrains.kotlin.ir.util.DeepCopySymbolRemapper
 import org.jetbrains.kotlin.ir.visitors.transformChildrenVoid
-import org.jetbrains.kotlin.js.translate.callTranslator.getReturnType
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi2ir.findFirstFunction
-import org.jetbrains.kotlin.resolve.DelegatingBindingTrace
-import org.jetbrains.kotlin.resolve.DescriptorFactory
+import org.jetbrains.kotlin.resolve.BindingTrace
 import org.jetbrains.kotlin.resolve.calls.tasks.ExplicitReceiverKind
 import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
-import org.jetbrains.kotlin.types.KotlinType
-import org.jetbrains.kotlin.types.isError
-import org.jetbrains.kotlin.types.isNullable
-import org.jetbrains.kotlin.types.typeUtil.isTypeParameter
-import org.jetbrains.kotlin.types.typeUtil.isUnit
-import org.jetbrains.kotlin.types.typeUtil.makeNotNullable
 
-class ComposableCallTransformer(val context: JvmBackendContext) :
-    IrElementTransformerVoid(),
-    FileLoweringPass {
+class ComposableCallTransformer(
+    context: IrPluginContext,
+    symbolRemapper: DeepCopySymbolRemapper,
+    bindingTrace: BindingTrace
+) :
+    AbstractComposeLowering(context, symbolRemapper, bindingTrace),
+    FileLoweringPass,
+    ModuleLoweringPass {
 
-    private val typeTranslator =
-        TypeTranslator(
-            context.ir.symbols.externalSymbolTable,
-            context.state.languageVersionSettings,
-            context.builtIns
-        ).apply {
-            constantValueGenerator = ConstantValueGenerator(
-                context.state.module,
-                context.ir.symbols.externalSymbolTable
-            )
-            constantValueGenerator.typeTranslator = this
-        }
-
-    private val builtIns = context.irBuiltIns
-
-    private val orFunctionDescriptor = builtIns.builtIns.booleanType.memberScope
-        .findFirstFunction("or") { it is FunctionDescriptor && it.isInfix }
-
-    private val jvmContext get() = context
-
-    private val symbolTable get() = context.ir.symbols.externalSymbolTable
-
-    private fun KotlinType?.isStable(): Boolean {
-        if (this == null) return false
-
-        val trace = jvmContext.state.bindingTrace
-        val calculated = trace.get(ComposeWritableSlices.STABLE_TYPE, this)
-        return if (calculated == null) {
-            val isStable = !isError &&
-                    !isTypeParameter() &&
-                    !isSpecialType &&
-                    (
-                            KotlinBuiltIns.isPrimitiveType(this) ||
-                                    isFunctionType ||
-                                    isEnum ||
-                                    isMarkedStable() ||
-                                    (
-                                            isNullable() &&
-                                                    makeNotNullable().isStable()
-                                            )
-                            )
-            trace.record(ComposeWritableSlices.STABLE_TYPE, this, isStable)
-            isStable
-        } else calculated
+    override fun lower(module: IrModuleFragment) {
+        module.transformChildrenVoid(this)
     }
-
-    private val KotlinType.isEnum
-        get() =
-            (constructor.declarationDescriptor as? ClassDescriptor)?.kind == ClassKind.ENUM_CLASS
 
     override fun lower(irFile: IrFile) {
         irFile.transformChildrenVoid(this)
     }
 
-    val declarationStack = mutableListOf<IrFunction>()
+    private val declarationStack = mutableListOf<IrSymbolOwner>()
 
-    override fun visitFunction(declaration: IrFunction): IrStatement {
+    override fun visitDeclaration(declaration: IrDeclaration): IrStatement {
+        if (declaration !is IrSymbolOwner) return super.visitDeclaration(declaration)
         try {
             declarationStack.push(declaration)
-            return super.visitFunction(declaration)
+            return super.visitDeclaration(declaration)
         } finally {
             declarationStack.pop()
         }
     }
 
-    private fun findIrCall(expr: IrStatement): IrCall {
-        return when (expr) {
-            is IrCall -> expr
-            is IrTypeOperatorCall -> when (expr.operator) {
-                IrTypeOperator.IMPLICIT_CAST -> findIrCall(expr.argument)
-                IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> findIrCall(expr.argument)
-                else -> error("Unhandled IrTypeOperatorCall: ${expr.operator}")
+    override fun visitCall(expression: IrCall): IrExpression {
+        val emitMetadata = context.irTrace[
+                ComposeWritableSlices.COMPOSABLE_EMIT_METADATA,
+                expression
+        ]
+        if (emitMetadata != null) {
+            return DeclarationIrBuilder(context, declarationStack.last().symbol).irBlock {
+                +irComposableEmit(expression.transformChildren(), emitMetadata)
             }
-            is IrBlock -> when (expr.origin) {
-                IrStatementOrigin.ARGUMENTS_REORDERING_FOR_CALL ->
-                    findIrCall(expr.statements.last())
-                else -> error("Unhandled IrBlock origin: ${expr.origin}")
-            }
-            else -> error("Unhandled IrExpression: ${expr::class.java.simpleName}")
         }
+        return super.visitCall(expression)
     }
 
-    override fun visitBlock(expression: IrBlock): IrExpression {
-        if (expression.origin != COMPOSABLE_EMIT_OR_CALL) {
-            return super.visitBlock(expression)
-        }
-
-        val descriptor = context.state.irTrace[COMPOSABLE_FUNCTION_DESCRIPTOR, expression]
-
-        if (descriptor != null) {
-            if (descriptor.isInline) return expression
-
-            val (composerCall, emitOrCall) = deconstructComposeBlock(expression)
-
-            val transformedComposerCall = composerCall.transformChildren()
-            val transformed = emitOrCall.transformChildren()
-
-            val returnType = descriptor.returnType
-            return if (returnType == null || returnType.isUnit()) {
-                context.createIrBuilder(declarationStack.last().symbol).irBlock {
-                    +irComposableCall(transformedComposerCall, transformed, descriptor)
+    override fun visitFunctionExpression(expression: IrFunctionExpression): IrExpression {
+        if (expression.origin == IrStatementOrigin.LAMBDA) {
+            if (expression.function.valueParameters.lastOrNull()?.isComposerParam() == true) {
+                return DeclarationIrBuilder(context, declarationStack.last().symbol).irBlock {
+                    +expression.transformChildren()
                 }
-            } else {
-                context
-                    .createIrBuilder(declarationStack.last().symbol)
-                    .irBlock(resultType = transformed.type) {
-                        +irComposableExpr(transformedComposerCall, transformed, descriptor)
-                    }
             }
         }
-
-        val emitDescriptor = context.state.irTrace[COMPOSABLE_EMIT_DESCRIPTOR, expression]
-
-        if (emitDescriptor != null) {
-            val (composerCall, emitOrCall) = deconstructComposeBlock(expression)
-            val transformedComposerCall = composerCall.transformChildren()
-            val transformed = emitOrCall.transformChildren()
-            return context.createIrBuilder(declarationStack.last().symbol).irBlock {
-                +irComposableEmit(transformedComposerCall, transformed, emitDescriptor)
-            }
-        }
-
-        val property = context.state.irTrace[COMPOSABLE_PROPERTY_DESCRIPTOR, expression]
-
-        if (property != null) {
-            val (composerCall, emitOrCall) = deconstructComposeBlock(expression)
-
-            val transformedComposerCall = composerCall.transformChildren()
-            val transformed = emitOrCall.transformChildren()
-
-            return context
-                .createIrBuilder(declarationStack.last().symbol)
-                .irBlock(resultType = transformed.type) {
-                    +irComposableExpr(transformedComposerCall, transformed, property)
-                }
-        }
-
-        error(
-            "Expected ComposableFunctionDescriptor or ComposableEmitDescriptor\n" +
-            "Found: $descriptor"
-        )
-    }
-
-    private fun deconstructComposeBlock(expression: IrBlock): Pair<IrCall, IrCall> {
-        assert(expression.statements.size == 2)
-        // the first statement should represent the call to get the composer
-        // the second statement should represent the composable call or emit
-        val (first, second) = expression.statements
-        val composerCall = findIrCall(first)
-        val emitOrCall = findIrCall(second)
-        return composerCall to emitOrCall
-    }
-
-    private fun IrExpression.isReorderTemporaryVariable(): Boolean {
-        return this is IrGetValue &&
-                symbol.owner.origin == IrDeclarationOrigin.IR_TEMPORARY_VARIABLE
-    }
-
-    private fun IrExpression.unwrapReorderTemporaryVariable(): IrExpression {
-        val getValue = this as IrGetValue
-        val variable = getValue.symbol.owner as IrVariableImpl
-        return variable.initializer!!
-    }
-
-    private fun IrBlockBuilder.irComposableCall(
-        composerCall: IrCall,
-        original: IrCall,
-        descriptor: ComposableFunctionDescriptor
-    ): IrExpression {
-        val composerTemp = irTemporary(composerCall)
-
-        /*
-
-        Foo(text="foo")
-
-        // transforms into
-
-        val attr_text = "foo"
-        composer.call(
-            key = 123,
-            invalid = { changed(attr_text) },
-            block = { Foo(attr_text) }
-        )
-         */
-        val composer = descriptor.composerCall.resultingDescriptor as PropertyDescriptor
-
-        // TODO(lmr): the way we grab temporaries here feels wrong. We should investigate the right
-        // way to do this. Additionally, we are creating temporary vars for variables which is
-        // causing larger stack space than needed in our generated code.
-
-        val irGetArguments = original
-            .descriptor
-            .valueParameters
-            .map {
-                val arg = original.getValueArgument(it)
-                it to getParameterExpression(it, arg)
-            }
-
-        val tmpDispatchReceiver = original.dispatchReceiver?.let { irTemporary(it) }
-        val tmpExtensionReceiver = original.extensionReceiver?.let { irTemporary(it) }
-
-        // TODO(lmr): come up with a better way to find this?
-        val callDescriptor = descriptor
-            .composerMetadata
-            .callDescriptors
-            .first { it.typeParametersCount == 0 }
-
-        val joinKeyDescriptor = composer
-            .type
-            .memberScope
-            .findFirstFunction(KtxNameConventions.JOINKEY.identifier) {
-                it.valueParameters.size == 2
-            }
-
-        val callParameters = callDescriptor.valueParameters
-            .map { it.name to it }
-            .toMap()
-
-        fun getCallParameter(name: Name) = callParameters[name]
-            ?: error("Expected $name parameter to exist")
-
-        return irCall(
-            callee = symbolTable.referenceFunction(callDescriptor),
-            type = builtIns.unitType // TODO(lmr): refactor call(...) to return a type
-        ).apply {
-            dispatchReceiver = irGet(composerTemp)
-
-            putValueArgument(
-                getCallParameter(KtxNameConventions.CALL_KEY_PARAMETER),
-                irGroupKey(
-                    original = original,
-                    getComposer = { irGet(composerTemp) },
-                    joinKey = joinKeyDescriptor,
-                    pivotals = irGetArguments.mapNotNull { (param, getExpr) ->
-                        if (!param.hasPivotalAnnotation()) null
-                        else getExpr()
-                    }
-                )
-            )
-
-            val invalidParameter = getCallParameter(KtxNameConventions.CALL_INVALID_PARAMETER)
-
-            val validatorType = invalidParameter.type.getReceiverTypeFromFunctionType()
-                ?: error("Expected validator type to be on receiver of the invalid lambda")
-
-            val changedDescriptor = validatorType
-                .memberScope
-                .findFirstFunction("changed") { it.typeParametersCount == 1 }
-
-            val validatedArguments: List<IrExpression> =
-                irGetArguments.mapNotNull { (_, getExpr) -> getExpr() } +
-                        listOfNotNull(
-                            tmpDispatchReceiver?.let { irGet(it) },
-                            tmpExtensionReceiver?.let { irGet(it) }
-                        )
-
-            val isSkippable = validatedArguments.all { it.type.toKotlinType().isStable() }
-
-            putValueArgument(
-                invalidParameter,
-                irLambdaExpression(
-                    original.startOffset,
-                    original.endOffset,
-                    descriptor = createFunctionDescriptor(
-                        type = invalidParameter.type,
-                        owner = descriptor.containingDeclaration
-                    ),
-                    type = invalidParameter.type.toIrType()
-                ) { fn ->
-                    if (!isSkippable) {
-                        // if it's not skippable, we don't validate any arguments.
-                        +irReturn(irTrue())
-                    } else {
-                        val validationCalls = validatedArguments
-                            .map {
-                                irChangedCall(
-                                    changedDescriptor = changedDescriptor,
-                                    receiver = irGet(fn.extensionReceiverParameter!!),
-                                    attributeValue = it
-                                )
-                            }
-
-                        // all as one expression: a or b or c ... or z
-                        +irReturn(when (validationCalls.size) {
-                            0 -> irFalse()
-                            1 -> validationCalls.single()
-                            else -> validationCalls.reduce { accumulator, value ->
-                                when {
-                                    // if it is a constant, the value is `false`
-                                    accumulator is IrConst<*> -> value
-                                    value is IrConst<*> -> accumulator
-                                    else -> irOr(accumulator, value)
-                                }
-                            }
-                        })
-                    }
-                }
-            )
-
-            val blockParameter = getCallParameter(KtxNameConventions.CALL_BLOCK_PARAMETER)
-
-            putValueArgument(
-                blockParameter,
-                irLambdaExpression(
-                    original.startOffset,
-                    original.endOffset,
-                    descriptor = createFunctionDescriptor(
-                        type = blockParameter.type,
-                        owner = descriptor.containingDeclaration
-                    ),
-                    type = blockParameter.type.toIrType()
-                ) {
-                    +irCall(
-                        callee = symbolTable.referenceFunction(original.descriptor),
-                        type = original.type
-                    ).apply {
-                        copyTypeArgumentsFrom(original)
-
-                        dispatchReceiver = tmpDispatchReceiver?.let { irGet(it) }
-                        extensionReceiver = tmpExtensionReceiver?.let { irGet(it) }
-
-                        irGetArguments.forEach { (param, getExpr) ->
-                            putValueArgument(param, getExpr())
-                        }
-                    }
-                }
-            )
-        }
-    }
-
-    private fun IrBlockBuilder.irComposableExpr(
-        composerCall: IrCall,
-        original: IrCall,
-        descriptor: ComposableCallableDescriptor
-    ): IrExpression {
-        val composerTemp = irTemporary(composerCall)
-
-        /*
-
-        Foo(text="foo")
-
-        // transforms into
-
-        val attr_text = "foo"
-        composer.call(
-            key = 123,
-            invalid = { changed(attr_text) },
-            block = { Foo(attr_text) }
-        )
-         */
-        val composer = descriptor.composerCall.resultingDescriptor as PropertyDescriptor
-
-        // TODO(lmr): the way we grab temporaries here feels wrong. We should investigate the right
-        // way to do this. Additionally, we are creating temporary vars for variables which is
-        // causing larger stack space than needed in our generated code.
-
-        val irGetArguments = original
-            .descriptor
-            .valueParameters
-            .map {
-                val arg = original.getValueArgument(it)
-                it to getParameterExpression(it, arg)
-            }
-
-        val tmpDispatchReceiver = original.dispatchReceiver?.let { irTemporary(it) }
-        val tmpExtensionReceiver = original.extensionReceiver?.let { irTemporary(it) }
-
-        val exprDescriptor = composer
-            .type
-            .memberScope
-            .findFirstFunction(KtxNameConventions.EXPR.identifier) {
-                it.valueParameters.size == 2
-            }
-
-        val joinKeyDescriptor = composer
-            .type
-            .memberScope
-            .findFirstFunction(KtxNameConventions.JOINKEY.identifier) {
-                it.valueParameters.size == 2
-            }
-
-        val exprParameters = exprDescriptor.valueParameters
-            .map { it.name to it }
-            .toMap()
-
-        fun getExprParameter(name: Name) = exprParameters[name]
-            ?: error("Expected $name parameter to exist")
-
-        return irCall(
-            callee = symbolTable.referenceFunction(exprDescriptor),
-            type = original.type
-        ).apply {
-            dispatchReceiver = irGet(composerTemp)
-
-            putTypeArgument(0, original.type)
-
-            putValueArgument(
-                getExprParameter(KtxNameConventions.CALL_KEY_PARAMETER),
-                irGroupKey(
-                    original = original,
-                    getComposer = { irGet(composerTemp) },
-                    joinKey = joinKeyDescriptor,
-                    pivotals = irGetArguments.mapNotNull { (param, getExpr) ->
-                        if (!param.hasPivotalAnnotation()) null
-                        else getExpr()
-                    }
-                )
-            )
-
-            val blockParameter = getExprParameter(KtxNameConventions.CALL_BLOCK_PARAMETER)
-
-            putValueArgument(
-                blockParameter,
-                irLambdaExpression(
-                    original.startOffset,
-                    original.endOffset,
-                    descriptor = createFunctionDescriptor(
-                        type = blockParameter.type,
-                        owner = descriptor.containingDeclaration
-                    ),
-                    type = blockParameter.type.toIrType()
-                ) {
-                    val fn = when (val underlying = descriptor.underlyingDescriptor) {
-                        is FunctionDescriptor -> underlying
-                        is PropertyDescriptor -> underlying.getter!!
-                        else -> error("Expected FunctionDescriptor or PropertyDescriptor, found " +
-                                "$descriptor")
-                    }
-                    +irReturn(irCall(
-                        callee = symbolTable.referenceFunction(fn),
-                        type = original.type
-                    ).apply {
-                        copyTypeArgumentsFrom(original)
-
-                        dispatchReceiver = tmpDispatchReceiver?.let { irGet(it) }
-                        extensionReceiver = tmpExtensionReceiver?.let { irGet(it) }
-
-                        irGetArguments.forEach { (param, getExpr) ->
-                            putValueArgument(param, getExpr())
-                        }
-                    })
-                }
-            )
-        }
+        return super.visitFunctionExpression(expression)
     }
 
     private fun isChildrenParameter(desc: ValueParameterDescriptor, expr: IrExpression): Boolean {
@@ -601,9 +115,6 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
     ): () -> IrExpression? {
         if (expr == null)
             return { null }
-        if (expr.isReorderTemporaryVariable()) {
-            return getParameterExpression(desc, expr.unwrapReorderTemporaryVariable())
-        }
         return when {
             expr is IrConst<*> ->
                 ({ expr.copy() })
@@ -611,21 +122,43 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                 ({ expr })
             else -> {
                 val temp = irTemporary(
-                    covertLambdaIfNecessary(expr),
-                    typeHint = desc.type,
-                    irType = desc.type.toIrType()
+                    value = expr,
+                    irType = expr.type
                 )
                 ({ irGet(temp) })
             }
         }
     }
 
+    private fun nearestComposer(): IrValueParameter {
+        for (fn in declarationStack.asReversed()) {
+            if (fn is IrFunction) {
+                val param = fn.composerParam()
+                if (param != null) {
+                    return param
+                }
+            }
+        }
+        error("Couldn't find composer parameter")
+    }
+
     private fun IrBlockBuilder.irComposableEmit(
-        composerCall: IrCall,
         original: IrCall,
-        descriptor: ComposableEmitDescriptor
+        emitMetadata: ComposableEmitMetadata
     ): IrExpression {
-        val composerTemp = irTemporary(composerCall)
+        val composerParam = nearestComposer()
+        return irComposableEmitBase(
+            original,
+            { irGet(composerParam) },
+            emitMetadata
+        )
+    }
+
+    private fun IrBlockBuilder.irComposableEmitBase(
+        original: IrCall,
+        getComposer: () -> IrExpression,
+        emitMetadata: ComposableEmitMetadata
+    ): IrExpression {
         /*
 
         TextView(text="foo")
@@ -639,8 +172,9 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
             update = { set(attr_text) { text -> this.text = text } }
         )
          */
-
-        val parametersByName = descriptor
+        val parametersByName = original
+            .symbol
+            .descriptor
             .valueParameters
             .mapNotNull { desc ->
                 original.getValueArgument(desc)?.let { desc to it }
@@ -650,7 +184,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
             }
             .toMap()
 
-        val emitCall = descriptor.emitCall
+        val emitCall = emitMetadata.emitCall
         val emitFunctionDescriptor = emitCall.candidateDescriptor
 
         val emitParameters = emitFunctionDescriptor.valueParameters
@@ -660,11 +194,10 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
         fun getEmitParameter(name: Name) = emitParameters[name]
             ?: error("Expected $name parameter to exist")
 
-        val emitFunctionSymbol = symbolTable.referenceFunction(emitFunctionDescriptor)
+        val emitFunctionSymbol = referenceFunction(emitFunctionDescriptor)
 
-        val joinKeyDescriptor = descriptor.composer
-            .getReturnType()
-            .memberScope
+        val joinKeyDescriptor = composerTypeDescriptor
+            .unsubstitutedMemberScope
             .findFirstFunction(KtxNameConventions.JOINKEY.identifier) {
                 it.valueParameters.size == 2
             }
@@ -676,7 +209,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
             callee = emitFunctionSymbol,
             type = builtIns.unitType
         ).apply {
-            dispatchReceiver = irGet(composerTemp)
+            dispatchReceiver = getComposer()
             // TODO(lmr): extensionReceiver.
             // We would want to do this to enable "emit" and "call" implementations that are
             // extensions on the composer
@@ -687,9 +220,9 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                 getEmitParameter(KtxNameConventions.EMIT_KEY_PARAMETER),
                 irGroupKey(
                     original = original,
-                    getComposer = { irGet(composerTemp) },
+                    getComposer = getComposer,
                     joinKey = joinKeyDescriptor,
-                    pivotals = descriptor.pivotals.map { irGetParameter(it) }
+                    pivotals = emitMetadata.pivotals.map { irGetParameter(it) }
                 )
             )
 
@@ -706,13 +239,15 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                     type = ctorParam.type.toIrType()
                 ) { fn ->
 
-                    val ctorCall = descriptor.ctorCall
+                    val ctorCall = emitMetadata.ctorCall
 
-                    val ctorCallSymbol = symbolTable.referenceConstructor(
+                    val ctorCallSymbol = referenceConstructor(
                         ctorCall.candidateDescriptor as ClassConstructorDescriptor
                     )
 
-                    +irReturn(irCall(ctorCallSymbol).apply {
+                    +irReturn(IrConstructorCallImpl.fromSymbolDescriptor(startOffset, endOffset,
+                        ctorCall.candidateDescriptor.returnType!!.toIrType(), ctorCallSymbol)
+                        .apply {
                         putTypeArguments(ctorCall.typeArguments) { it.toIrType() }
                         ctorLambdaDescriptor.valueParameters.zip(
                             ctorCall
@@ -724,7 +259,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                                 irGet(fn.getIrValueParameter(a))
                             )
                         }
-                        descriptor.ctorParams.forEach { name ->
+                        emitMetadata.ctorParams.forEach { name ->
                             val param = ctorCall
                                 .candidateDescriptor
                                 .valueParameters
@@ -755,7 +290,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                     descriptor = updateLambdaDescriptor,
                     type = updateParam.type.toIrType()
                 ) { fn ->
-                    descriptor.validations.forEach {
+                    emitMetadata.validations.forEach {
                         // set(attr_text) { text -> this.text = text }
                         val arg = irGetParameter(it.name)
                         +irValidatedAssignment(
@@ -771,7 +306,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                 }
             )
 
-            if (descriptor.hasChildren) {
+            if (emitMetadata.hasChildren) {
                 val bodyParam = getEmitParameter(KtxNameConventions.EMIT_CHILDREN_PARAMETER)
 
                 val childrenExpr = irGetParameter("\$CHILDREN")
@@ -794,7 +329,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
         return if (pivotals.isEmpty()) keyValueExpression
         else (listOf(keyValueExpression) + pivotals).reduce { accumulator, value ->
             irCall(
-                callee = symbolTable.referenceFunction(joinKey),
+                callee = referenceFunction(joinKey),
                 type = joinKey.returnType!!.toIrType()
             ).apply {
                 dispatchReceiver = getComposer()
@@ -805,38 +340,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
     }
 
     private fun IrCall.sourceLocationHash(): Int {
-        return descriptor.fqNameSafe.toString().hashCode() xor startOffset
-    }
-
-    private fun IrBuilderWithScope.irChangedCall(
-        changedDescriptor: FunctionDescriptor,
-        receiver: IrExpression,
-        attributeValue: IrExpression
-    ): IrExpression {
-        // TODO(lmr): make it so we can use the "changed" overloads with primitive types.
-        // Right now this is causing a lot of boxing/unboxing for primitives
-        return if (attributeValue is IrConst<*>) irFalse()
-        else irCall(
-            callee = symbolTable.referenceFunction(changedDescriptor),
-            type = changedDescriptor.returnType?.toIrType()!!
-        ).apply {
-            putTypeArgument(0, attributeValue.type)
-            dispatchReceiver = receiver
-            putValueArgument(0, attributeValue)
-        }
-    }
-
-    private fun IrBuilderWithScope.irOr(
-        left: IrExpression,
-        right: IrExpression
-    ): IrExpression {
-        return irCall(
-            callee = symbolTable.referenceFunction(orFunctionDescriptor),
-            type = builtIns.booleanType
-        ).apply {
-            dispatchReceiver = left
-            putValueArgument(0, right)
-        }
+        return symbol.descriptor.fqNameSafe.toString().hashCode() xor startOffset
     }
 
     private fun IrBuilderWithScope.irValidatedAssignment(
@@ -861,7 +365,7 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
         val validationCallDescriptor = validationCall.candidateDescriptor as FunctionDescriptor
 
         return irCall(
-            callee = symbolTable.referenceFunction(validationCallDescriptor),
+            callee = referenceFunction(validationCallDescriptor),
             type = validationCallDescriptor.returnType?.toIrType()!!
         ).apply {
 
@@ -880,10 +384,10 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                 val assignmentDescriptor = assignment.candidateDescriptor.original
 
                 val assignmentSymbol = when (assignmentDescriptor) {
-                    is PropertyDescriptor -> symbolTable.referenceFunction(
+                    is PropertyDescriptor -> referenceFunction(
                         assignmentDescriptor.setter!!
                     )
-                    else -> symbolTable.referenceFunction(assignmentDescriptor)
+                    else -> referenceFunction(assignmentDescriptor)
                 }
                 val assignmentValueParameterDescriptor = assignmentLambdaDescriptor
                     .valueParameters[0]
@@ -934,306 +438,6 @@ class ComposableCallTransformer(val context: JvmBackendContext) :
                     }
                 )
             }
-        }
-    }
-
-    private fun IrBuilderWithScope.irLambdaExpression(
-        startOffset: Int,
-        endOffset: Int,
-        descriptor: FunctionDescriptor,
-        type: IrType,
-        body: IrBlockBodyBuilder.(IrFunction) -> Unit
-    ): IrExpression {
-        val symbol = IrSimpleFunctionSymbolImpl(descriptor)
-
-        val returnType = descriptor.returnType!!.toIrType()
-
-        val lambda = IrFunctionImpl(
-            startOffset, endOffset,
-            IrDeclarationOrigin.LOCAL_FUNCTION_FOR_LAMBDA,
-            symbol,
-            returnType
-        ).also {
-            it.parent = scope.getLocalDeclarationParent()
-            it.createParameterDeclarations()
-            it.body = jvmContext
-                .createIrBuilder(symbol)
-                .irBlockBody { body(it) }
-        }
-
-        return irBlock(
-            startOffset = startOffset,
-            endOffset = endOffset,
-            origin = IrStatementOrigin.LAMBDA,
-            resultType = type
-        ) {
-            +lambda
-            +IrFunctionReferenceImpl(
-                startOffset = startOffset,
-                endOffset = endOffset,
-                type = type,
-                symbol = symbol,
-                descriptor = descriptor,
-                typeArgumentsCount = descriptor.typeParametersCount,
-                origin = IrStatementOrigin.LAMBDA
-            )
-        }
-    }
-
-    private fun IrFunction.createParameterDeclarations() {
-        fun ParameterDescriptor.irValueParameter() = IrValueParameterImpl(
-            this.startOffset ?: UNDEFINED_OFFSET,
-            this.endOffset ?: UNDEFINED_OFFSET,
-            IrDeclarationOrigin.DEFINED,
-            this,
-            type.toIrType(),
-            (this as? ValueParameterDescriptor)?.varargElementType?.toIrType()
-        ).also {
-            it.parent = this@createParameterDeclarations
-        }
-
-        fun TypeParameterDescriptor.irTypeParameter() = IrTypeParameterImpl(
-            this.startOffset ?: UNDEFINED_OFFSET,
-            this.endOffset ?: UNDEFINED_OFFSET,
-            IrDeclarationOrigin.DEFINED,
-            IrTypeParameterSymbolImpl(this)
-        ).also {
-            it.parent = this@createParameterDeclarations
-        }
-
-        dispatchReceiverParameter = descriptor.dispatchReceiverParameter?.irValueParameter()
-        extensionReceiverParameter = descriptor.extensionReceiverParameter?.irValueParameter()
-
-        assert(valueParameters.isEmpty())
-        descriptor.valueParameters.mapTo(valueParameters) { it.irValueParameter() }
-
-        assert(typeParameters.isEmpty())
-        descriptor.typeParameters.mapTo(typeParameters) { it.irTypeParameter() }
-    }
-
-    private fun KotlinType.toIrType(): IrType = typeTranslator.translateType(this)
-
-    /**
-     * Convert a function-reference into a inner class constructor call.
-     *
-     * This is a transformed copy of the work done in CallableReferenceLowering to allow the
-     * [ComposeObservePatcher] access to the this parameter.
-     */
-    private fun IrBlockBuilder.covertLambdaIfNecessary(expression: IrExpression): IrExpression {
-        val functionExpression = expression as? IrFunctionExpression ?: return expression
-
-        val function = functionExpression.function
-
-        if (!isComposable(function)) return expression
-
-        // A temporary node created so the code matches more closely to the
-        // CallableReferenceLowering code that was copied.
-        val functionReference = IrFunctionReferenceImpl(
-            -1,
-            -1,
-            expression.type,
-            function.symbol,
-            function.descriptor,
-            0,
-            expression.origin
-        )
-
-        val context = this@ComposableCallTransformer.context
-        val superType = context.ir.symbols.lambdaClass.typeWith()
-        val parameterTypes = (functionExpression.type as IrSimpleType).arguments.map {
-            (it as IrTypeProjection).type
-        }
-        val functionSuperClass = context.ir.symbols.getJvmFunctionClass(
-            parameterTypes.size - 1
-        )
-        val jvmClass = functionSuperClass.typeWith(parameterTypes)
-        val boundReceiver = functionReference.getArgumentsWithIr().singleOrNull()
-        val typeArgumentsMap = functionReference.typeSubstitutionMap
-        val callee = functionReference.symbol.owner
-        var constructor: IrConstructor? = null
-        val irClass = buildClass {
-            setSourceRange(functionReference)
-            visibility = Visibilities.LOCAL
-            origin = JvmLoweredDeclarationOrigin.LAMBDA_IMPL
-            name = Name.special("<function reference to ${callee.fqNameWhenAvailable}>")
-        }.apply {
-            parent = scope.getLocalDeclarationParent()
-            superTypes += superType
-            superTypes += jvmClass
-            createImplicitParameterDeclarationWithWrappedDescriptor()
-        }.also { irClass ->
-            // Add constructor
-            val superConstructor = superType.getClass()!!.constructors.single {
-                it.valueParameters.size == if (boundReceiver != null) 2 else 1
-            }
-            constructor = irClass.addConstructor {
-                setSourceRange(functionReference)
-                origin = JvmLoweredDeclarationOrigin.FUNCTION_REFERENCE_IMPL
-                returnType = irClass.defaultType
-                isPrimary = true
-            }.apply {
-                boundReceiver?.first?.let { param ->
-                    valueParameters += param.copyTo(
-                        irFunction = this,
-                        index = 0,
-                        type = param.type.substitute(typeArgumentsMap)
-                    )
-                }
-                body = context.createJvmIrBuilder(symbol).irBlockBody(startOffset, endOffset) {
-                    +irDelegatingConstructorCall(superConstructor).apply {
-                        putValueArgument(0, irInt(parameterTypes.size - 1))
-                        if (boundReceiver != null)
-                            putValueArgument(1, irGet(valueParameters.first()))
-                    }
-                    +IrInstanceInitializerCallImpl(
-                        startOffset,
-                        endOffset,
-                        irClass.symbol,
-                        context.irBuiltIns.unitType
-                    )
-                }
-            }
-
-            // Add the invoke method
-            val superMethod = functionSuperClass.functions.single {
-                it.owner.modality == Modality.ABSTRACT
-            }
-            irClass.addFunction {
-                name = superMethod.owner.name
-                returnType = callee.returnType
-                isSuspend = callee.isSuspend
-            }.apply {
-                overriddenSymbols += superMethod
-                dispatchReceiverParameter = parentAsClass.thisReceiver!!.copyTo(this)
-                annotations += callee.annotations
-                if (annotations.findAnnotation(ComposeFqNames.Composable) == null) {
-                    expression.type.annotations.findAnnotation(ComposeFqNames.Composable)?.let {
-                        annotations += it
-                    }
-                }
-                val bindingContext = context.state.bindingContext
-                bindingContext.get(
-                    ComposeWritableSlices.RESTART_COMPOSER,
-                    function.descriptor as SimpleFunctionDescriptor
-                )?.let {
-                    val trace = context.state.bindingTrace
-                    trace.record(
-                        ComposeWritableSlices.RESTART_COMPOSER,
-                        descriptor as SimpleFunctionDescriptor,
-                        it
-                    )
-                }
-                val valueParameterMap =
-                    callee.explicitParameters.withIndex().associate { (index, param) ->
-                        param to param.copyTo(this, index = index)
-                    }
-                valueParameters += valueParameterMap.values
-                body = context.createIrBuilder(symbol).irBlockBody(startOffset, endOffset) {
-                    callee.body?.statements?.forEach { statement ->
-                        +statement.transform(object : IrElementTransformerVoid() {
-                            override fun visitGetValue(expression: IrGetValue): IrExpression {
-                                val replacement = valueParameterMap[expression.symbol.owner]
-                                    ?: return super.visitGetValue(expression)
-
-                                at(expression.startOffset, expression.endOffset)
-                                return irGet(replacement)
-                            }
-
-                            override fun visitReturn(expression: IrReturn): IrExpression =
-                                if (expression.returnTargetSymbol != callee.symbol) {
-                                    super.visitReturn(expression)
-                                } else {
-                                    at(expression.startOffset, expression.endOffset)
-                                    irReturn(expression.value.transform(this, null))
-                                }
-
-                            override fun visitDeclaration(declaration: IrDeclaration): IrStatement {
-                                if (declaration.parent == callee)
-                                    declaration.parent = this@apply
-                                return super.visitDeclaration(declaration)
-                            }
-                        }, null)
-                    }
-                }
-            }
-        }
-
-        return irBlock {
-            +irClass
-            +irCall(constructor!!.symbol).apply {
-                if (valueArgumentsCount > 0) putValueArgument(0, boundReceiver!!.second)
-            }
-        }
-    }
-
-    private fun isComposable(declaration: IrFunction): Boolean {
-        val tmpTrace =
-            DelegatingBindingTrace(
-                context.state.bindingContext, "tmp for composable analysis"
-            )
-        val composability =
-            ComposableAnnotationChecker()
-                .analyze(
-                    tmpTrace,
-                    declaration.descriptor
-                )
-        return when (composability) {
-            ComposableAnnotationChecker.Composability.NOT_COMPOSABLE -> false
-            ComposableAnnotationChecker.Composability.MARKED -> true
-            ComposableAnnotationChecker.Composability.INFERRED -> true
-        }
-    }
-
-    private fun IrBuilderWithScope.createFunctionDescriptor(
-        type: KotlinType,
-        owner: DeclarationDescriptor = scope.scopeOwner
-    ): FunctionDescriptor {
-        return AnonymousFunctionDescriptor(
-            owner,
-            Annotations.EMPTY,
-            CallableMemberDescriptor.Kind.SYNTHESIZED,
-            SourceElement.NO_SOURCE,
-            false
-        ).apply {
-            initialize(
-                type.getReceiverTypeFromFunctionType()?.let {
-                    DescriptorFactory.createExtensionReceiverParameterForCallable(
-                        this,
-                        it,
-                        Annotations.EMPTY
-                    )
-                },
-                null,
-                emptyList(),
-                type.getValueParameterTypesFromFunctionType().mapIndexed { i, t ->
-                    ValueParameterDescriptorImpl(
-                        containingDeclaration = this,
-                        original = null,
-                        index = i,
-                        annotations = Annotations.EMPTY,
-                        name = t.type.extractParameterNameFromFunctionTypeArgument()
-                            ?: Name.identifier("p$i"),
-                        outType = t.type,
-                        declaresDefaultValue = false,
-                        isCrossinline = false,
-                        isNoinline = false,
-                        varargElementType = null,
-                        source = SourceElement.NO_SOURCE
-                    )
-                },
-                type.getReturnTypeFromFunctionType(),
-                Modality.FINAL,
-                Visibilities.LOCAL,
-                null
-            )
-            isOperator = false
-            isInfix = false
-            isExternal = false
-            isInline = false
-            isTailrec = false
-            isSuspend = false
-            isExpect = false
-            isActual = false
         }
     }
 }

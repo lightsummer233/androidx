@@ -212,6 +212,9 @@ class NotificationCompatBuilder implements NotificationBuilderWithBuilderAccesso
             // TODO: Consider roundtripping NotificationCompat.BubbleMetadata on pre-Q platforms.
             mBuilder.setBubbleMetadata(
                     NotificationCompat.BubbleMetadata.toPlatform(b.mBubbleMetadata));
+            if (b.mLocusId != null) {
+                mBuilder.setLocusId(b.mLocusId.toLocusId());
+            }
         }
 
         if (b.mSilent) {
@@ -220,6 +223,12 @@ class NotificationCompatBuilder implements NotificationBuilderWithBuilderAccesso
             } else {
                 mGroupAlertBehavior = GROUP_ALERT_SUMMARY;
             }
+
+            mBuilder.setVibrate(null);
+            mBuilder.setSound(null);
+            n.defaults &= ~DEFAULT_SOUND;
+            n.defaults &= ~DEFAULT_VIBRATE;
+            mBuilder.setDefaults(n.defaults);
 
             if (Build.VERSION.SDK_INT >= 26) {
                 if (TextUtils.isEmpty(mBuilderCompat.mGroupKey)) {

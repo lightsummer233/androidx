@@ -17,13 +17,21 @@
 package androidx.camera.core;
 
 import android.app.Application;
+import android.os.Handler;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
+import androidx.camera.core.impl.CameraDeviceSurfaceManager;
+import androidx.camera.core.impl.CameraFactory;
+import androidx.camera.core.impl.Config;
+import androidx.camera.core.impl.MutableConfig;
+import androidx.camera.core.impl.MutableOptionsBundle;
+import androidx.camera.core.impl.OptionsBundle;
+import androidx.camera.core.impl.UseCaseConfigFactory;
+import androidx.camera.core.internal.TargetConfig;
 
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 
@@ -44,7 +52,7 @@ import java.util.concurrent.Executor;
  * @see androidx.camera.lifecycle
  * @see CameraXConfig.Builder
  */
-public final class CameraXConfig implements TargetConfig<CameraX>, Config {
+public final class CameraXConfig implements TargetConfig<CameraX> {
 
     /**
      * An interface which can be implemented to provide the configuration for CameraX.
@@ -65,20 +73,26 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
     // Option Declarations:
     // *********************************************************************************************
 
-    static final Option<CameraFactory> OPTION_CAMERA_FACTORY =
-            Option.create("camerax.core.appConfig.cameraFactory", CameraFactory.class);
-    static final Option<CameraDeviceSurfaceManager> OPTION_DEVICE_SURFACE_MANAGER =
+    static final Option<CameraFactory.Provider> OPTION_CAMERA_FACTORY_PROVIDER =
+            Option.create("camerax.core.appConfig.cameraFactoryProvider",
+                    CameraFactory.Provider.class);
+    static final Option<CameraDeviceSurfaceManager.Provider>
+            OPTION_DEVICE_SURFACE_MANAGER_PROVIDER =
             Option.create(
-                    "camerax.core.appConfig.deviceSurfaceManager",
-                    CameraDeviceSurfaceManager.class);
-    static final Option<UseCaseConfigFactory> OPTION_USECASE_CONFIG_FACTORY =
+                    "camerax.core.appConfig.deviceSurfaceManagerProvider",
+                    CameraDeviceSurfaceManager.Provider.class);
+    static final Option<UseCaseConfigFactory.Provider> OPTION_USECASE_CONFIG_FACTORY_PROVIDER =
             Option.create(
-                    "camerax.core.appConfig.useCaseConfigFactory",
-                    UseCaseConfigFactory.class);
+                    "camerax.core.appConfig.useCaseConfigFactoryProvider",
+                    UseCaseConfigFactory.Provider.class);
     static final Option<Executor> OPTION_CAMERA_EXECUTOR =
             Option.create(
                     "camerax.core.appConfig.cameraExecutor",
                     Executor.class);
+    static final Option<Handler> OPTION_SCHEDULER_HANDLER =
+            Option.create(
+                    "camerax.core.appConfig.schedulerHandler",
+                    Handler.class);
 
     // *********************************************************************************************
 
@@ -95,8 +109,9 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    public CameraFactory getCameraFactory(@Nullable CameraFactory valueIfMissing) {
-        return mConfig.retrieveOption(OPTION_CAMERA_FACTORY, valueIfMissing);
+    public CameraFactory.Provider getCameraFactoryProvider(
+            @Nullable CameraFactory.Provider valueIfMissing) {
+        return mConfig.retrieveOption(OPTION_CAMERA_FACTORY_PROVIDER, valueIfMissing);
     }
 
     /**
@@ -106,9 +121,9 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    public CameraDeviceSurfaceManager getDeviceSurfaceManager(
-            @Nullable CameraDeviceSurfaceManager valueIfMissing) {
-        return mConfig.retrieveOption(OPTION_DEVICE_SURFACE_MANAGER, valueIfMissing);
+    public CameraDeviceSurfaceManager.Provider getDeviceSurfaceManagerProvider(
+            @Nullable CameraDeviceSurfaceManager.Provider valueIfMissing) {
+        return mConfig.retrieveOption(OPTION_DEVICE_SURFACE_MANAGER_PROVIDER, valueIfMissing);
     }
 
     /**
@@ -120,9 +135,9 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    public UseCaseConfigFactory getUseCaseConfigRepository(
-            @Nullable UseCaseConfigFactory valueIfMissing) {
-        return mConfig.retrieveOption(OPTION_USECASE_CONFIG_FACTORY, valueIfMissing);
+    public UseCaseConfigFactory.Provider getUseCaseConfigFactoryProvider(
+            @Nullable UseCaseConfigFactory.Provider valueIfMissing) {
+        return mConfig.retrieveOption(OPTION_USECASE_CONFIG_FACTORY_PROVIDER, valueIfMissing);
     }
 
     /**
@@ -136,95 +151,24 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
         return mConfig.retrieveOption(OPTION_CAMERA_EXECUTOR, valueIfMissing);
     }
 
-    // Start of the default implementation of Config
-    // *********************************************************************************************
-
-    // Implementations of Config default methods
-
-    /** @hide */
+    /**
+     * Returns the scheduling handler.
+     *
+     * @hide
+     */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    public boolean containsOption(@NonNull Option<?> id) {
-        return mConfig.containsOption(id);
-    }
-
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
     @Nullable
-    public <ValueT> ValueT retrieveOption(@NonNull Option<ValueT> id) {
-        return mConfig.retrieveOption(id);
+    public Handler getSchedulerHandler(@Nullable Handler valueIfMissing) {
+        return mConfig.retrieveOption(OPTION_SCHEDULER_HANDLER, valueIfMissing);
     }
 
     /** @hide */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @Nullable
-    public <ValueT> ValueT retrieveOption(@NonNull Option<ValueT> id,
-            @Nullable ValueT valueIfMissing) {
-        return mConfig.retrieveOption(id, valueIfMissing);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    public void findOptions(@NonNull String idStem, @NonNull OptionMatcher matcher) {
-        mConfig.findOptions(idStem, matcher);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
     @NonNull
-    public Set<Option<?>> listOptions() {
-        return mConfig.listOptions();
-    }
-
-    // Implementations of TargetConfig default methods
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Override
-    @Nullable
-    public Class<CameraX> getTargetClass(
-            @Nullable Class<CameraX> valueIfMissing) {
-        @SuppressWarnings("unchecked") // Value should only be added via Builder#setTargetClass()
-                Class<CameraX> storedClass = (Class<CameraX>) retrieveOption(
-                OPTION_TARGET_CLASS,
-                valueIfMissing);
-        return storedClass;
+    public Config getConfig() {
+        return mConfig;
     }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @NonNull
-    public Class<CameraX> getTargetClass() {
-        @SuppressWarnings("unchecked") // Value should only be added via Builder#setTargetClass()
-                Class<CameraX> storedClass = (Class<CameraX>) retrieveOption(
-                OPTION_TARGET_CLASS);
-        return storedClass;
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @Nullable
-    public String getTargetName(@Nullable String valueIfMissing) {
-        return retrieveOption(OPTION_TARGET_NAME, valueIfMissing);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @NonNull
-    public String getTargetName() {
-        return retrieveOption(OPTION_TARGET_NAME);
-    }
-
-    // End of the default implementation of Config
-    // *********************************************************************************************
 
     /** A builder for generating {@link CameraXConfig} objects. */
     public static final class Builder
@@ -232,7 +176,12 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
 
         private final MutableOptionsBundle mMutableConfig;
 
-        /** Creates a new Builder object. */
+        /**
+         * Creates a new Builder object.
+         *
+         * @hide
+         */
+        @RestrictTo(Scope.LIBRARY_GROUP)
         public Builder() {
             this(MutableOptionsBundle.create());
         }
@@ -271,8 +220,8 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
          */
         @RestrictTo(Scope.LIBRARY_GROUP)
         @NonNull
-        public Builder setCameraFactory(@NonNull CameraFactory cameraFactory) {
-            getMutableConfig().insertOption(OPTION_CAMERA_FACTORY, cameraFactory);
+        public Builder setCameraFactoryProvider(@NonNull CameraFactory.Provider cameraFactory) {
+            getMutableConfig().insertOption(OPTION_CAMERA_FACTORY_PROVIDER, cameraFactory);
             return this;
         }
 
@@ -283,8 +232,10 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
          */
         @RestrictTo(Scope.LIBRARY_GROUP)
         @NonNull
-        public Builder setDeviceSurfaceManager(@NonNull CameraDeviceSurfaceManager repository) {
-            getMutableConfig().insertOption(OPTION_DEVICE_SURFACE_MANAGER, repository);
+        public Builder setDeviceSurfaceManagerProvider(
+                @NonNull CameraDeviceSurfaceManager.Provider surfaceManagerProvider) {
+            getMutableConfig().insertOption(OPTION_DEVICE_SURFACE_MANAGER_PROVIDER,
+                    surfaceManagerProvider);
             return this;
         }
 
@@ -298,20 +249,46 @@ public final class CameraXConfig implements TargetConfig<CameraX>, Config {
          */
         @RestrictTo(Scope.LIBRARY_GROUP)
         @NonNull
-        public Builder setUseCaseConfigFactory(@NonNull UseCaseConfigFactory repository) {
-            getMutableConfig().insertOption(OPTION_USECASE_CONFIG_FACTORY, repository);
+        public Builder setUseCaseConfigFactoryProvider(
+                @NonNull UseCaseConfigFactory.Provider configFactoryProvider) {
+            getMutableConfig().insertOption(OPTION_USECASE_CONFIG_FACTORY_PROVIDER,
+                    configFactoryProvider);
             return this;
         }
 
         /**
-         * Sets an executor which CameraX will use to initialize and shutdown.
+         * Sets an executor which CameraX will use to drive the camera stack.
          *
-         * <p>It is not necessary to set an executor for normal use.  If not set, CameraX will
-         * create and use a default internal executor.
+         * <p>This option can be used to override the default internal executor created by
+         * CameraX, and will be used by the implementation to drive all cameras.
+         *
+         * <p>It is not necessary to set an executor for normal use, and should only be used in
+         * applications with very specific threading requirements. If not set, CameraX will
+         * create and use an optimized default internal executor.
          */
         @NonNull
         public Builder setCameraExecutor(@NonNull Executor executor) {
             getMutableConfig().insertOption(OPTION_CAMERA_EXECUTOR, executor);
+            return this;
+        }
+
+        /**
+         * Sets a handler that CameraX will use internally for scheduling future tasks.
+         *
+         * <p>This scheduler may also be used for legacy APIs which require a {@link Handler}. Tasks
+         * that are scheduled with this handler will always be executed by the camera executor. No
+         * business logic will be executed directly by this handler.
+         *
+         * <p>It is not necessary to set a scheduler handler for normal use, and should only be
+         * used in applications with very specific threading requirements. If not set, CameraX
+         * will create and use an optimized default internal handler.
+         *
+         * @see #setCameraExecutor(Executor)
+         */
+        @ExperimentalCustomizableThreads
+        @NonNull
+        public Builder setSchedulerHandler(@NonNull Handler handler) {
+            getMutableConfig().insertOption(OPTION_SCHEDULER_HANDLER, handler);
             return this;
         }
 

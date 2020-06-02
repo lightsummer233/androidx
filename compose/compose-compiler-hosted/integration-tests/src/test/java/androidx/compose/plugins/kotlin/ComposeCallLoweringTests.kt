@@ -23,15 +23,12 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.callUtil.getResolvedCall
 import org.jetbrains.kotlin.resolve.calls.model.ResolvedCall
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
-import java.net.URLClassLoader
 import kotlin.reflect.KClass
 
 @RunWith(ComposeRobolectricTestRunner::class)
@@ -40,7 +37,95 @@ import kotlin.reflect.KClass
     minSdk = 23,
     maxSdk = 23
 )
-class ComposeCallLoweringTests : AbstractCodegenTest() {
+class ComposeCallLoweringTests : AbstractLoweringTests() {
+
+    @Test
+    fun testInlineGroups(): Unit = ensureSetup {
+        compose("""
+
+            @Composable
+            fun App() {
+                val cond = state { true }
+                val text = if (cond.value) remember { "abc" } else remember { "def" }
+                Button(id=1, text=text, onClick={ cond.value = !cond.value })
+            }
+        """,
+            "App()"
+        ).then { activity ->
+            val tv = activity.findViewById<Button>(1)
+            assertEquals("abc", tv.text)
+            tv.performClick()
+        }.then { activity ->
+            val tv = activity.findViewById<Button>(1)
+            assertEquals("def", tv.text)
+        }
+    }
+
+    @Test
+    fun testSimpleInlining(): Unit = ensureSetup {
+        compose("""
+            @Composable
+            inline fun foo(block: @Composable () -> Unit) {
+                block()
+            }
+
+            @Composable
+            fun App() {
+                foo {}
+            }
+        """,
+            "App()"
+        )
+    }
+
+    @Test
+    fun testVarargCall(): Unit = ensureSetup {
+        compose("""
+            @Composable
+            fun <T : Any> foo(
+                vararg inputs: Any?,
+                key: String? = null,
+                init: () -> T
+            ): T {
+                for (input in inputs) {
+                    print(input)
+                }
+                return init()
+            }
+
+            @Composable
+            fun App() {
+                val x = foo { "hello" }
+                val y = foo(1, 2) { "world" }
+            }
+        """,
+            "App()"
+        ).then {
+            // we are only checking that this call successfully completes without throwing
+            // an exception
+        }
+    }
+
+    @Test
+    fun testVarargs(): Unit = ensureSetup {
+        codegen(
+            """
+            import androidx.compose.*
+
+            @Immutable class Foo
+
+            @Composable
+            fun A(vararg values: Foo) {
+                print(values)
+            }
+
+            @Composable
+            fun B(vararg values: Int) {
+                print(values)
+            }
+            """
+        )
+    }
 
     @Test
     fun testComposableLambdaCall(): Unit = ensureSetup {
@@ -49,7 +134,7 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
                 import androidx.compose.*
 
                 @Composable
-                fun test(children: @Composable() () -> Unit) {
+                fun test(children: @Composable () -> Unit) {
                     children()
                 }
             """
@@ -122,13 +207,13 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
             """
                 import androidx.compose.*
 
-                @Composable fun <T> A(value: T, block: @Composable() (T) -> Unit) {
+                @Composable fun <T> A(value: T, block: @Composable (T) -> Unit) {
                     block(value)
                 }
 
                 @Composable fun <T> B(
                     value: T,
-                    block: @Composable() (@Composable() (T) -> Unit) -> Unit
+                    block: @Composable (@Composable (T) -> Unit) -> Unit
                 ) {
                     block({ })
                 }
@@ -152,11 +237,11 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
             """
                 import androidx.compose.*
 
-                val x = Ambient.of<Int> { 123 }
+                val x = ambientOf<Int> { 123 }
 
                 @Composable
                 fun test() {
-                    x.Provider(456) {
+                    Providers(x provides 456) {
 
                     }
                 }
@@ -169,8 +254,9 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
         codegen(
             """
                 import androidx.compose.*
+                import androidx.ui.node.UiComposer
 
-                class TextSpanScope internal constructor(val composer: ViewComposition)
+                class TextSpanScope internal constructor(val composer: UiComposer)
 
                 @Composable fun TextSpanScope.Foo(children: @Composable TextSpanScope.() -> Unit) {
                     children()
@@ -183,16 +269,14 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
     fun testReceiverLambda2(): Unit = ensureSetup {
         codegen(
             """
-                import androidx.compose.*
-
                 class DensityScope(val density: Density)
 
                 class Density
 
-                val DensityAmbient = Ambient.of<Density>()
+                val DensityAmbient = ambientOf<Density>()
 
                 @Composable
-                fun ambientDensity() = ambient(DensityAmbient)
+                fun ambientDensity() = DensityAmbient.current
 
                 @Composable
                 fun WithDensity(block: @Composable DensityScope.() -> Unit) {
@@ -211,7 +295,7 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
 
                 @Composable
                 inline fun PointerInputWrapper(
-                    crossinline children: @Composable() () -> Unit
+                    crossinline children: @Composable () -> Unit
                 ) {
                     // Hide the internals of PointerInputNode
                     LinearLayout {
@@ -253,7 +337,7 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
             """
         @Composable
         inline fun PointerInputWrapper(
-            crossinline children: @Composable() () -> Unit
+            crossinline children: @Composable () -> Unit
         ) {
             LinearLayout {
                 children()
@@ -261,7 +345,7 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
         }
 
         @Composable
-        fun PressReleasedGestureDetector(children: @Composable() () -> Unit) {
+        fun PressReleasedGestureDetector(children: @Composable () -> Unit) {
             PointerInputWrapper {
                 children()
             }
@@ -274,44 +358,14 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
     fun testInlinedComposable(): Unit = ensureSetup {
         codegen(
             """
-        @Composable 
-        inline fun Foo(crossinline children: @Composable() () -> Unit) {
+        @Composable
+        inline fun Foo(crossinline children: @Composable () -> Unit) {
                 children()
         }
 
-        @Composable fun test(children: @Composable() () -> Unit) {
+        @Composable fun test(children: @Composable () -> Unit) {
             Foo {
                 println("hello world")
-                children()
-            }
-        }
-            """
-        )
-    }
-
-    @Test
-    fun testGenericEmittables(): Unit = ensureSetup {
-        codegen(
-            """
-        class FooKey<T>(val name: String)
-        class Foo<T>(val key: FooKey<T>, var value: T): Emittable {
-            override fun emitInsertAt(index: Int, instance: Emittable) {
-
-            }
-
-            override fun emitRemoveAt(index: Int, count: Int) {
-
-            }
-
-            override fun emitMove(from: Int, to: Int, count: Int) {
-
-            }
-        }
-
-        val AnyKey = FooKey<Any>("any")
-
-        @Composable fun test(value: Any, children: @Composable() () -> Unit) {
-            Foo(key=AnyKey, value=value) {
                 children()
             }
         }
@@ -329,6 +383,7 @@ class ComposeCallLoweringTests : AbstractCodegenTest() {
                 import android.view.ViewGroup
                 import android.widget.*
                 import androidx.compose.*
+                import androidx.ui.core.setViewContent
                 import androidx.ui.androidview.adapters.*
 
                 class RippleActivity : Activity() {
@@ -404,7 +459,7 @@ fun <T> B(foo: T, bar: String) { }
         codegen(
             """
 
-            @Composable fun SomeThing(children: @Composable() () -> Unit) {}
+            @Composable fun SomeThing(children: @Composable () -> Unit) {}
 
             @Composable
             fun Example() {
@@ -423,7 +478,6 @@ fun <T> B(foo: T, bar: String) { }
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.Composable
-import androidx.compose.composer
 
 class WebContext {
     var webView: WebView? = null
@@ -453,7 +507,7 @@ fun WebComponent(
         codegen(
             """
 
-            fun startCompose(block: @Composable() () -> Unit) {}
+            fun startCompose(block: @Composable () -> Unit) {}
 
             fun nonComposable() {
                 startCompose {
@@ -506,7 +560,7 @@ fun WebComponent(
     fun testSetContent(): Unit = ensureSetup {
         codegen(
             """
-                fun fakeCompose(block: @Composable() ()->Unit) { }
+                fun fakeCompose(block: @Composable ()->Unit) { }
 
                 class Test {
                     fun test() {
@@ -520,275 +574,10 @@ fun WebComponent(
     }
 
     @Test
-    @Ignore("b/142488002")
-    fun testReceiverScopeComposer(): Unit = ensureSetup {
-        codegen(
-            """
-            import androidx.compose.Applier
-            import androidx.compose.ApplyAdapter
-            import androidx.compose.Component
-            import androidx.compose.Composable
-            import androidx.compose.Composer
-            import androidx.compose.ComposerUpdater
-            import androidx.compose.CompositionContext
-            import androidx.compose.CompositionReference
-            import androidx.compose.Effect
-            import androidx.compose.Recomposer
-            import androidx.compose.SlotTable
-            import androidx.compose.ViewValidator
-            import androidx.compose.cache
-
-            class TextSpan(
-                val style: String? = null,
-                val text: String? = null,
-                val children: MutableList<TextSpan> = mutableListOf()
-            )
-
-            /**
-             * This adapter is used by [TextSpanComposer] to build the [TextSpan] tree.
-             * @see ApplyAdapter
-             */
-            internal class TextSpanApplyAdapter : ApplyAdapter<TextSpan> {
-                override fun TextSpan.start(instance: TextSpan) {}
-
-                override fun TextSpan.end(instance: TextSpan, parent: TextSpan) {}
-
-                override fun TextSpan.insertAt(index: Int, instance: TextSpan) {
-                    children.add(index, instance)
-                }
-
-                override fun TextSpan.removeAt(index: Int, count: Int) {
-                    repeat(count) {
-                        children.removeAt(index)
-                    }
-                }
-
-                override fun TextSpan.move(from: Int, to: Int, count: Int) {
-                    if (from == to) return
-
-                    if (from > to) {
-                        val moved = mutableListOf<TextSpan>()
-                        repeat(count) {
-                            moved.add(children.removeAt(from))
-                        }
-                        children.addAll(to, moved)
-                    } else {
-                        // Number of elements between to and from is smaller than count, can't move.
-                        if (count > to - from) return
-                        repeat(count) {
-                            val node = children.removeAt(from)
-                            children.add(to - 1, node)
-                        }
-                    }
-                }
-            }
-
-            typealias TextSpanUpdater<T> = ComposerUpdater<TextSpan, T>
-
-            /**
-             * The composer of [TextSpan].
-             */
-            class TextSpanComposer internal constructor(
-                root: TextSpan,
-                recomposer: Recomposer
-            ) : Composer<TextSpan>(SlotTable(), Applier(root, TextSpanApplyAdapter()), recomposer)
-
-            @PublishedApi
-            internal val invocation = Object()
-
-            class TextSpanComposition(val composer: TextSpanComposer) {
-                @Suppress("NOTHING_TO_INLINE")
-                inline operator fun <V> Effect<V>.unaryPlus(): V = resolve(this@TextSpanComposition.composer)
-
-                inline fun emit(
-                    key: Any,
-                    /*crossinline*/
-                    ctor: () -> TextSpan,
-                    update: TextSpanUpdater<TextSpan>.() -> Unit
-                ) = with(composer) {
-                    startNode(key)
-                    @Suppress("UNCHECKED_CAST") val node = if (inserting) ctor().also { emitNode(it) }
-                    else useNode()
-                    TextSpanUpdater(this, node).update()
-                    endNode()
-                }
-
-                inline fun emit(
-                    key: Any,
-                    /*crossinline*/
-                    ctor: () -> TextSpan,
-                    update: TextSpanUpdater<TextSpan>.() -> Unit,
-                    children: () -> Unit
-                ) = with(composer) {
-                    startNode(key)
-                    @Suppress("UNCHECKED_CAST")val node = if (inserting) ctor().also { emitNode(it) }
-                    else useNode()
-                    TextSpanUpdater(this, node).update()
-                    children()
-                    endNode()
-                }
-
-                @Suppress("NOTHING_TO_INLINE")
-                inline fun joinKey(left: Any, right: Any?): Any = composer.joinKey(left, right)
-
-                inline fun call(
-                    key: Any,
-                    /*crossinline*/
-                    invalid: ViewValidator.() -> Boolean,
-                    block: () -> Unit
-                ) = with(composer) {
-                    startGroup(key)
-                    if (ViewValidator(composer).invalid() || inserting) {
-                        startGroup(invocation)
-                        block()
-                        endGroup()
-                    } else {
-                        skipCurrentGroup()
-                    }
-                    endGroup()
-                }
-
-                inline fun <T> call(
-                    key: Any,
-                    /*crossinline*/
-                    ctor: () -> T,
-                    /*crossinline*/
-                    invalid: ViewValidator.(f: T) -> Boolean,
-                    block: (f: T) -> Unit
-                ) = with(composer) {
-                    startGroup(key)
-                    val f = cache(true, ctor)
-                    if (ViewValidator(this).invalid(f) || inserting) {
-                        startGroup(invocation)
-                        block(f)
-                        endGroup()
-                    } else {
-                        skipCurrentGroup()
-                    }
-                    endGroup()
-                }
-            }
-
-            /**
-             * As the name indicates, [Root] object is associated with a [TextSpan] tree root. It contains
-             * necessary information used to compose and recompose [TextSpan] tree. It's created and stored
-             * when the [TextSpan] container is composed for the first time.
-             */
-            private class Root : Component() {
-                fun update() = composer.compose()
-                lateinit var scope: TextSpanScope
-                lateinit var composer: CompositionContext
-                lateinit var composable: @Composable() TextSpanScope.() -> Unit
-                @Suppress("PLUGIN_ERROR")
-                override fun compose() {
-                    with(scope.composer.composer) {
-                        startGroup(0)
-                        scope.composable()
-                        endGroup()
-                    }
-                }
-            }
-
-            /**
-             *  The map used store the [Root] object for [TextSpan] trees.
-             */
-            private val TEXTSPAN_ROOT_COMPONENTS = HashMap<TextSpan, Root>()
-
-            /**
-             * Get the [Root] object of the given [TextSpan] root node.
-             */
-            private fun getRootComponent(node: TextSpan): Root? {
-                return TEXTSPAN_ROOT_COMPONENTS[node]
-            }
-
-            /**
-             * Store the [Root] object of [node].
-             */
-            private fun setRoot(node: TextSpan, component: Root) {
-                TEXTSPAN_ROOT_COMPONENTS[node] = component
-            }
-
-            /**
-             * Compose a [TextSpan] tree.
-             * @param container The root of [TextSpan] tree where the children TextSpans will be attached to.
-             * @param parent The parent composition reference, if applicable. Default is null.
-             * @param composable The composable function to compose the children of [container].
-             * @see CompositionReference
-             */
-            @Suppress("PLUGIN_ERROR")
-            fun compose(
-                container: TextSpan,
-                parent: CompositionReference? = null,
-                composable: @Composable() TextSpanScope.() -> Unit
-            ) {
-                var root = getRootComponent(container)
-                if (root == null) {
-                    lateinit var composer: TextSpanComposer
-                    root = Root()
-                    setRoot(container, root)
-                    root.composer = CompositionContext.prepare(root, parent) {
-                        TextSpanComposer(container, this).also { composer = it }
-                    }
-                    root.scope = TextSpanScope(TextSpanComposition(composer))
-                    root.composable = composable
-
-                    root.update()
-                } else {
-                    root.composable = composable
-
-                    root.update()
-                }
-            }
-
-            /**
-             * Cleanup when the [TextSpan] is no longer used.
-             *
-             * @param container The root of the [TextSpan] to be disposed.
-             * @param parent The [CompositionReference] used together with [container] when [composer] is
-             * called.
-             */
-            fun disposeComposition(
-                container: TextSpan,
-                parent: CompositionReference? = null
-            ) {
-                // temporary easy way to call correct lifecycles on everything
-                compose(container, parent) {}
-                TEXTSPAN_ROOT_COMPONENTS.remove(container)
-            }
-
-            /**
-             * The receiver class of the children of Text and TextSpan. Such that [Span] can only be used
-             * within [Text] and [TextSpan].
-             */
-            class TextSpanScope internal constructor(val composer: TextSpanComposition)
-
-            @Composable
-            fun TextSpanScope.Span(
-                text: String? = null,
-                style: String? = null,
-                child: @Composable TextSpanScope.() -> Unit
-            ) {
-                TextSpan(text = text, style = style) {
-                    child()
-                }
-            }
-
-            @Composable
-            fun TextSpanScope.Span(
-                text: String? = null,
-                style: String? = null
-            ) {
-                TextSpan(text = text, style = style)
-            }
-        """
-        )
-    }
-
-    @Test
     fun testComposeWithResult(): Unit = ensureSetup {
         compose(
             """
-                fun <T> identity(block: @Composable() ()->T): T = block()
+                @Composable fun <T> identity(block: @Composable ()->T): T = block()
 
                 @Composable
                 fun TestCall() {
@@ -811,19 +600,14 @@ fun WebComponent(
                 import androidx.compose.*
                 import androidx.ui.androidview.adapters.setOnClick
 
-                @Model
-                class FancyButtonData() {
-                    var x = 0
-                }
-
                 @Composable
                 fun SimpleComposable() {
-                    FancyButton(state=FancyButtonData())
+                    FancyButton(state=mutableStateOf(0))
                 }
 
                 @Composable
-                fun FancyButton(state: FancyButtonData) {
-                    Button(text=("Clicked "+state.x+" times"), onClick={state.x++}, id=42)
+                fun FancyButton(state: MutableState<Int>) {
+                    Button(text=("Clicked "+state.value+" times"), onClick={state.value++}, id=42)
                 }
             """,
             "SimpleComposable()"
@@ -838,32 +622,27 @@ fun WebComponent(
         }
     }
 
-    @Test // java.lang.ClassNotFoundException: Z
+    @Test
     fun testObservableLambda(): Unit = ensureSetup {
         compose(
             """
-                @Model
-                class FancyButtonCount() {
-                    var count = 0
-                }
-
                 @Composable
-                fun SimpleComposable(state: FancyButtonCount) {
+                fun SimpleComposable(state: MutableState<Int>) {
                     FancyBox2 {
                         Button(
-                          text=("Button clicked "+state.count+" times"),
-                          onClick={state.count++},
+                          text=("Button clicked "+state.value+" times"),
+                          onClick={state.value++},
                           id=42
                         )
                     }
                 }
 
                 @Composable
-                fun FancyBox2(children: @Composable() ()->Unit) {
+                fun FancyBox2(children: @Composable ()->Unit) {
                     children()
                 }
             """,
-            "SimpleComposable(state=remember { FancyButtonCount() })"
+            "SimpleComposable(state=state { 0 })"
         ).then { activity ->
             val button = activity.findViewById(42) as Button
             button.performClick()
@@ -878,21 +657,16 @@ fun WebComponent(
     @Test
     fun testObservableGenericFunction(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
             @Composable
-            fun <T> SimpleComposable(state: Counter, value: T) {
+            fun <T> SimpleComposable(state: MutableState<Int>, value: T) {
                 Button(
-                  text=("Button clicked "+state.count+" times: " + value),
-                  onClick={state.count++},
+                  text=("Button clicked "+state.value+" times: " + value),
+                  onClick={state.value++},
                   id=42
                 )
             }
         """,
-            "SimpleComposable(state=remember { Counter() }, value=\"Value\")"
+            "SimpleComposable(state=state { 0 }, value=\"Value\")"
         ).then { activity ->
             val button = activity.findViewById(42) as Button
             button.performClick()
@@ -907,21 +681,16 @@ fun WebComponent(
     @Test
     fun testObservableExtension(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
             @Composable
-            fun Counter.Composable() {
+            fun MutableState<Int>.Composable() {
                 Button(
-                    text="Button clicked "+count+" times",
-                    onClick={count++},
+                    text="Button clicked "+value+" times",
+                    onClick={value++},
                     id=42
                 )
             }
 
-            val myCounter = Counter()
+            val myCounter = mutableStateOf(0)
             """,
             "myCounter.Composable()"
         ).then { activity ->
@@ -938,23 +707,18 @@ fun WebComponent(
     @Test
     fun testObserverableExpressionBody(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
             @Composable
-            fun SimpleComposable(counter: Counter) =
+            fun SimpleComposable(counter: MutableState<Int>) =
                 Button(
-                    text="Button clicked "+counter.count+" times",
-                    onClick={counter.count++},
+                    text="Button clicked "+counter.value+" times",
+                    onClick={counter.value++},
                     id=42
                 )
 
             @Composable
-            fun SimpleWrapper(counter: Counter) = SimpleComposable(counter = counter)
+            fun SimpleWrapper(counter: MutableState<Int>) = SimpleComposable(counter = counter)
 
-            val myCounter = Counter()
+            val myCounter = mutableStateOf(0)
             """,
             "SimpleWrapper(counter = myCounter)"
         ).then { activity ->
@@ -971,13 +735,8 @@ fun WebComponent(
     @Test
     fun testObservableInlineWrapper(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
             var inWrapper = false
-            val counter = Counter()
+            val counter = mutableStateOf(0)
 
             inline fun wrapper(block: () -> Unit) {
               inWrapper = true
@@ -989,11 +748,11 @@ fun WebComponent(
             }
 
             @Composable
-            fun SimpleComposable(state: Counter) {
+            fun SimpleComposable(state: MutableState<Int>) {
                 wrapper {
                     Button(
-                      text=("Button clicked "+state.count+" times"),
-                      onClick={state.count++},
+                      text=("Button clicked "+state.value+" times"),
+                      onClick={state.value++},
                       id=42
                     )
                 }
@@ -1014,18 +773,13 @@ fun WebComponent(
     @Test
     fun testObservableDefaultParameter(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
-            val counter = Counter()
+            val counter = mutableStateOf(0)
 
             @Composable
-            fun SimpleComposable(state: Counter, a: Int = 1, b: Int = 2) {
+            fun SimpleComposable(state: MutableState<Int>, a: Int = 1, b: Int = 2) {
                 Button(
-                  text=("State: ${'$'}{state.count} a = ${'$'}a b = ${'$'}b"),
-                  onClick={state.count++},
+                  text=("State: ${'$'}{state.value} a = ${'$'}a b = ${'$'}b"),
+                  onClick={state.value++},
                   id=42
                 )
             }
@@ -1045,22 +799,17 @@ fun WebComponent(
     @Test
     fun testObservableEarlyReturn(): Unit = ensureSetup {
         compose("""
-            @Model
-            class Counter() {
-                var count = 0
-            }
-
-            val counter = Counter()
+            val counter = mutableStateOf(0)
 
             @Composable
-            fun SimpleComposable(state: Counter) {
+            fun SimpleComposable(state: MutableState<Int>) {
                 Button(
-                  text=("State: ${'$'}{state.count}"),
-                  onClick={state.count++},
+                  text=("State: ${'$'}{state.value}"),
+                  onClick={state.value++},
                   id=42
                 )
 
-                if (state.count > 2) return
+                if (state.value > 2) return
 
                 TextView(
                   text="Included text",
@@ -1231,7 +980,7 @@ fun WebComponent(
         }
     }
 
-    @Test // java.lang.ClassNotFoundException: Z
+    @Test
     fun testInliningTemp(): Unit = ensureSetup {
         compose(
             """
@@ -1303,7 +1052,7 @@ fun WebComponent(
     @Test
     fun testInline_NonComposable_Identity(): Unit = ensureSetup {
         compose("""
-            inline fun InlineWrapper(base: Int, children: @Composable() ()->Unit) {
+            @Composable inline fun InlineWrapper(base: Int, children: @Composable ()->Unit) {
               children()
             }
             """,
@@ -1331,7 +1080,7 @@ fun WebComponent(
     fun testInline_Composable_EmitChildren(): Unit = ensureSetup {
         compose("""
             @Composable
-            inline fun InlineWrapper(base: Int, crossinline children: @Composable() ()->Unit) {
+            inline fun InlineWrapper(base: Int, crossinline children: @Composable ()->Unit) {
               LinearLayout(id = base + 0) {
                 children()
               }
@@ -1350,7 +1099,7 @@ fun WebComponent(
         }
     }
 
-    @Test // java.lang.ClassNotFoundException: Z
+    @Test
     fun testCGNInlining(): Unit = ensureSetup {
         compose(
             """
@@ -1367,128 +1116,36 @@ fun WebComponent(
         }
     }
 
-    private var isSetup = false
-    override fun setUp() {
-        isSetup = true
-        super.setUp()
-    }
-
-    private fun <T> ensureSetup(block: () -> T): T {
-        if (!isSetup) setUp()
-        return block()
-    }
-
-    fun codegen(text: String, dumpClasses: Boolean = false): Unit = ensureSetup {
-        codegenNoImports(
+    @Test
+    fun testInlineClassesAsComposableParameters(): Unit = ensureSetup {
+        codegen(
             """
-           import android.content.Context
-           import android.widget.*
-           import androidx.compose.*
+                inline class WrappedInt(val int: Int)
 
-           $text
+                @Composable fun Pass(wrappedInt: WrappedInt) {
+                  wrappedInt.int
+                }
 
-        """, dumpClasses)
-    }
-
-    fun codegenNoImports(text: String, dumpClasses: Boolean = false): Unit = ensureSetup {
-        val className = "Test_${uniqueNumber++}"
-        val fileName = "$className.kt"
-
-        classLoader(text, fileName, dumpClasses)
-    }
-
-    fun assertInterceptions(srcText: String) = ensureSetup {
-        val (text, carets) = extractCarets(srcText)
-
-        val environment = myEnvironment ?: error("Environment not initialized")
-
-        val ktFile = KtPsiFactory(environment.project).createFile(text)
-        val bindingContext = JvmResolveUtil.analyze(
-            ktFile,
-            environment
-        ).bindingContext
-
-        carets.forEachIndexed { index, (offset, calltype) ->
-            val resolvedCall = resolvedCallAtOffset(bindingContext, ktFile, offset)
-                ?: error("No resolved call found at index: $index, offset: $offset. Expected " +
-                        "$calltype.")
-
-            when (calltype) {
-                "<normal>" -> assert(!resolvedCall.isCall() && !resolvedCall.isEmit())
-                "<emit>" -> assert(resolvedCall.isEmit())
-                "<call>" -> assert(resolvedCall.isCall())
-                else -> error("Call type of $calltype not recognized.")
-            }
-        }
-    }
-
-    fun compose(
-        supportingCode: String,
-        composeCode: String,
-        valuesFactory: () -> Map<String, Any> = { emptyMap() },
-        dumpClasses: Boolean = false
-    ): CompositionTest {
-        val className = "TestFCS_${uniqueNumber++}"
-        val fileName = "$className.kt"
-
-        val candidateValues = valuesFactory()
-
-        @Suppress("NO_REFLECTION_IN_CLASS_PATH")
-        val parameterList = candidateValues.map {
-            if (it.key.contains(':')) {
-                it.key
-            } else "${it.key}: ${it.value::class.qualifiedName}"
-        }.joinToString()
-        val parameterTypes = candidateValues.map {
-            it.value::class.javaPrimitiveType ?: it.value::class.javaObjectType
-        }.toTypedArray()
-
-        val compiledClasses = classLoader(
+                @Composable fun Bar() {
+                  Pass(WrappedInt(1))
+                }
             """
-       import android.content.Context
-       import android.widget.*
-       import androidx.compose.*
-       import androidx.ui.androidview.adapters.*
-
-       $supportingCode
-
-       class $className {
-
-         @Composable
-         fun test($parameterList) {
-           $composeCode
-         }
-       }
-    """, fileName, dumpClasses
         )
+    }
 
-        val allClassFiles = compiledClasses.allGeneratedFiles.filter {
-            it.relativePath.endsWith(".class")
-        }
-
-        val loader = URLClassLoader(emptyArray(), this.javaClass.classLoader)
-
-        val instanceClass = run {
-            var instanceClass: Class<*>? = null
-            var loadedOne = false
-            for (outFile in allClassFiles) {
-                val bytes = outFile.asByteArray()
-                val loadedClass = loadClass(loader, null, bytes)
-                if (loadedClass.name == className) instanceClass = loadedClass
-                loadedOne = true
-            }
-            if (!loadedOne) error("No classes loaded")
-            instanceClass ?: error("Could not find class $className in loaded classes")
-        }
-
-        val instanceOfClass = instanceClass.newInstance()
-        val testMethod = instanceClass.getMethod("test", *parameterTypes)
-
-        return compose {
-            val values = valuesFactory()
-            val arguments = values.map { it.value }.toTypedArray()
-            testMethod.invoke(instanceOfClass, *arguments)
-        }
+    @Test
+    fun testRangeForLoop(): Unit = ensureSetup {
+        codegen(
+            """
+                @Composable fun Foo(i: Int) {}
+                @Composable
+                fun Bar(items: Array<Int>) {
+                  for (i in items) {
+                    Foo(i)
+                  }
+                }
+            """
+        )
     }
 
     private fun ResolvedCall<*>.isEmit(): Boolean = candidateDescriptor is ComposableEmitDescriptor

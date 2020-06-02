@@ -22,6 +22,7 @@ import static android.app.slice.SliceProvider.SLICE_TYPE;
 import static androidx.core.content.PermissionChecker.PERMISSION_DENIED;
 import static androidx.core.content.PermissionChecker.PERMISSION_GRANTED;
 
+import android.annotation.SuppressLint;
 import android.content.ContentProviderClient;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -29,7 +30,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Build;
@@ -113,7 +113,7 @@ public class SliceProviderCompat {
             @NonNull CompatPermissionManager permissionManager, @NonNull Context context) {
         mProvider = provider;
         mContext = context;
-        String prefsFile = DATA_PREFIX + getClass().getName();
+        String prefsFile = DATA_PREFIX + "androidx.slice.compat.SliceProviderCompat";
         SharedPreferences allFiles = mContext.getSharedPreferences(ALL_FILES, 0);
         Set<String> files = allFiles.getStringSet(ALL_FILES, Collections.<String>emptySet());
         if (!files.contains(prefsFile)) {
@@ -432,6 +432,7 @@ public class SliceProviderCompat {
         }
     }
 
+    @SuppressLint("WrongConstant") // Needed for IconCompat.TYPE_RESOURCE lint failure
     private static Slice parseSlice(final Context context, Bundle res) {
         if (res == null) {
             return null;
@@ -444,7 +445,8 @@ public class SliceProviderCompat {
                         if (holder.mVersionedParcelable instanceof IconCompat) {
                             IconCompat icon = (IconCompat) holder.mVersionedParcelable;
                             icon.checkResource(context);
-                            if (icon.getType() == Icon.TYPE_RESOURCE && icon.getResId() == 0) {
+                            if (icon.getType() == IconCompat.TYPE_RESOURCE
+                                    && icon.getResId() == 0) {
                                 holder.mVersionedParcelable = null;
                             }
                         }

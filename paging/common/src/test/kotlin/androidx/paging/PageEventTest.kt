@@ -16,8 +16,13 @@
 
 package androidx.paging
 
+import androidx.paging.LoadType.PREPEND
 import androidx.paging.LoadType.REFRESH
-import androidx.paging.LoadType.START
+import androidx.paging.PageEvent.Drop
+import androidx.paging.PageEvent.Insert.Companion.Append
+import androidx.paging.PageEvent.Insert.Companion.Prepend
+import androidx.paging.PageEvent.Insert.Companion.Refresh
+import androidx.paging.PageEvent.LoadStateUpdate
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -31,24 +36,26 @@ internal fun <T : Any> adjacentInsertEvent(
     originalPageOffset: Int,
     placeholdersRemaining: Int
 ) = if (isPrepend) {
-    PageEvent.Insert.Start(
+    Prepend(
         pages = listOf(
             TransformablePage(
                 originalPageOffset = originalPageOffset,
                 data = page
             )
         ),
-        placeholdersStart = placeholdersRemaining
+        placeholdersBefore = placeholdersRemaining,
+        combinedLoadStates = localLoadStatesOf()
     )
 } else {
-    PageEvent.Insert.End(
+    Append(
         pages = listOf(
             TransformablePage(
                 originalPageOffset = originalPageOffset,
                 data = page
             )
         ),
-        placeholdersEnd = placeholdersRemaining
+        placeholdersAfter = placeholdersRemaining,
+        combinedLoadStates = localLoadStatesOf()
     )
 }
 
@@ -57,17 +64,19 @@ class PageEventTest {
     @Test
     fun placeholdersException() {
         assertFailsWith<IllegalArgumentException> {
-            PageEvent.Insert.Refresh<Char>(
+            Refresh<Char>(
                 pages = listOf(),
-                placeholdersStart = 1,
-                placeholdersEnd = -1
+                placeholdersBefore = 1,
+                placeholdersAfter = -1,
+                combinedLoadStates = localLoadStatesOf()
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            PageEvent.Insert.Refresh<Char>(
+            Refresh<Char>(
                 pages = listOf(),
-                placeholdersStart = -1,
-                placeholdersEnd = 1
+                placeholdersBefore = -1,
+                placeholdersAfter = 1,
+                combinedLoadStates = localLoadStatesOf()
             )
         }
     }
@@ -75,7 +84,7 @@ class PageEventTest {
     @Test
     fun dropType() {
         assertFailsWith<IllegalArgumentException> {
-            PageEvent.Drop<Char>(
+            Drop<Char>(
                 loadType = REFRESH,
                 count = 2,
                 placeholdersRemaining = 4
@@ -86,7 +95,7 @@ class PageEventTest {
     @Test
     fun dropCount() {
         assertFailsWith<IllegalArgumentException> {
-            PageEvent.Drop<Char>(
+            Drop<Char>(
                 loadType = REFRESH,
                 count = -1,
                 placeholdersRemaining = 4
@@ -97,7 +106,7 @@ class PageEventTest {
     @Test
     fun dropPlaceholders() {
         assertFailsWith<IllegalArgumentException> {
-            PageEvent.Drop<Char>(
+            Drop<Char>(
                 loadType = REFRESH,
                 count = 1,
                 placeholdersRemaining = -1
@@ -107,8 +116,8 @@ class PageEventTest {
 
     @Test
     fun dropTransform() {
-        val drop = PageEvent.Drop<Char>(
-            loadType = START,
+        val drop = Drop<Char>(
+            loadType = PREPEND,
             count = 0,
             placeholdersRemaining = 0
         )
@@ -120,8 +129,9 @@ class PageEventTest {
 
     @Test
     fun stateTransform() {
-        val state = PageEvent.StateUpdate<Char>(
+        val state = LoadStateUpdate<Char>(
             loadType = REFRESH,
+            fromMediator = false,
             loadState = LoadState.Loading
         )
 
@@ -132,14 +142,16 @@ class PageEventTest {
 
     @Test
     fun insertMap() {
-        val insert = PageEvent.Insert.End(
+        val insert = Append(
             pages = listOf(TransformablePage(listOf('a', 'b'))),
-            placeholdersEnd = 4
+            placeholdersAfter = 4,
+            combinedLoadStates = localLoadStatesOf()
         )
         assertEquals(
-            PageEvent.Insert.End(
+            Append(
                 pages = listOf(TransformablePage(listOf("a", "b"))),
-                placeholdersEnd = 4
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
             insert.map { it.toString() }
         )
@@ -153,38 +165,45 @@ class PageEventTest {
     @Test
     fun insertMapTransformed() {
         assertEquals(
-            PageEvent.Insert.End(
-                pages = listOf(TransformablePage(
-                    originalPageOffset = 0,
-                    data = listOf("a", "b"),
-                    originalPageSize = 4,
-                    originalIndices = listOf(0, 2)
-                )),
-                placeholdersEnd = 4
+            Append(
+                pages = listOf(
+                    TransformablePage(
+                        originalPageOffset = 0,
+                        data = listOf("a", "b"),
+                        originalPageSize = 4,
+                        originalIndices = listOf(0, 2)
+                    )
+                ),
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
-            PageEvent.Insert.End(
-                pages = listOf(TransformablePage(
-                    originalPageOffset = 0,
-                    data = listOf('a', 'b'),
-                    originalPageSize = 4,
-                    originalIndices = listOf(0, 2)
-                )),
-                placeholdersEnd = 4
+            Append(
+                pages = listOf(
+                    TransformablePage(
+                        originalPageOffset = 0,
+                        data = listOf('a', 'b'),
+                        originalPageSize = 4,
+                        originalIndices = listOf(0, 2)
+                    )
+                ),
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ).map { it.toString() }
         )
     }
 
     @Test
     fun insertFilter() {
-        val insert = PageEvent.Insert.End(
+        val insert = Append(
             pages = listOf(TransformablePage(listOf('a', 'b', 'c', 'd'))),
-            placeholdersEnd = 4
+            placeholdersAfter = 4,
+            combinedLoadStates = MutableLoadStateCollection(false).snapshot()
         )
 
         // filter out C
         val insertNoC = insert.filter { it != 'c' }
         assertEquals(
-            PageEvent.Insert.End(
+            Append(
                 pages = listOf(
                     TransformablePage(
                         originalPageOffset = 0,
@@ -193,14 +212,15 @@ class PageEventTest {
                         originalIndices = listOf(0, 1, 3)
                     )
                 ),
-                placeholdersEnd = 4
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
             insertNoC
         )
 
         // now filter out A, to validate filtration when lookup present
         assertEquals(
-            PageEvent.Insert.End(
+            Append(
                 pages = listOf(
                     TransformablePage(
                         originalPageOffset = 0,
@@ -209,7 +229,8 @@ class PageEventTest {
                         originalIndices = listOf(1, 3)
                     )
                 ),
-                placeholdersEnd = 4
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
             insertNoC.filter { it != 'a' }
         )
@@ -217,9 +238,10 @@ class PageEventTest {
 
     @Test
     fun insertFlatMap() {
-        val insert = PageEvent.Insert.End(
+        val insert = Append(
             pages = listOf(TransformablePage(listOf('a', 'b'))),
-            placeholdersEnd = 4
+            placeholdersAfter = 4,
+            combinedLoadStates = localLoadStatesOf()
         )
 
         val flatMapped = insert.flatMap {
@@ -227,7 +249,7 @@ class PageEventTest {
         }
 
         assertEquals(
-            PageEvent.Insert.End(
+            Append(
                 pages = listOf(
                     TransformablePage(
                         originalPageOffset = 0,
@@ -236,7 +258,8 @@ class PageEventTest {
                         originalIndices = listOf(0, 0, 1, 1)
                     )
                 ),
-                placeholdersEnd = 4
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
             flatMapped
         )
@@ -246,7 +269,7 @@ class PageEventTest {
         }
 
         assertEquals(
-            PageEvent.Insert.End(
+            Append(
                 pages = listOf(
                     TransformablePage(
                         originalPageOffset = 0,
@@ -255,7 +278,8 @@ class PageEventTest {
                         originalIndices = listOf(0, 0, 0, 0, 1, 1, 1, 1)
                     )
                 ),
-                placeholdersEnd = 4
+                placeholdersAfter = 4,
+                combinedLoadStates = localLoadStatesOf()
             ),
             flatMappedAgain
         )

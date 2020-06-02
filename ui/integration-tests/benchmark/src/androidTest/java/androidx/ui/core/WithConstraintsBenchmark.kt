@@ -24,12 +24,17 @@ import androidx.test.filters.LargeTest
 import androidx.ui.benchmark.ComposeBenchmarkRule
 import androidx.ui.benchmark.toggleStateBenchmarkComposeMeasureLayout
 import androidx.ui.benchmark.toggleStateBenchmarkMeasureLayout
-import androidx.ui.core.Placeable.PlacementScope.place
-import androidx.ui.layout.Container
-import androidx.ui.layout.LayoutSize
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.ContentGravity
+import androidx.ui.integration.test.ToggleableTestCase
 import androidx.ui.layout.Spacer
+import androidx.ui.layout.fillMaxSize
+import androidx.ui.layout.preferredSize
 import androidx.ui.test.ComposeTestCase
-import androidx.ui.test.ToggleableTestCase
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,8 +71,8 @@ private class NoWithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
     override fun emitContent() {
         val size = state { 200.dp }
         this.state = size
-        Container(width = 300.dp, height = 300.dp) {
-            Spacer(LayoutSize(width = size.value, height = size.value))
+        Box(Modifier.preferredSize(300.dp), gravity = ContentGravity.Center) {
+            Spacer(Modifier.preferredSize(width = size.value, height = size.value))
         }
     }
 
@@ -85,8 +90,8 @@ private class WithConstraintsTestCase : ComposeTestCase, ToggleableTestCase {
         val size = state { 200.dp }
         this.state = size
         WithConstraints {
-            Container(width = 300.dp, height = 300.dp) {
-                Spacer(LayoutSize(width = size.value, height = size.value))
+            Box(Modifier.preferredSize(300.dp), gravity = ContentGravity.Center) {
+                Spacer(Modifier.preferredSize(width = size.value, height = size.value))
             }
         }
     }
@@ -106,7 +111,7 @@ private class ChangingConstraintsTestCase : ComposeTestCase, ToggleableTestCase 
         this.state = size
         ChangingConstraintsLayout(state) {
             WithConstraints {
-                Container(expanded = true) {}
+                Box(Modifier.fillMaxSize())
             }
         }
     }
@@ -117,10 +122,15 @@ private class ChangingConstraintsTestCase : ComposeTestCase, ToggleableTestCase 
 }
 
 @Composable
-private fun ChangingConstraintsLayout(size: State<IntPx>, children: @Composable() () -> Unit) {
-    Layout(children) { measurables, _ ->
-        val constraints = Constraints.tightConstraints(size.value, size.value)
-        measurables.first().measure(constraints).place(0.ipx, 0.ipx)
+private fun ChangingConstraintsLayout(size: State<IntPx>, children: @Composable () -> Unit) {
+    Layout(children) { measurables, _, _ ->
+        val constraints = Constraints.fixed(size.value, size.value)
+        with(PlacementScope) { measurables.first().measure(constraints).place(0.ipx, 0.ipx) }
         layout(100.ipx, 100.ipx) {}
     }
+}
+
+private object PlacementScope : Placeable.PlacementScope() {
+    override val parentWidth = 0.ipx
+    override val parentLayoutDirection = LayoutDirection.Ltr
 }

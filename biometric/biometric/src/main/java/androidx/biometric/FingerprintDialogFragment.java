@@ -16,7 +16,6 @@
 
 package androidx.biometric;
 
-import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -27,6 +26,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
@@ -39,10 +39,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.RestrictTo;
-import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.FragmentActivity;
 
 /**
  * This class implements a custom AlertDialog that prompts the user for fingerprint authentication.
@@ -53,15 +53,13 @@ import androidx.fragment.app.DialogFragment;
  * @hide
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
-@SuppressLint("SyntheticAccessor")
 public class FingerprintDialogFragment extends DialogFragment {
-
     private static final String TAG = "FingerprintDialogFrag";
     private static final String KEY_DIALOG_BUNDLE = "SavedBundle";
 
     /**
      * Error/help message will show for this amount of time, unless
-     * {@link Utils#shouldAlwaysHideFingerprintDialogInstantly(String)} is true.
+     * {@link DeviceConfig#shouldHideFingerprintDialog(Context, String)}} is true.
      *
      * <p>For error messages, the dialog will also be dismissed after this amount of time. Error
      * messages will be propagated back to the application via AuthenticationCallback
@@ -69,63 +67,21 @@ public class FingerprintDialogFragment extends DialogFragment {
      */
     private static final int MESSAGE_DISPLAY_TIME_MS = 2000;
 
-    // Shows a temporary message in the help area
-    static final int MSG_SHOW_HELP = 1;
-    // Show an error in the help area, and dismiss the dialog afterwards
-    static final int MSG_SHOW_ERROR = 2;
-    // Dismisses the authentication dialog
-    static final int MSG_DISMISS_DIALOG_ERROR = 3;
-    // Resets the help message
-    static final int MSG_RESET_MESSAGE = 4;
-    // Dismisses the authentication dialog after success.
-    static final int MSG_DISMISS_DIALOG_AUTHENTICATED = 5;
-    // The amount of time required that this fragment be displayed for in order that
-    // we show an error message on top of the UI.
-    static final int DISPLAYED_FOR_500_MS = 6;
-
     // States for icon animation
     private static final int STATE_NONE = 0;
     private static final int STATE_FINGERPRINT = 1;
     private static final int STATE_FINGERPRINT_ERROR = 2;
     private static final int STATE_FINGERPRINT_AUTHENTICATED = 3;
 
-    /**
-     * Creates a dialog requesting for Fingerprint authentication.
-     */
-    static FingerprintDialogFragment newInstance() {
-        FingerprintDialogFragment fragment = new FingerprintDialogFragment();
-        return fragment;
-    }
-
-    final class H extends Handler {
+    private final Runnable mResetMessageRunnable = new Runnable() {
         @Override
-        public void handleMessage(android.os.Message msg) {
-            switch (msg.what) {
-                case MSG_SHOW_HELP:
-                    handleShowHelp((CharSequence) msg.obj);
-                    break;
-                case MSG_SHOW_ERROR:
-                    handleShowError((CharSequence) msg.obj);
-                    break;
-                case MSG_DISMISS_DIALOG_ERROR:
-                    handleDismissDialogError((CharSequence) msg.obj);
-                    break;
-                case MSG_DISMISS_DIALOG_AUTHENTICATED:
-                    dismissSafely();
-                    break;
-                case MSG_RESET_MESSAGE:
-                    handleResetMessage();
-                    break;
-                case DISPLAYED_FOR_500_MS:
-                    final Context context = getContext();
-                    mDismissInstantly = context != null
-                            && DeviceConfig.shouldHideFingerprintDialog(context, Build.MODEL);
-                    break;
-            }
+        public void run() {
+            resetMessage();
         }
-    }
+    };
 
-    private H mHandler = new H();
+    private Handler mHandler = new Handler(Looper.getMainLooper());
+
     private Bundle mBundle;
     private int mErrorColor;
     private int mTextColor;
@@ -133,44 +89,24 @@ public class FingerprintDialogFragment extends DialogFragment {
     private ImageView mFingerprintIcon;
     private TextView mErrorText;
 
-    private Context mContext;
+    @NonNull
+    static FingerprintDialogFragment newInstance() {
+        return new FingerprintDialogFragment();
+    }
 
-    /**
-     * This flag is used to control the instant dismissal of the dialog fragment. In the case where
-     * the user is already locked out this dialog will not appear. In the case where the user is
-     * being locked out for the first time an error message will be displayed on the UI before
-     * dismissing.
-     */
-    private boolean mDismissInstantly = true;
-
-    // This should be re-set by the BiometricPromptCompat each time the lifecycle changes.
-    @VisibleForTesting
-    DialogInterface.OnClickListener mNegativeButtonListener;
-
-    // Also created once and retained.
-    private final DialogInterface.OnClickListener mDeviceCredentialButtonListener =
-            new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(final DialogInterface dialog, int which) {
-                    if (which == DialogInterface.BUTTON_NEGATIVE) {
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-                            Log.e(TAG, "Failed to check device credential."
-                                    + " Not supported prior to L.");
-                            return;
-                        }
-
-                        DeviceCredentialLauncher.launchConfirmation(
-                                TAG, FingerprintDialogFragment.this.getActivity(), mBundle,
-                                new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        // Dismiss the fingerprint dialog without forwarding errors.
-                                        FingerprintDialogFragment.this.onCancel(dialog);
-                                    }
-                                });
-                    }
-                }
-            };
+    @Override
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        final Context context = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            mErrorColor = getThemedColorFor(android.R.attr.colorError);
+        } else {
+            mErrorColor = context != null
+                    ? ContextCompat.getColor(context, R.color.biometric_error_color)
+                    : 0;
+        }
+        mTextColor = getThemedColorFor(android.R.attr.textColorSecondary);
+    }
 
     @Override
     @NonNull
@@ -218,10 +154,9 @@ public class FingerprintDialogFragment extends DialogFragment {
         builder.setNegativeButton(negativeButtonText, new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                if (FingerprintDialogFragment.this.isDeviceCredentialAllowed()) {
-                    mDeviceCredentialButtonListener.onClick(dialog, which);
-                } else if (mNegativeButtonListener != null) {
-                    mNegativeButtonListener.onClick(dialog, which);
+                final BiometricFragment biometricFragment = getBiometricFragment();
+                if (biometricFragment != null) {
+                    biometricFragment.onNegativeButtonPressed(dialog, which);
                 } else {
                     Log.w(TAG, "No suitable negative button listener.");
                 }
@@ -235,25 +170,6 @@ public class FingerprintDialogFragment extends DialogFragment {
     }
 
     @Override
-    public void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
-        outState.putBundle(KEY_DIALOG_BUNDLE, mBundle);
-    }
-
-    @Override
-    public void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        mContext = getContext();
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            mErrorColor = getThemedColorFor(android.R.attr.colorError);
-        } else {
-            mErrorColor = ContextCompat.getColor(mContext, R.color.biometric_error_color);
-        }
-        mTextColor = getThemedColorFor(android.R.attr.textColorSecondary);
-    }
-
-    @Override
     public void onResume() {
         super.onResume();
         mLastState = STATE_NONE;
@@ -263,34 +179,35 @@ public class FingerprintDialogFragment extends DialogFragment {
     @Override
     public void onPause() {
         super.onPause();
-        // Remove everything since the fragment is going away.
         mHandler.removeCallbacksAndMessages(null);
     }
 
     @Override
     public void onCancel(@NonNull DialogInterface dialog) {
         super.onCancel(dialog);
-        final FingerprintHelperFragment fingerprintHelperFragment = (FingerprintHelperFragment)
-                getFragmentManager()
-                        .findFragmentByTag(BiometricPrompt.FINGERPRINT_HELPER_FRAGMENT_TAG);
-        if (fingerprintHelperFragment != null) {
-            fingerprintHelperFragment.cancel(FingerprintHelperFragment.USER_CANCELED_FROM_USER);
+        final BiometricFragment biometricFragment = getBiometricFragment();
+        if (biometricFragment != null) {
+            biometricFragment.cancel(BiometricFragment.USER_CANCELED_FROM_USER);
         }
     }
 
-    public void setBundle(@NonNull Bundle bundle) {
-        mBundle = bundle;
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBundle(KEY_DIALOG_BUNDLE, mBundle);
     }
 
-    private int getThemedColorFor(int attr) {
-        TypedValue tv = new TypedValue();
-        Resources.Theme theme = mContext.getTheme();
-        theme.resolveAttribute(attr, tv, true /* resolveRefs */);
-        TypedArray arr = getActivity().obtainStyledAttributes(tv.data, new int[] {attr});
+    /** Attempts to dismiss this fragment while avoiding potential crashes. */
+    void dismissSafely() {
+        if (isAdded()) {
+            dismissAllowingStateLoss();
+        } else {
+            Log.w(TAG, "Failed to dismiss fingerprint dialog fragment.");
+        }
+    }
 
-        final int color = arr.getColor(0 /* index */, 0 /* defValue */);
-        arr.recycle();
-        return color;
+    void setBundle(@NonNull Bundle bundle) {
+        mBundle = bundle;
     }
 
     /**
@@ -303,73 +220,18 @@ public class FingerprintDialogFragment extends DialogFragment {
         return mBundle.getCharSequence(BiometricPrompt.KEY_NEGATIVE_TEXT);
     }
 
-    void setNegativeButtonListener(DialogInterface.OnClickListener listener) {
-        mNegativeButtonListener = listener;
-    }
+    void showHelp(CharSequence helpMessage) {
+        updateFingerprintIcon(STATE_FINGERPRINT_ERROR);
+        mHandler.removeCallbacks(mResetMessageRunnable);
 
-    /**
-     * @return The handler; the handler is used by FingerprintHelperFragment to notify the UI of
-     * changes from Fingerprint callbacks.
-     */
-    Handler getHandler() {
-        return mHandler;
-    }
-
-    /** Attempts to dismiss this fragment while avoiding potential crashes. */
-    void dismissSafely() {
-        if (getFragmentManager() == null) {
-            Log.e(TAG, "Failed to dismiss fingerprint dialog fragment. Fragment manager was null.");
-            return;
+        // May be null if we're intentionally suppressing the dialog.
+        if (mErrorText != null) {
+            mErrorText.setTextColor(mErrorColor);
+            mErrorText.setText(helpMessage);
         }
-        dismissAllowingStateLoss();
-    }
 
-    /**
-     * @return The effective millisecond delay to wait before hiding the dialog, while respecting
-     * the result of {@link DeviceConfig#shouldHideFingerprintDialog(Context, String)}.
-     */
-    static int getHideDialogDelay(Context context) {
-        return context != null && DeviceConfig.shouldHideFingerprintDialog(context, Build.MODEL)
-                ? 0
-                : MESSAGE_DISPLAY_TIME_MS;
-    }
-
-    private boolean isDeviceCredentialAllowed() {
-        return mBundle.getBoolean(BiometricPrompt.KEY_ALLOW_DEVICE_CREDENTIAL);
-    }
-
-    private boolean shouldAnimateForTransition(int oldState, int newState) {
-        if (oldState == STATE_NONE && newState == STATE_FINGERPRINT) {
-            return false;
-        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_ERROR) {
-            return true;
-        } else if (oldState == STATE_FINGERPRINT_ERROR && newState == STATE_FINGERPRINT) {
-            return true;
-        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_AUTHENTICATED) {
-            // TODO(b/77328470): add animation when fingerprint is authenticated
-            return false;
-        }
-        return false;
-    }
-
-    @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
-    private Drawable getAnimationForTransition(int oldState, int newState) {
-        int iconRes;
-
-        if (oldState == STATE_NONE && newState == STATE_FINGERPRINT) {
-            iconRes = R.drawable.fingerprint_dialog_fp_to_error;
-        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_ERROR) {
-            iconRes = R.drawable.fingerprint_dialog_fp_to_error;
-        } else if (oldState == STATE_FINGERPRINT_ERROR && newState == STATE_FINGERPRINT) {
-            iconRes = R.drawable.fingerprint_dialog_error_to_fp;
-        } else if (oldState == STATE_FINGERPRINT
-                && newState == STATE_FINGERPRINT_AUTHENTICATED) {
-            // TODO(b/77328470): add animation when fingerprint is authenticated
-            iconRes = R.drawable.fingerprint_dialog_error_to_fp;
-        } else {
-            return null;
-        }
-        return mContext.getDrawable(iconRes);
+        // Reset the text after a delay
+        mHandler.postDelayed(mResetMessageRunnable, MESSAGE_DISPLAY_TIME_MS);
     }
 
     private void updateFingerprintIcon(int newState) {
@@ -400,73 +262,82 @@ public class FingerprintDialogFragment extends DialogFragment {
         }
     }
 
-    private void handleShowHelp(CharSequence msg) {
-        updateFingerprintIcon(STATE_FINGERPRINT_ERROR);
-        mHandler.removeMessages(MSG_RESET_MESSAGE);
-
-        // May be null if we're intentionally suppressing the dialog.
-        if (mErrorText != null) {
-            mErrorText.setTextColor(mErrorColor);
-            mErrorText.setText(msg);
-        }
-
-        // Reset the text after a delay
-        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_RESET_MESSAGE),
-                MESSAGE_DISPLAY_TIME_MS);
-    }
-
-    private void handleShowError(CharSequence msg) {
-        updateFingerprintIcon(STATE_FINGERPRINT_ERROR);
-        mHandler.removeMessages(MSG_RESET_MESSAGE);
-
-        // May be null if we're intentionally suppressing the dialog.
-        if (mErrorText != null) {
-            mErrorText.setTextColor(mErrorColor);
-            mErrorText.setText(msg);
-        }
-
-        // Dismiss the dialog after a delay
-        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_DISMISS_DIALOG_ERROR),
-                getHideDialogDelay(mContext));
-    }
-
-    private void dismissAfterDelay(CharSequence msg) {
-        // May be null if we're intentionally suppressing the dialog.
-        if (mErrorText != null) {
-            mErrorText.setTextColor(mErrorColor);
-            if (msg != null) {
-                mErrorText.setText(msg);
-            } else {
-                mErrorText.setText(R.string.fingerprint_error_lockout);
-            }
-        }
-
-        mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                FingerprintDialogFragment.this.dismissSafely();
-            }
-        }, getHideDialogDelay(mContext));
-    }
-
-    private void handleDismissDialogError(CharSequence msg) {
-        if (mDismissInstantly) {
-            dismissSafely();
-        } else {
-            dismissAfterDelay(msg);
-        }
-        // Always set this to true. In case the user tries to authenticate again the UI will not be
-        // shown.
-        mDismissInstantly = true;
-    }
-
-    private void handleResetMessage() {
+    @SuppressWarnings("WeakerAccess") /* synthetic access */
+    void resetMessage() {
         updateFingerprintIcon(STATE_FINGERPRINT);
 
         // May be null if we're intentionally suppressing the dialog.
         if (mErrorText != null) {
             mErrorText.setTextColor(mTextColor);
-            mErrorText.setText(mContext.getString(R.string.fingerprint_dialog_touch_sensor));
+            mErrorText.setText(getString(R.string.fingerprint_dialog_touch_sensor));
         }
+    }
+
+    private int getThemedColorFor(int attr) {
+        final Context context = getContext();
+        final FragmentActivity activity = getActivity();
+        if (context == null || activity == null) {
+            return 0;
+        }
+
+        TypedValue tv = new TypedValue();
+        Resources.Theme theme = context.getTheme();
+        theme.resolveAttribute(attr, tv, true /* resolveRefs */);
+        TypedArray arr = getActivity().obtainStyledAttributes(tv.data, new int[] {attr});
+
+        final int color = arr.getColor(0 /* index */, 0 /* defValue */);
+        arr.recycle();
+        return color;
+    }
+
+    private boolean isDeviceCredentialAllowed() {
+        return mBundle.getBoolean(BiometricPrompt.KEY_ALLOW_DEVICE_CREDENTIAL);
+    }
+
+    private boolean shouldAnimateForTransition(int oldState, int newState) {
+        if (oldState == STATE_NONE && newState == STATE_FINGERPRINT) {
+            return false;
+        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_ERROR) {
+            return true;
+        } else if (oldState == STATE_FINGERPRINT_ERROR && newState == STATE_FINGERPRINT) {
+            return true;
+        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_AUTHENTICATED) {
+            // TODO(b/77328470): add animation when fingerprint is authenticated
+            return false;
+        }
+        return false;
+    }
+
+    @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
+    private Drawable getAnimationForTransition(int oldState, int newState) {
+        final Context context = getContext();
+        if (context == null) {
+            return null;
+        }
+
+        int iconRes;
+        if (oldState == STATE_NONE && newState == STATE_FINGERPRINT) {
+            iconRes = R.drawable.fingerprint_dialog_fp_to_error;
+        } else if (oldState == STATE_FINGERPRINT && newState == STATE_FINGERPRINT_ERROR) {
+            iconRes = R.drawable.fingerprint_dialog_fp_to_error;
+        } else if (oldState == STATE_FINGERPRINT_ERROR && newState == STATE_FINGERPRINT) {
+            iconRes = R.drawable.fingerprint_dialog_error_to_fp;
+        } else if (oldState == STATE_FINGERPRINT
+                && newState == STATE_FINGERPRINT_AUTHENTICATED) {
+            // TODO(b/77328470): add animation when fingerprint is authenticated
+            iconRes = R.drawable.fingerprint_dialog_error_to_fp;
+        } else {
+            return null;
+        }
+
+        return ContextCompat.getDrawable(context, iconRes);
+    }
+
+    @SuppressWarnings("WeakerAccess") /* synthetic access */
+    @Nullable BiometricFragment getBiometricFragment() {
+        return isAdded()
+                ? (BiometricFragment) getParentFragmentManager().findFragmentByTag(
+                        BiometricPrompt.BIOMETRIC_FRAGMENT_TAG)
+                : null;
     }
 }

@@ -16,24 +16,28 @@
 
 package androidx.ui.material.internal
 
+import androidx.animation.AnimatedFloat
 import androidx.animation.AnimationBuilder
 import androidx.animation.AnimationEndReason
 import androidx.compose.Composable
-import androidx.compose.remember
 import androidx.compose.onCommit
+import androidx.compose.remember
 import androidx.compose.state
-import androidx.ui.foundation.ValueHolder
+import androidx.ui.animation.animatedFloat
+import androidx.ui.core.Modifier
+import androidx.ui.core.PassThroughLayout
 import androidx.ui.foundation.animation.AnchorsFlingConfig
-import androidx.ui.foundation.animation.animatedDragValue
+import androidx.ui.foundation.animation.fling
 import androidx.ui.foundation.gestures.DragDirection
-import androidx.ui.foundation.gestures.Draggable
+import androidx.ui.foundation.gestures.draggable
+import androidx.ui.util.fastFirstOrNull
 
 /**
- * Higher-level [Draggable] component that has anchored positions bindid to different states
+ * Higher-level component that allows dragging around anchored positions binded to different states
  *
  * Example might be a Switch which you can drag between two states (true or false).
  *
- * Additional features compared to regular [Draggable]
+ * Additional features compared to regular [draggable] modifier:
  * 1. The AnimatedFloat hosted inside and its value will be in sync with call site state
  * 2. When the anchor is reached, [onStateChange] will be called with state mapped to this anchor
  * 3. When the anchor is reached and [onStateChange] with corresponding state is called, but
@@ -41,8 +45,8 @@ import androidx.ui.foundation.gestures.Draggable
  * this component performs rollback to the previous (correct) state.
  * 4. When new [state] is provided, component will be animated to state's anchor
  *
- * children of this composable will receive [ValueHolder] class from which
- * they can read current value when they need.
+ * children of this composable will receive [AnimatedFloat] class from which
+ * they can read current value when they need or manually animate.
  *
  * @param T type with which state is represented
  * @param state current state to represent Float value with
@@ -66,12 +70,12 @@ internal fun <T> StateDraggable(
     enabled: Boolean = true,
     minValue: Float = Float.MIN_VALUE,
     maxValue: Float = Float.MAX_VALUE,
-    children: @Composable() (ValueHolder<Float>) -> Unit
+    content: @Composable (AnimatedFloat) -> Unit
 ) {
     val forceAnimationCheck = state { true }
 
     val anchors = remember(anchorsToState) { anchorsToState.map { it.first } }
-    val currentValue = anchorsToState.firstOrNull { it.second == state }!!.first
+    val currentValue = anchorsToState.fastFirstOrNull { it.second == state }!!.first
     val flingConfig =
         AnchorsFlingConfig(anchors, animationBuilder, onAnimationEnd = { reason, finalValue, _ ->
             if (reason != AnimationEndReason.Interrupted) {
@@ -82,20 +86,29 @@ internal fun <T> StateDraggable(
                 }
             }
         })
-    val position = animatedDragValue(currentValue, minValue, maxValue)
+    val position = animatedFloat(currentValue)
+    position.setBounds(minValue, maxValue)
 
     // This state is to force this component to be recomposed and trigger onCommit below
     // This is needed to stay in sync with drag state that caller side holds
     onCommit(currentValue, forceAnimationCheck.value) {
-        position.animatedFloat.animateTo(currentValue, animationBuilder)
+        position.animateTo(currentValue, animationBuilder)
     }
-    Draggable(
-        dragValue = position,
-        onDragValueChangeRequested = { position.animatedFloat.snapTo(it) },
-        onDragStopped = { position.fling(flingConfig, it) },
+    val draggable = Modifier.draggable(
         dragDirection = dragDirection,
-        enabled = enabled
-    ) {
-        children(position)
+        onDragDeltaConsumptionRequested = { delta ->
+            val old = position.value
+            position.snapTo(position.value + delta)
+            position.value - old
+        },
+        onDragStopped = { position.fling(flingConfig, it) },
+        enabled = enabled,
+        startDragImmediately = position.isRunning
+    )
+    // TODO(b/150706555): This layout is temporary and should be removed once Semantics
+    //  is implemented with modifiers.
+    @Suppress("DEPRECATION")
+    PassThroughLayout(draggable) {
+        content(position)
     }
 }

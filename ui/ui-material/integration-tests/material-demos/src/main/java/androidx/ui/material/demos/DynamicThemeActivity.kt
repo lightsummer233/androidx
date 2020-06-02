@@ -16,54 +16,50 @@
 
 package androidx.ui.material.demos
 
-import android.app.Activity
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.animation.FastOutSlowInEasing
 import androidx.compose.Composable
-import androidx.compose.Model
+import androidx.compose.MutableState
+import androidx.compose.mutableStateOf
 import androidx.compose.remember
-import androidx.ui.core.Text
-import androidx.ui.core.dp
+import androidx.ui.core.Modifier
 import androidx.ui.core.setContent
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.ContentGravity
 import androidx.ui.foundation.ScrollerPosition
+import androidx.ui.foundation.Text
 import androidx.ui.foundation.VerticalScroller
-import androidx.ui.foundation.shape.DrawShape
 import androidx.ui.foundation.shape.corner.CircleShape
 import androidx.ui.foundation.shape.corner.RoundedCornerShape
 import androidx.ui.graphics.Color
 import androidx.ui.graphics.lerp
 import androidx.ui.graphics.toArgb
 import androidx.ui.layout.Column
-import androidx.ui.layout.Container
-import androidx.ui.layout.LayoutExpanded
-import androidx.ui.layout.LayoutExpandedWidth
-import androidx.ui.layout.LayoutGravity
-import androidx.ui.layout.LayoutHeight
-import androidx.ui.layout.Spacer
-import androidx.ui.layout.Padding
-import androidx.ui.layout.Stack
+import androidx.ui.layout.fillMaxWidth
+import androidx.ui.layout.padding
+import androidx.ui.layout.preferredHeight
 import androidx.ui.material.BottomAppBar
-import androidx.ui.material.BottomAppBar.FabConfiguration
 import androidx.ui.material.ColorPalette
-import androidx.ui.material.FloatingActionButton
+import androidx.ui.material.ExtendedFloatingActionButton
 import androidx.ui.material.MaterialTheme
+import androidx.ui.material.Scaffold
 import androidx.ui.material.TopAppBar
 import androidx.ui.material.lightColorPalette
-import androidx.ui.material.surface.Surface
-import androidx.ui.text.TextStyle
+import androidx.ui.unit.dp
 import kotlin.math.round
 
 /**
  * Demo activity that animates the primary, secondary, and background colours in the [MaterialTheme]
  * as the user scrolls. This has the effect of going from a 'light' theme to a 'dark' theme.
  */
-class DynamicThemeActivity : Activity() {
-    private val scrollFraction = ScrollFraction()
+class DynamicThemeActivity : ComponentActivity() {
+    private val scrollFraction = mutableStateOf(0f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val palette = interpolateTheme(scrollFraction.fraction)
+            val palette = interpolateTheme(scrollFraction.value)
             val darkenedPrimary = palette.darkenedPrimary
             window.statusBarColor = darkenedPrimary
             window.navigationBarColor = darkenedPrimary
@@ -84,73 +80,57 @@ class DynamicThemeActivity : Activity() {
         }
 }
 
-@Model
-private class ScrollFraction(var fraction: Float = 0f)
+private typealias ScrollFraction = MutableState<Float>
 
 @Composable
 private fun DynamicThemeApp(scrollFraction: ScrollFraction, palette: ColorPalette) {
     MaterialTheme(palette) {
-        Stack {
-            Column(LayoutExpanded) {
-                TopBar()
-                val background = MaterialTheme.colors().background
-                Surface(color = background, modifier = LayoutFlexible(1f)) {
-                    ScrollingContent(scrollFraction)
+        val scrollerPosition = ScrollerPosition()
+        val fraction =
+            round((scrollerPosition.value / scrollerPosition.maxPosition) * 100) / 100
+        remember(fraction) { scrollFraction.value = fraction }
+        Scaffold(
+            topBar = { TopAppBar({ Text("Scroll down!") }) },
+            bottomBar = { BottomAppBar(cutoutShape = CircleShape) {} },
+            floatingActionButton = { Fab(scrollFraction) },
+            floatingActionButtonPosition = Scaffold.FabPosition.Center,
+            isFloatingActionButtonDocked = true,
+            bodyContent = { innerPadding ->
+                VerticalScroller(scrollerPosition) {
+                    Column(Modifier.padding(innerPadding)) {
+                        repeat(20) { index ->
+                            Card(index)
+                        }
+                    }
                 }
             }
-            Container(LayoutGravity.BottomCenter) {
-                BottomBar(scrollFraction)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TopBar() {
-    TopAppBar({ Text("Scroll down!") })
-}
-
-@Composable
-private fun BottomBar(scrollFraction: ScrollFraction) {
-    val secondary = MaterialTheme.colors().secondary
-    val fabText = emojiForScrollFraction(scrollFraction.fraction)
-    BottomAppBar<Any>(fabConfiguration = FabConfiguration(fab = {
-        FloatingActionButton(
-            text = fabText,
-            textStyle = MaterialTheme.typography().h5,
-            color = secondary,
-            onClick = {}
         )
-    }, cutoutShape = CircleShape))
-}
-
-@Composable
-private fun ScrollingContent(scrollFraction: ScrollFraction) {
-    val scrollerPosition = remember { ScrollerPosition() }
-    val fraction = round((scrollerPosition.value / scrollerPosition.maxPosition) * 100) / 100
-    remember(fraction) { scrollFraction.fraction = fraction }
-    VerticalScroller(scrollerPosition) {
-        Cards()
     }
 }
 
 @Composable
-private fun Cards() {
-    Column {
-        repeat(20) { index ->
-            val shapeColor = lerp(Color(0xFF303030), Color.White, index / 19f)
-            val textColor = lerp(Color.White, Color(0xFF303030), index / 19f)
-            Padding(25.dp) {
-                Container(LayoutExpandedWidth, height = 150.dp) {
-                    // TODO: ideally this would be a Card but currently Surface consumes every
-                    // colour from the Material theme to work out text colour, so we end up doing a
-                    // large amount of work here when the top level theme changes
-                    DrawShape(RoundedCornerShape(10.dp), shapeColor)
-                    Text("Card ${index + 1}", style = TextStyle(color = textColor))
-                }
-            }
-        }
-        Spacer(LayoutHeight(100.dp))
+private fun Fab(scrollFraction: ScrollFraction) {
+    val fabText = emojiForScrollFraction(scrollFraction.value)
+    ExtendedFloatingActionButton(
+        text = { Text(fabText, style = MaterialTheme.typography.h5) },
+        onClick = {}
+    )
+}
+
+@Composable
+private fun Card(index: Int) {
+    val shapeColor = lerp(Color(0xFF303030), Color.White, index / 19f)
+    val textColor = lerp(Color.White, Color(0xFF303030), index / 19f)
+    // TODO: ideally this would be a Card but currently Surface consumes every
+    // colour from the Material theme to work out text colour, so we end up doing a
+    // large amount of work here when the top level theme changes
+    Box(
+        Modifier.padding(25.dp).fillMaxWidth().preferredHeight(150.dp),
+        shape = RoundedCornerShape(10.dp),
+        backgroundColor = shapeColor,
+        gravity = ContentGravity.Center
+    ) {
+        Text("Card ${index + 1}", color = textColor)
     }
 }
 

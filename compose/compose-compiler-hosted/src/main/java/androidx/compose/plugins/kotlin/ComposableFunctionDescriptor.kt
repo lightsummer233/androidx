@@ -20,13 +20,13 @@ import org.jetbrains.kotlin.descriptors.CallableDescriptor
 import org.jetbrains.kotlin.descriptors.FunctionDescriptor
 import org.jetbrains.kotlin.descriptors.PropertyDescriptor
 import org.jetbrains.kotlin.descriptors.SimpleFunctionDescriptor
-import org.jetbrains.kotlin.resolve.calls.model.ResolvedCall
+import org.jetbrains.kotlin.descriptors.SourceElement
+import org.jetbrains.kotlin.serialization.deserialization.descriptors.DescriptorWithContainerSource
+import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedContainerSource
 import org.jetbrains.kotlin.types.TypeSubstitutor
 
 interface ComposableCallableDescriptor : CallableDescriptor {
     val underlyingDescriptor: CallableDescriptor
-    val composerCall: ResolvedCall<*>
-    val composerMetadata: ComposerMetadata
 }
 
 interface ComposableFunctionDescriptor : FunctionDescriptor, ComposableCallableDescriptor {
@@ -38,69 +38,53 @@ interface ComposablePropertyDescriptor : PropertyDescriptor, ComposableCallableD
 }
 
 class ComposablePropertyDescriptorImpl(
-    override val underlyingDescriptor: PropertyDescriptor,
-    override val composerCall: ResolvedCall<*>,
-    override val composerMetadata: ComposerMetadata
+    override val underlyingDescriptor: PropertyDescriptor
 ) : PropertyDescriptor by underlyingDescriptor, ComposablePropertyDescriptor {
     override fun substitute(substitutor: TypeSubstitutor): PropertyDescriptor? {
         return underlyingDescriptor.substitute(substitutor)?.let {
-            ComposablePropertyDescriptorImpl(
-                underlyingDescriptor = it,
-                composerCall = composerCall,
-                composerMetadata = composerMetadata
-            )
+            ComposablePropertyDescriptorImpl(it)
         }
     }
 }
 
 fun ComposableFunctionDescriptor(
-    underlyingDescriptor: FunctionDescriptor,
-    composerCall: ResolvedCall<*>,
-    composerMetadata: ComposerMetadata
+    underlyingDescriptor: FunctionDescriptor
 ): ComposableFunctionDescriptor {
     return if (underlyingDescriptor is SimpleFunctionDescriptor) {
-        ComposableSimpleFunctionDescriptorImpl(
-            underlyingDescriptor,
-            composerCall,
-            composerMetadata
-        )
+        ComposableSimpleFunctionDescriptorImpl(underlyingDescriptor)
     } else {
-        ComposableFunctionDescriptorImpl(
-            underlyingDescriptor,
-            composerCall,
-            composerMetadata
-        )
+        ComposableFunctionDescriptorImpl(underlyingDescriptor)
     }
 }
 
 class ComposableFunctionDescriptorImpl(
-    override val underlyingDescriptor: FunctionDescriptor,
-    override val composerCall: ResolvedCall<*>,
-    override val composerMetadata: ComposerMetadata
+    override val underlyingDescriptor: FunctionDescriptor
 ) : FunctionDescriptor by underlyingDescriptor, ComposableFunctionDescriptor {
     override fun substitute(substitutor: TypeSubstitutor): FunctionDescriptor? {
         return underlyingDescriptor.substitute(substitutor)?.let {
-            ComposableFunctionDescriptor(
-                underlyingDescriptor = it,
-                composerCall = composerCall,
-                composerMetadata = composerMetadata
-            )
+            ComposableFunctionDescriptor(it)
         }
     }
 }
 
 class ComposableSimpleFunctionDescriptorImpl(
-    override val underlyingDescriptor: SimpleFunctionDescriptor,
-    override val composerCall: ResolvedCall<*>,
-    override val composerMetadata: ComposerMetadata
-) : SimpleFunctionDescriptor by underlyingDescriptor, ComposableFunctionDescriptor {
+    override val underlyingDescriptor: SimpleFunctionDescriptor
+) : SimpleFunctionDescriptor by underlyingDescriptor, ComposableFunctionDescriptor,
+    DescriptorWithContainerSource {
     override fun substitute(substitutor: TypeSubstitutor): FunctionDescriptor? {
         return underlyingDescriptor.substitute(substitutor)?.let {
-            ComposableFunctionDescriptor(
-                underlyingDescriptor = it,
-                composerCall = composerCall,
-                composerMetadata = composerMetadata
-            )
+            ComposableFunctionDescriptor(it)
         }
+    }
+
+    override fun getSource(): SourceElement {
+        return underlyingDescriptor.source
+    }
+
+    override val containerSource: DeserializedContainerSource?
+        get() = (underlyingDescriptor as DescriptorWithContainerSource).containerSource
+
+    override fun toString(): String {
+        return "ComposableSimpleFunctionDescriptorImpl(${this.underlyingDescriptor.name})"
     }
 }

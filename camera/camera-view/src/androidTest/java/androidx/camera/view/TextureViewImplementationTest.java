@@ -16,31 +16,35 @@
 
 package androidx.camera.view;
 
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
+import static com.google.common.truth.Truth.assertThat;
 
 import android.content.Context;
 import android.graphics.SurfaceTexture;
+import android.os.Build;
 import android.util.Size;
 import android.view.Surface;
 import android.view.TextureView;
 import android.widget.FrameLayout;
 
-import androidx.concurrent.futures.CallbackToFutureAdapter;
+import androidx.annotation.NonNull;
+import androidx.camera.core.SurfaceRequest;
+import androidx.camera.core.impl.DeferrableSurface;
+import androidx.camera.testing.fakes.FakeCamera;
+import androidx.camera.view.preview.transform.PreviewTransform;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
-import androidx.test.filters.SdkSuppress;
+import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -48,149 +52,298 @@ import java.util.concurrent.TimeoutException;
 @RunWith(AndroidJUnit4.class)
 public class TextureViewImplementationTest {
 
-    private static final int ANY_WIDTH = 1200;
-    private static final int ANY_HEIGHT = 1600;
+    private static final int ANY_WIDTH = 1600;
+    private static final int ANY_HEIGHT = 1200;
     private static final Size ANY_SIZE = new Size(ANY_WIDTH, ANY_HEIGHT);
 
+    private FrameLayout mParent;
     private TextureViewImplementation mImplementation;
     private SurfaceTexture mSurfaceTexture;
-    private TextureView.SurfaceTextureListener mSurfaceTextureListener;
-    private CallbackToFutureAdapter.Completer<Void> mCompleter;
+    private SurfaceRequest mSurfaceRequest;
 
     @Before
     public void setUp() {
         final Context mContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
         mSurfaceTexture = new SurfaceTexture(0);
         mImplementation = new TextureViewImplementation();
-        mImplementation.init(new FrameLayout(mContext));
-        mSurfaceTextureListener = mImplementation.mTextureView.getSurfaceTextureListener();
+        mParent = new FrameLayout(mContext);
+        mImplementation.init(mParent, new PreviewTransform());
     }
 
+    @After
+    public void tearDown() {
+        if (mSurfaceRequest != null) {
+            mSurfaceRequest.willNotProvideSurface();
+            // Ensure all successful requests have their returned future finish.
+            mSurfaceRequest.getDeferrableSurface().close();
+            mSurfaceRequest = null;
+        }
+    }
+
+    @LargeTest
     @Test(expected = TimeoutException.class)
     public void doNotProvideSurface_ifSurfaceTextureNotAvailableYet() throws Exception {
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, anyFuture())
-                .get(0, TimeUnit.SECONDS);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        surfaceRequest.getDeferrableSurface().getSurface().get(2, TimeUnit.SECONDS);
     }
 
     @Test
     public void provideSurface_ifSurfaceTextureAvailable() throws Exception {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
-        final Surface surface = mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, anyFuture())
-                .get();
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        final ListenableFuture<Surface> surfaceListenableFuture =
+                surfaceRequest.getDeferrableSurface().getSurface();
 
-        assertNotNull(surface);
-        assertNull(mImplementation.mSurfaceCompleter);
+        mImplementation.mTextureView
+                .getSurfaceTextureListener()
+                .onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+
+        final Surface surface = surfaceListenableFuture.get();
+        assertThat(surface).isNotNull();
+        assertThat(mImplementation.mSurfaceRequest).isNull();
     }
 
     @Test
     public void doNotDestroySurface_whenSurfaceTextureBeingDestroyed_andCameraUsingSurface()
             throws Exception {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH,
-                ANY_HEIGHT);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        final ListenableFuture<Surface> surfaceListenableFuture =
+                surfaceRequest.getDeferrableSurface().getSurface();
 
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, anyFuture())
-                .get();
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
 
-        assertNotNull(mImplementation.mSurfaceReleaseFuture);
-        assertFalse(mSurfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture));
+        surfaceListenableFuture.get();
+
+        assertThat(mImplementation.mSurfaceReleaseFuture).isNotNull();
+        assertThat(surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture)).isFalse();
     }
 
     @Test
     @LargeTest
     public void destroySurface_whenSurfaceTextureBeingDestroyed_andCameraNotUsingSurface()
             throws Exception {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH,
-                ANY_HEIGHT);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
 
-        final ListenableFuture<Void> surfaceReleaseFuture = anyFuture();
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, surfaceReleaseFuture)
-                .get();
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
 
-        mCompleter.set(null);
+        surfaceListenableFuture.get();
+        deferrableSurface.close();
 
         // Wait enough time for surfaceReleaseFuture's listener to be called
         Thread.sleep(1_000);
 
-        assertNull(mImplementation.mSurfaceReleaseFuture);
-        assertTrue(mSurfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture));
+        assertThat(mImplementation.mSurfaceReleaseFuture).isNull();
+        assertThat(surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture)).isTrue();
     }
 
-    @SdkSuppress(maxSdkVersion = 25)
     @Test
     @LargeTest
-    public void releaseSurfaceTexture_afterSurfaceTextureDestroyed_andCameraNoLongerUsingSurface_1()
+    public void onSurfaceNotInUseListener_IsCalledWhenCameraNotUsingSurface()
             throws Exception {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH,
-                ANY_HEIGHT);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        CountDownLatch latchForSurfaceNotInUse = new CountDownLatch(1);
+        PreviewViewImplementation.OnSurfaceNotInUseListener onSurfaceNotInUseListener =
+                () -> latchForSurfaceNotInUse.countDown();
 
-        final ListenableFuture<Void> surfaceReleaseFuture = anyFuture();
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, surfaceReleaseFuture)
-                .get();
+        mImplementation.onSurfaceRequested(surfaceRequest, onSurfaceNotInUseListener);
+        DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
 
-        mSurfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture);
-        mCompleter.set(null);
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
 
-        // Wait enough time for surfaceReleaseFuture's listener to be called
-        Thread.sleep(1_000);
+        surfaceListenableFuture.get();
+        deferrableSurface.close();
 
-        assertNull(mImplementation.mSurfaceReleaseFuture);
+        assertThat(latchForSurfaceNotInUse.await(500, TimeUnit.MILLISECONDS)).isTrue();
     }
 
-    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    @MediumTest
+    public void onSurfaceNotInUseListener_IsCalledWhenSurfaceRequestIsCancelled()
+            throws Exception {
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        CountDownLatch latchForSurfaceNotInUse = new CountDownLatch(1);
+        PreviewViewImplementation.OnSurfaceNotInUseListener onSurfaceNotInUseListener =
+                () -> latchForSurfaceNotInUse.countDown();
+
+        mImplementation.onSurfaceRequested(surfaceRequest, onSurfaceNotInUseListener);
+        DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
+
+        // onSurfaceTextureAvailable is not called, so the surface will not be provided.
+        // closing the surface will only trigger the SurfaceRequest RequestCancellationListener.
+        deferrableSurface.close();
+
+        assertThat(latchForSurfaceNotInUse.await(500, TimeUnit.MILLISECONDS)).isTrue();
+    }
+
     @Test
     @LargeTest
-    public void releaseSurfaceTexture_afterSurfaceTextureDestroyed_andCameraNoLongerUsingSurface_2()
+    public void releaseSurfaceTexture_afterSurfaceTextureDestroyed_andCameraNoLongerUsingSurface()
             throws Exception {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH,
-                ANY_HEIGHT);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
 
-        final ListenableFuture<Void> surfaceReleaseFuture = anyFuture();
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, surfaceReleaseFuture)
-                .get();
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
 
-        mSurfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture);
-        mCompleter.set(null);
+        surfaceListenableFuture.get();
+
+        surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture);
+        deferrableSurface.close();
 
         // Wait enough time for surfaceReleaseFuture's listener to be called
         Thread.sleep(1_000);
 
-        assertNull(mImplementation.mSurfaceReleaseFuture);
-        assertTrue(mSurfaceTexture.isReleased());
+        assertThat(mImplementation.mSurfaceReleaseFuture).isNull();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            assertThat(mSurfaceTexture.isReleased()).isTrue();
+        }
     }
 
     @Test
     @LargeTest
     public void nullSurfaceCompleterAndSurfaceReleaseFuture_whenSurfaceProviderCancelled()
             throws Exception {
-        mImplementation.getPreviewSurfaceProvider()
-                .provideSurface(ANY_SIZE, anyFuture())
-                .cancel(true);
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        // Cancel the request from the camera side
+        surfaceRequest.getDeferrableSurface().getSurface().cancel(true);
 
         // Wait enough time for mCompleter's cancellation listener to be called
         Thread.sleep(1_000);
 
-        assertNull(mImplementation.mSurfaceCompleter);
-        assertNull(mImplementation.mSurfaceReleaseFuture);
+        assertThat(mImplementation.mSurfaceRequest).isNull();
+        assertThat(mImplementation.mSurfaceReleaseFuture).isNull();
     }
 
     @Test
-    public void releaseSurface_whenSurfaceTextureDestroyed_beforeCameraRequestsSurface() {
-        mSurfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+    @LargeTest
+    public void releaseSurface_whenSurfaceTextureDestroyed_andCameraSurfaceRequestIsCancelled()
+            throws Exception {
+        mImplementation.onSurfaceRequested(getSurfaceRequest(), null);
+        // Cancel the request from the client side
+        mSurfaceRequest.willNotProvideSurface();
 
-        assertTrue(mSurfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture));
-        assertNull(mImplementation.mSurfaceTexture);
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+        // Wait enough time for surfaceReleaseFuture's listener to be called.
+        Thread.sleep(1_000);
+
+        assertThat(surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture)).isTrue();
+        assertThat(mImplementation.mSurfaceTexture).isNull();
     }
 
-    private ListenableFuture<Void> anyFuture() {
-        return CallbackToFutureAdapter.getFuture(completer -> {
-            mCompleter = completer;
-            return "future";
-        });
+    @Test
+    public void doNotCreateTextureView_beforeSensorOutputSizeKnown() {
+        assertThat(mParent.getChildCount()).isEqualTo(0);
+    }
+
+
+    @Test
+    public void resetSurfaceTextureOnDetachAndAttachWindow() throws Exception {
+
+        SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
+
+
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+        surfaceListenableFuture.get();
+
+        surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture);
+        assertThat(mImplementation.mDetachedSurfaceTexture).isNotNull();
+
+        mImplementation.onDetachedFromWindow();
+        mImplementation.onAttachedToWindow();
+
+        assertThat(mImplementation.mDetachedSurfaceTexture).isNull();
+        assertThat(mImplementation.mTextureView.getSurfaceTexture()).isEqualTo(mSurfaceTexture);
+    }
+
+    @Test
+    @LargeTest
+    public void releaseDetachedSurfaceTexture_whenDeferrableSurfaceClose() throws Exception {
+        final SurfaceRequest surfaceRequest = getSurfaceRequest();
+        mImplementation.onSurfaceRequested(surfaceRequest, null);
+        final DeferrableSurface deferrableSurface = surfaceRequest.getDeferrableSurface();
+        final ListenableFuture<Surface> surfaceListenableFuture = deferrableSurface.getSurface();
+
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+        surfaceListenableFuture.get();
+
+        surfaceTextureListener.onSurfaceTextureDestroyed(mSurfaceTexture);
+        assertThat(mImplementation.mDetachedSurfaceTexture).isNotNull();
+
+        deferrableSurface.close();
+
+        // Wait enough time for surfaceReleaseFuture's listener to be called
+        Thread.sleep(1_000);
+
+        assertThat(mImplementation.mSurfaceReleaseFuture).isNull();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            assertThat(mSurfaceTexture.isReleased()).isTrue();
+        }
+        assertThat(mImplementation.mDetachedSurfaceTexture).isNull();
+    }
+
+    @Test
+    public void keepOnlyLatestTextureView_whenGetSurfaceProviderCalledMultipleTimes() {
+        mImplementation.onSurfaceRequested(getSurfaceRequest(), null);
+
+        assertThat(mParent.getChildAt(0)).isInstanceOf(TextureView.class);
+        final TextureView textureView1 = (TextureView) mParent.getChildAt(0);
+
+        mImplementation.onSurfaceRequested(getSurfaceRequest(), null);
+
+        assertThat(mParent.getChildAt(0)).isInstanceOf(TextureView.class);
+        final TextureView textureView2 = (TextureView) mParent.getChildAt(0);
+
+        assertThat(textureView1).isNotSameInstanceAs(textureView2);
+        assertThat(mParent.getChildCount()).isEqualTo(1);
+    }
+
+    @Test
+    public void waitForNextFrame_futureCompletesWhenFrameArrives() throws Exception {
+        mImplementation.onSurfaceRequested(getSurfaceRequest(), null);
+        final TextureView.SurfaceTextureListener surfaceTextureListener =
+                mImplementation.mTextureView.getSurfaceTextureListener();
+
+        ListenableFuture<Void> futureNextFrame = mImplementation.waitForNextFrame();
+        surfaceTextureListener.onSurfaceTextureAvailable(mSurfaceTexture, ANY_WIDTH, ANY_HEIGHT);
+        surfaceTextureListener.onSurfaceTextureUpdated(mSurfaceTexture);
+
+        futureNextFrame.get(300, TimeUnit.MILLISECONDS);
+    }
+
+    @NonNull
+    private SurfaceRequest getSurfaceRequest() {
+        if (mSurfaceRequest == null) {
+            mSurfaceRequest = new SurfaceRequest(ANY_SIZE, new FakeCamera());
+        }
+
+        return mSurfaceRequest;
     }
 }

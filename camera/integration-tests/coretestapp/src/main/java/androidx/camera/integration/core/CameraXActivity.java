@@ -20,26 +20,34 @@ import static androidx.camera.core.ImageCapture.FLASH_MODE_AUTO;
 import static androidx.camera.core.ImageCapture.FLASH_MODE_OFF;
 import static androidx.camera.core.ImageCapture.FLASH_MODE_ON;
 
-import android.content.pm.PackageInfo;
+import android.Manifest;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.pm.PackageManager;
-import android.content.pm.PackageManager.NameNotFoundException;
 import android.graphics.Color;
-import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
+import android.hardware.display.DisplayManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.StrictMode;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.Log;
-import android.util.Size;
-import android.view.Surface;
+import android.view.Display;
 import android.view.TextureView;
 import android.view.View;
+import android.view.ViewStub;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
@@ -50,17 +58,17 @@ import androidx.camera.core.CameraInfo;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageCapture;
+import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.Preview;
 import androidx.camera.core.TorchState;
 import androidx.camera.core.UseCase;
 import androidx.camera.core.VideoCapture;
-import androidx.camera.core.VideoCaptureConfig;
+import androidx.camera.core.impl.VideoCaptureConfig;
+import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.lifecycle.ProcessCameraProvider;
-import androidx.concurrent.futures.CallbackToFutureAdapter;
-import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.lifecycle.MutableLiveData;
-import androidx.lifecycle.Observer;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.test.espresso.IdlingResource;
 import androidx.test.espresso.idling.CountingIdlingResource;
 
@@ -70,11 +78,13 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
-import java.math.BigDecimal;
-import java.text.Format;
-import java.text.SimpleDateFormat;
-import java.util.Calendar;
-import java.util.List;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -87,10 +97,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * resumed and when the device is rotated. The complex interactions between the camera and these
  * lifecycle events are handled internally by CameraX.
  */
-public class CameraXActivity extends AppCompatActivity
-        implements ActivityCompat.OnRequestPermissionsResultCallback {
+public class CameraXActivity extends AppCompatActivity {
     private static final String TAG = "CameraXActivity";
-    private static final int PERMISSIONS_REQUEST_CODE = 42;
+    private static final String[] REQUIRED_PERMISSIONS =
+            new String[]{
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+            };
     // Possible values for this intent key: "backward" or "forward".
     private static final String INTENT_EXTRA_CAMERA_DIRECTION = "camera_direction";
     static final CameraSelector BACK_SELECTOR =
@@ -99,9 +113,8 @@ public class CameraXActivity extends AppCompatActivity
             new CameraSelector.Builder().requireLensFacing(
                     CameraSelector.LENS_FACING_FRONT).build();
 
-    private boolean mPermissionsGranted = false;
-    private CallbackToFutureAdapter.Completer<Boolean> mPermissionsCompleter;
     private final AtomicLong mImageAnalysisFrameCount = new AtomicLong(0);
+    private final AtomicLong mPreviewFrameCount = new AtomicLong(0);
     private final MutableLiveData<String> mImageAnalysisResult = new MutableLiveData<>();
     private VideoFileSaver mVideoFileSaver;
     /** The camera to use */
@@ -109,6 +122,7 @@ public class CameraXActivity extends AppCompatActivity
     @CameraSelector.LensFacing
     int mCurrentCameraLensFacing = CameraSelector.LENS_FACING_BACK;
     ProcessCameraProvider mCameraProvider;
+    private CameraXViewModel.CameraProviderResult mCameraProviderResult;
 
     // TODO: Move the analysis processing, capture processing to separate threads, so
     // there is smaller impact on the preview.
@@ -116,42 +130,95 @@ public class CameraXActivity extends AppCompatActivity
     private Preview mPreview;
     private ImageAnalysis mImageAnalysis;
     private ImageCapture mImageCapture;
+    private ExecutorService mImageCaptureExecutorService;
     private VideoCapture mVideoCapture;
     private Camera mCamera;
     @ImageCapture.CaptureMode
     private int mCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY;
-    // Synthetic Accessor
-    @SuppressWarnings("WeakerAccess")
-    TextureView mTextureView;
-    @SuppressWarnings("WeakerAccess")
-    SurfaceTexture mSurfaceTexture;
-    @SuppressWarnings("WeakerAccess")
-    private Size mResolution;
-    @SuppressWarnings("WeakerAccess")
-    ListenableFuture<Void> mSurfaceReleaseFuture;
-    @SuppressWarnings("WeakerAccess")
-    CallbackToFutureAdapter.Completer<Surface> mSurfaceCompleter;
+
+    private OpenGLRenderer mPreviewRenderer;
+    private DisplayManager.DisplayListener mDisplayListener;
+
+    SessionImagesUriSet mSessionImagesUriSet = new SessionImagesUriSet();
 
     // Espresso testing variables
-    @VisibleForTesting
-    CountingIdlingResource mViewIdlingResource = new CountingIdlingResource("view");
+    private final CountingIdlingResource mViewIdlingResource = new CountingIdlingResource("view");
     private static final int FRAMES_UNTIL_VIEW_IS_READY = 5;
-    @VisibleForTesting
-    CountingIdlingResource mAnalysisIdlingResource =
+    private final CountingIdlingResource mAnalysisIdlingResource =
             new CountingIdlingResource("analysis");
-    @VisibleForTesting
-    final CountingIdlingResource mImageSavedIdlingResource =
+    private final CountingIdlingResource mImageSavedIdlingResource =
             new CountingIdlingResource("imagesaved");
+    private final CountingIdlingResource mInitializationIdlingResource =
+            new CountingIdlingResource("initialization");
+
+    /**
+     * Retrieve idling resource that waits for image received by analyzer).
+     */
+    @VisibleForTesting
+    @NonNull
+    public IdlingResource getAnalysisIdlingResource() {
+        return mAnalysisIdlingResource;
+    }
+
+    /**
+     * Retrieve idling resource that waits view to get texture update.
+     */
+    @VisibleForTesting
+    @NonNull
+    public IdlingResource getViewIdlingResource() {
+        return mViewIdlingResource;
+    }
 
     /**
      * Retrieve idling resource that waits for capture to complete (save or error).
-     *
-     * @return idline resource for image capture
      */
     @VisibleForTesting
     @NonNull
     public IdlingResource getImageSavedIdlingResource() {
         return mImageSavedIdlingResource;
+    }
+
+    /**
+     * Retrieve idling resource that waits for initialization to finish.
+     */
+    @VisibleForTesting
+    @NonNull
+    public IdlingResource getInitializationIdlingResource() {
+        return mInitializationIdlingResource;
+    }
+
+    /**
+     * Returns the result of CameraX initialization.
+     *
+     * <p>This will only be set after initialization has finished, which will occur once
+     * {@link #getInitializationIdlingResource()} is idle.
+     *
+     * <p>Should only be called on the main thread.
+     */
+    @VisibleForTesting
+    @MainThread
+    @Nullable
+    public CameraXViewModel.CameraProviderResult getCameraProviderResult() {
+        return mCameraProviderResult;
+    }
+
+    /**
+     * Retrieve idling resource that waits for view to display frames before proceeding.
+     */
+    @VisibleForTesting
+    public void resetViewIdlingResource() {
+        mPreviewFrameCount.set(0);
+        // Make the view idling resource non-idle, until required framecount achieved.
+        mViewIdlingResource.increment();
+    }
+
+    /**
+     * Delete images that were taking during this session so far.
+     * May leak images if pending captures not completed.
+     */
+    @VisibleForTesting
+    public void deleteSessionImages() {
+        mSessionImagesUriSet.deleteAllUris();
     }
 
     /**
@@ -166,20 +233,17 @@ public class CameraXActivity extends AppCompatActivity
         enablePreview();
 
         button.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        Button buttonView = (Button) view;
-                        if (mPreview != null) {
-                            // Remove the use case
-                            buttonView.setBackgroundColor(Color.RED);
-                            mCameraProvider.unbind(mPreview);
-                            mPreview = null;
-                        } else {
-                            // Add the use case
-                            buttonView.setBackgroundColor(Color.LTGRAY);
-                            enablePreview();
-                        }
+                view -> {
+                    Button buttonView = (Button) view;
+                    if (mPreview != null) {
+                        // Remove the use case
+                        buttonView.setBackgroundColor(Color.RED);
+                        mCameraProvider.unbind(mPreview);
+                        mPreview = null;
+                    } else {
+                        // Add the use case
+                        buttonView.setBackgroundColor(Color.LTGRAY);
+                        enablePreview();
                     }
                 });
 
@@ -192,141 +256,13 @@ public class CameraXActivity extends AppCompatActivity
                 .build();
         Log.d(TAG, "enablePreview");
 
-        mPreview.setPreviewSurfaceProvider(
-                (resolution, surfaceReleaseFuture) -> {
-                    mResolution = resolution;
-                    mSurfaceReleaseFuture = surfaceReleaseFuture;
+        resetViewIdlingResource();
 
-                    return CallbackToFutureAdapter.getFuture(
-                            completer -> {
-                                completer.addCancellationListener(() -> {
-                                    Preconditions.checkState(mSurfaceCompleter == completer);
-                                    mSurfaceCompleter = null;
-                                    mSurfaceReleaseFuture = null;
-                                }, ContextCompat.getMainExecutor(mTextureView.getContext()));
-                                mSurfaceCompleter = completer;
-                                tryToProvidePreviewSurface();
-                                return "provide preview surface";
-                            });
-                });
-
-
-        for (int i = 0; i < FRAMES_UNTIL_VIEW_IS_READY; i++) {
-            mViewIdlingResource.increment();
-        }
+        mPreviewRenderer.attachInputPreview(mPreview);
 
         if (bindToLifecycleSafely(mPreview, R.id.PreviewToggle) == null) {
             mPreview = null;
-            return;
         }
-    }
-
-    void transformPreview(@NonNull Size resolution) {
-        if (resolution.getWidth() == 0 || resolution.getHeight() == 0) {
-            return;
-        }
-
-        if (mTextureView.getWidth() == 0 || mTextureView.getHeight() == 0) {
-            return;
-        }
-
-        Matrix matrix = new Matrix();
-
-        int left = mTextureView.getLeft();
-        int right = mTextureView.getRight();
-        int top = mTextureView.getTop();
-        int bottom = mTextureView.getBottom();
-
-        // Compute the preview ui size based on the available width, height, and ui orientation.
-        int viewWidth = (right - left);
-        int viewHeight = (bottom - top);
-
-        int displayRotation = getDisplayRotation();
-        Size scaled =
-                calculatePreviewViewDimens(
-                        resolution, viewWidth, viewHeight, displayRotation);
-
-        // Compute the center of the view.
-        int centerX = viewWidth / 2;
-        int centerY = viewHeight / 2;
-
-        // Do corresponding rotation to correct the preview direction
-        matrix.postRotate(-getDisplayRotation(), centerX, centerY);
-
-        // Compute the scale value for center crop mode
-        float xScale = scaled.getWidth() / (float) viewWidth;
-        float yScale = scaled.getHeight() / (float) viewHeight;
-
-        if (getDisplayRotation() == 90 || getDisplayRotation() == 270) {
-            xScale = scaled.getWidth() / (float) viewHeight;
-            yScale = scaled.getHeight() / (float) viewWidth;
-        }
-
-        // Only two digits after the decimal point are valid for postScale. Need to get ceiling of
-        // two
-        // digits floating value to do the scale operation. Otherwise, the result may be scaled not
-        // large enough and will have some blank lines on the screen.
-        xScale = new BigDecimal(xScale).setScale(2, BigDecimal.ROUND_CEILING).floatValue();
-        yScale = new BigDecimal(yScale).setScale(2, BigDecimal.ROUND_CEILING).floatValue();
-
-        // Do corresponding scale to resolve the deformation problem
-        matrix.postScale(xScale, yScale, centerX, centerY);
-
-        mTextureView.setTransform(matrix);
-    }
-
-    /** @return One of 0, 90, 180, 270. */
-    private int getDisplayRotation() {
-        int displayRotation = getWindowManager().getDefaultDisplay().getRotation();
-
-        switch (displayRotation) {
-            case Surface.ROTATION_0:
-                displayRotation = 0;
-                break;
-            case Surface.ROTATION_90:
-                displayRotation = 90;
-                break;
-            case Surface.ROTATION_180:
-                displayRotation = 180;
-                break;
-            case Surface.ROTATION_270:
-                displayRotation = 270;
-                break;
-            default:
-                throw new UnsupportedOperationException(
-                        "Unsupported display rotation: " + displayRotation);
-        }
-
-        return displayRotation;
-    }
-
-    private Size calculatePreviewViewDimens(
-            Size srcSize, int parentWidth, int parentHeight, int displayRotation) {
-        int inWidth = srcSize.getWidth();
-        int inHeight = srcSize.getHeight();
-        if (displayRotation == 0 || displayRotation == 180) {
-            // Need to reverse the width and height since we're in landscape orientation.
-            inWidth = srcSize.getHeight();
-            inHeight = srcSize.getWidth();
-        }
-
-        int outWidth = parentWidth;
-        int outHeight = parentHeight;
-        if (inWidth != 0 && inHeight != 0) {
-            float vfRatio = inWidth / (float) inHeight;
-            float parentRatio = parentWidth / (float) parentHeight;
-
-            // Match shortest sides together.
-            if (vfRatio < parentRatio) {
-                outWidth = parentWidth;
-                outHeight = Math.round(parentWidth / vfRatio);
-            } else {
-                outWidth = Math.round(parentHeight * vfRatio);
-                outHeight = parentHeight;
-            }
-        }
-
-        return new Size(outWidth, outHeight);
     }
 
     /**
@@ -340,20 +276,17 @@ public class CameraXActivity extends AppCompatActivity
         enableImageAnalysis();
 
         button.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        Button buttonView = (Button) view;
-                        if (mImageAnalysis != null) {
-                            // Remove the use case
-                            buttonView.setBackgroundColor(Color.RED);
-                            mCameraProvider.unbind(mImageAnalysis);
-                            mImageAnalysis = null;
-                        } else {
-                            // Add the use case
-                            buttonView.setBackgroundColor(Color.LTGRAY);
-                            CameraXActivity.this.enableImageAnalysis();
-                        }
+                view -> {
+                    Button buttonView = (Button) view;
+                    if (mImageAnalysis != null) {
+                        // Remove the use case
+                        buttonView.setBackgroundColor(Color.RED);
+                        mCameraProvider.unbind(mImageAnalysis);
+                        mImageAnalysis = null;
+                    } else {
+                        // Add the use case
+                        buttonView.setBackgroundColor(Color.LTGRAY);
+                        CameraXActivity.this.enableImageAnalysis();
                     }
                 });
 
@@ -365,6 +298,8 @@ public class CameraXActivity extends AppCompatActivity
                 .setTargetName("ImageAnalysis")
                 .build();
         TextView textView = this.findViewById(R.id.textView);
+
+        // Make the analysis idling resource non-idle, until a frame received.
         mAnalysisIdlingResource.increment();
 
         if (bindToLifecycleSafely(mImageAnalysis, R.id.AnalysisToggle) == null) {
@@ -380,24 +315,23 @@ public class CameraXActivity extends AppCompatActivity
                     // postValue() instead.
                     mImageAnalysisResult.setValue(
                             Long.toString(image.getImageInfo().getTimestamp()));
-
-                    if (!mAnalysisIdlingResource.isIdleNow()) {
-                        mAnalysisIdlingResource.decrement();
+                    try {
+                        if (!mAnalysisIdlingResource.isIdleNow()) {
+                            mAnalysisIdlingResource.decrement();
+                        }
+                    } catch (IllegalStateException e) {
+                        Log.e(TAG, "Unexpected counter decrement");
                     }
-
                     image.close();
                 }
         );
         mImageAnalysisResult.observe(
                 this,
-                new Observer<String>() {
-                    @Override
-                    public void onChanged(String text) {
-                        if (mImageAnalysisFrameCount.getAndIncrement() % 30 == 0) {
-                            textView.setText(
-                                    "ImgCount: " + mImageAnalysisFrameCount.get() + " @ts: "
-                                            + text);
-                        }
+                text -> {
+                    if (mImageAnalysisFrameCount.getAndIncrement() % 30 == 0) {
+                        textView.setText(
+                                "ImgCount: " + mImageAnalysisFrameCount.get() + " @ts: "
+                                        + text);
                     }
                 });
     }
@@ -414,19 +348,16 @@ public class CameraXActivity extends AppCompatActivity
         enableImageCapture();
 
         button.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        Button buttonView = (Button) view;
-                        if (mImageCapture != null) {
-                            // Remove the use case
-                            buttonView.setBackgroundColor(Color.RED);
-                            CameraXActivity.this.disableImageCapture();
-                        } else {
-                            // Add the use case
-                            buttonView.setBackgroundColor(Color.LTGRAY);
-                            CameraXActivity.this.enableImageCapture();
-                        }
+                view -> {
+                    Button buttonView = (Button) view;
+                    if (mImageCapture != null) {
+                        // Remove the use case
+                        buttonView.setBackgroundColor(Color.RED);
+                        CameraXActivity.this.disableImageCapture();
+                    } else {
+                        // Add the use case
+                        buttonView.setBackgroundColor(Color.LTGRAY);
+                        CameraXActivity.this.enableImageCapture();
                     }
                 });
 
@@ -434,6 +365,7 @@ public class CameraXActivity extends AppCompatActivity
     }
 
     void enableImageCapture() {
+        mImageCaptureExecutorService = Executors.newSingleThreadExecutor();
         mImageCapture = new ImageCapture.Builder()
                 .setCaptureMode(mCaptureMode)
                 .setTargetName("ImageCapture")
@@ -448,8 +380,6 @@ public class CameraXActivity extends AppCompatActivity
         }
 
         Button button = this.findViewById(R.id.Picture);
-        final Format formatter = new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS");
-        final File dir = this.getExternalFilesDir(null);
         button.setOnClickListener(
                 new View.OnClickListener() {
                     long mStartCaptureTime = 0;
@@ -459,16 +389,23 @@ public class CameraXActivity extends AppCompatActivity
                         mImageSavedIdlingResource.increment();
 
                         mStartCaptureTime = SystemClock.elapsedRealtime();
-                        mImageCapture.takePicture(
-                                new File(
-                                        dir,
-                                        formatter.format(Calendar.getInstance().getTime())
-                                                + ".jpg"),
-                                ContextCompat.getMainExecutor(CameraXActivity.this),
+                        createDefaultPictureFolderIfNotExist();
+                        ContentValues contentValues = new ContentValues();
+                        contentValues.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+                        ImageCapture.OutputFileOptions outputFileOptions =
+                                new ImageCapture.OutputFileOptions.Builder(
+                                        getContentResolver(),
+                                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                        contentValues).build();
+                        mImageCapture.takePicture(outputFileOptions,
+                                mImageCaptureExecutorService,
                                 new ImageCapture.OnImageSavedCallback() {
                                     @Override
-                                    public void onImageSaved(@NonNull File file) {
-                                        Log.d(TAG, "Saved image to " + file);
+                                    public void onImageSaved(
+                                            @NonNull ImageCapture.OutputFileResults
+                                                    outputFileResults) {
+                                        Log.d(TAG, "Saved image to "
+                                                + outputFileResults.getSavedUri());
                                         try {
                                             mImageSavedIdlingResource.decrement();
                                         } catch (IllegalStateException e) {
@@ -478,22 +415,19 @@ public class CameraXActivity extends AppCompatActivity
 
                                         long duration =
                                                 SystemClock.elapsedRealtime() - mStartCaptureTime;
-                                        runOnUiThread(new Runnable() {
-                                            @Override
-                                            public void run() {
-                                                Toast.makeText(CameraXActivity.this,
-                                                        "Image captured in " + duration + " ms",
-                                                        Toast.LENGTH_SHORT).show();
-                                            }
-                                        });
+                                        runOnUiThread(() -> Toast.makeText(CameraXActivity.this,
+                                                "Image captured in " + duration + " ms",
+                                                Toast.LENGTH_SHORT).show());
+                                        if (mSessionImagesUriSet != null) {
+                                            mSessionImagesUriSet.add(
+                                                    Objects.requireNonNull(
+                                                            outputFileResults.getSavedUri()));
+                                        }
                                     }
 
                                     @Override
-                                    public void onError(
-                                            @ImageCapture.ImageCaptureError int error,
-                                            @NonNull String message,
-                                            Throwable cause) {
-                                        Log.e(TAG, "Failed to save image.", cause);
+                                    public void onError(@NonNull ImageCaptureException exception) {
+                                        Log.e(TAG, "Failed to save image.", exception.getCause());
                                         try {
                                             mImageSavedIdlingResource.decrement();
                                         } catch (IllegalStateException e) {
@@ -512,20 +446,18 @@ public class CameraXActivity extends AppCompatActivity
         btnCaptureQuality.setVisibility(View.VISIBLE);
         btnCaptureQuality.setText(
                 mCaptureMode == ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY ? "MAX" : "MIN");
-        btnCaptureQuality.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                mCaptureMode = (mCaptureMode == ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
-                        ? ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
-                        : ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY);
-                rebindUseCases();
-            }
+        btnCaptureQuality.setOnClickListener(view -> {
+            mCaptureMode = (mCaptureMode == ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                    ? ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                    : ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY);
+            rebindUseCases();
         });
-
     }
 
     void disableImageCapture() {
         mCameraProvider.unbind(mImageCapture);
+        // Shutdown capture executor, callbacks rejected on executor will be caught by camerax-core.
+        mImageCaptureExecutorService.shutdown();
 
         mImageCapture = null;
         Button button = this.findViewById(R.id.Picture);
@@ -543,19 +475,16 @@ public class CameraXActivity extends AppCompatActivity
             CameraInfo cameraInfo = getCameraInfo();
             if (cameraInfo != null && cameraInfo.hasFlashUnit()) {
                 flashToggle.setVisibility(View.VISIBLE);
-                flashToggle.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        @ImageCapture.FlashMode int flashMode = mImageCapture.getFlashMode();
-                        if (flashMode == FLASH_MODE_ON) {
-                            mImageCapture.setFlashMode(FLASH_MODE_OFF);
-                        } else if (flashMode == FLASH_MODE_OFF) {
-                            mImageCapture.setFlashMode(FLASH_MODE_AUTO);
-                        } else if (flashMode == FLASH_MODE_AUTO) {
-                            mImageCapture.setFlashMode(FLASH_MODE_ON);
-                        }
-                        refreshFlashButtonIcon();
+                flashToggle.setOnClickListener(v -> {
+                    @ImageCapture.FlashMode int flashMode = mImageCapture.getFlashMode();
+                    if (flashMode == FLASH_MODE_ON) {
+                        mImageCapture.setFlashMode(FLASH_MODE_OFF);
+                    } else if (flashMode == FLASH_MODE_OFF) {
+                        mImageCapture.setFlashMode(FLASH_MODE_AUTO);
+                    } else if (flashMode == FLASH_MODE_AUTO) {
+                        mImageCapture.setFlashMode(FLASH_MODE_ON);
                     }
+                    refreshFlashButtonIcon();
                 });
                 refreshFlashButtonIcon();
             } else {
@@ -584,6 +513,7 @@ public class CameraXActivity extends AppCompatActivity
         }
     }
 
+    @SuppressWarnings("UnstableApiUsage")
     private void refreshTorchButton() {
         ImageButton torchToggle = findViewById(R.id.torch_toggle);
         CameraInfo cameraInfo = getCameraInfo();
@@ -591,11 +521,22 @@ public class CameraXActivity extends AppCompatActivity
             torchToggle.setVisibility(View.VISIBLE);
             torchToggle.setOnClickListener(v -> {
                 Integer torchState = cameraInfo.getTorchState().getValue();
-                boolean toggledState = !(torchState == TorchState.ON);
+                boolean toggledState = !Objects.equals(torchState, TorchState.ON);
                 CameraControl cameraControl = getCameraControl();
                 if (cameraControl != null) {
                     Log.d(TAG, "Set camera torch: " + toggledState);
-                    cameraControl.enableTorch(toggledState);
+                    ListenableFuture<Void> future = cameraControl.enableTorch(toggledState);
+                    Futures.addCallback(future, new FutureCallback<Void>() {
+                        @Override
+                        public void onSuccess(@Nullable Void result) {
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Throwable t) {
+                            // Throw the unexpected error.
+                            throw new RuntimeException(t);
+                        }
+                    }, CameraXExecutors.directExecutor());
                 }
             });
         } else {
@@ -621,19 +562,16 @@ public class CameraXActivity extends AppCompatActivity
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM));
 
         button.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        Button buttonView = (Button) view;
-                        if (mVideoCapture != null) {
-                            // Remove the use case
-                            buttonView.setBackgroundColor(Color.RED);
-                            CameraXActivity.this.disableVideoCapture();
-                        } else {
-                            // Add the use case
-                            buttonView.setBackgroundColor(Color.LTGRAY);
-                            CameraXActivity.this.enableVideoCapture();
-                        }
+                view -> {
+                    Button buttonView = (Button) view;
+                    if (mVideoCapture != null) {
+                        // Remove the use case
+                        buttonView.setBackgroundColor(Color.RED);
+                        CameraXActivity.this.disableVideoCapture();
+                    } else {
+                        // Add the use case
+                        buttonView.setBackgroundColor(Color.LTGRAY);
+                        CameraXActivity.this.enableVideoCapture();
                     }
                 });
 
@@ -691,53 +629,51 @@ public class CameraXActivity extends AppCompatActivity
         createVideoCapture();
     }
 
-    @SuppressWarnings("UnstableApiUsage")
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_camera_xmain);
-        mTextureView = findViewById(R.id.textureView);
-        mTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+        OpenGLRenderer previewRenderer = mPreviewRenderer = new OpenGLRenderer();
+        ViewStub viewFinderStub = findViewById(R.id.viewFinderStub);
+        View viewFinder = OpenGLActivity.chooseViewFinder(getIntent().getExtras(), viewFinderStub,
+                previewRenderer);
+
+        mDisplayListener = new DisplayManager.DisplayListener() {
             @Override
-            public void onSurfaceTextureAvailable(final SurfaceTexture surfaceTexture,
-                    final int width, final int height) {
-                mSurfaceTexture = surfaceTexture;
-                tryToProvidePreviewSurface();
+            public void onDisplayAdded(int displayId) {
+
             }
 
             @Override
-            public void onSurfaceTextureSizeChanged(final SurfaceTexture surfaceTexture,
-                    final int width, final int height) {
+            public void onDisplayRemoved(int displayId) {
+
             }
 
-            /**
-             * If a surface has been provided to the camera (meaning
-             * {@link CameraXActivity#mSurfaceCompleter} is null), but the camera
-             * is still using it (meaning {@link CameraXActivity#mSurfaceReleaseFuture} is
-             * not null), a listener must be added to
-             * {@link CameraXActivity#mSurfaceReleaseFuture} to ensure the surface
-             * is properly released after the camera is done using it.
-             *
-             * @param surfaceTexture The {@link SurfaceTexture} about to be destroyed.
-             * @return false if the camera is not done with the surface, true otherwise.
-             */
             @Override
-            public boolean onSurfaceTextureDestroyed(final SurfaceTexture surfaceTexture) {
-                mSurfaceTexture = null;
-                if (mSurfaceCompleter == null && mSurfaceReleaseFuture != null) {
-                    mSurfaceReleaseFuture.addListener(surfaceTexture::release,
-                            ContextCompat.getMainExecutor(mTextureView.getContext()));
-                    return false;
-                } else {
-                    return true;
+            public void onDisplayChanged(int displayId) {
+                Display viewFinderDisplay = viewFinder.getDisplay();
+                if (viewFinderDisplay != null && viewFinderDisplay.getDisplayId() == displayId) {
+                    previewRenderer.invalidateSurface(
+                            Surfaces.toSurfaceRotationDegrees(viewFinderDisplay.getRotation()));
                 }
             }
+        };
 
-            @Override
-            public void onSurfaceTextureUpdated(final SurfaceTexture surfaceTexture) {
-                // Wait until surface texture receives enough updates. This is for testing.
-                if (!mViewIdlingResource.isIdleNow()) {
-                    mViewIdlingResource.decrement();
+        DisplayManager dpyMgr =
+                Objects.requireNonNull((DisplayManager) getSystemService(Context.DISPLAY_SERVICE));
+        dpyMgr.registerDisplayListener(mDisplayListener, new Handler(Looper.getMainLooper()));
+
+        previewRenderer.setFrameUpdateListener(ContextCompat.getMainExecutor(this), timestamp -> {
+            // Wait until surface texture receives enough updates. This is for testing.
+            if (mPreviewFrameCount.getAndIncrement() >= FRAMES_UNTIL_VIEW_IS_READY) {
+                try {
+                    if (!mViewIdlingResource.isIdleNow()) {
+                        Log.d(TAG, FRAMES_UNTIL_VIEW_IS_READY + " or more counted on preview."
+                                + " Make IdlingResource idle.");
+                        mViewIdlingResource.decrement();
+                    }
+                } catch (IllegalStateException e) {
+                    Log.e(TAG, "Unexpected decrement. Continuing");
                 }
             }
         });
@@ -755,72 +691,39 @@ public class CameraXActivity extends AppCompatActivity
             }
         }
 
-        ListenableFuture<Void> cameraProviderFuture =
-                Futures.transform(ProcessCameraProvider.getInstance(this),
-                        provider -> {
-                            mCameraProvider = provider;
-                            return null;
-                        },
-                        ContextCompat.getMainExecutor(this));
+        mInitializationIdlingResource.increment();
+        CameraXViewModel viewModel = new ViewModelProvider(this).get(CameraXViewModel.class);
+        viewModel.getCameraProvider().observe(this, cameraProviderResult -> {
+            mCameraProviderResult = cameraProviderResult;
+            mInitializationIdlingResource.decrement();
+            if (cameraProviderResult.hasProvider()) {
+                mCameraProvider = cameraProviderResult.getProvider();
+                if (allPermissionsGranted()) {
+                    setupCamera();
+                }
+            } else {
+                Log.e(TAG, "Failed to retrieve ProcessCameraProvider",
+                        cameraProviderResult.getError());
+                Toast.makeText(getApplicationContext(), "Unable to initialize CameraX. See logs "
+                        + "for details.", Toast.LENGTH_LONG).show();
+            }
+        });
 
-        ListenableFuture<Void> permissionFuture = Futures.transform(setupPermissions(),
-                permissionGranted -> {
-                    mPermissionsGranted = Preconditions.checkNotNull(permissionGranted);
-                    return null;
-                }, ContextCompat.getMainExecutor(this));
-
-        Futures.addCallback(
-                Futures.allAsList(cameraProviderFuture, permissionFuture),
-                new FutureCallback<List<Void>>() {
-                    @Override
-                    public void onSuccess(@Nullable List<Void> ignored) {
-                        CameraXActivity.this.setupCamera();
-                    }
-
-                    @Override
-                    public void onFailure(@NonNull Throwable t) {
-                        throw new RuntimeException("Initialization failed.", t);
-                    }
-                }, ContextCompat.getMainExecutor(this));
+        setupPermissions();
     }
 
-    @SuppressWarnings("WeakerAccess")
-    void tryToProvidePreviewSurface() {
-        /*
-          Should only continue if:
-          - The preview size has been specified.
-          - The textureView's surfaceTexture is available (after TextureView
-          .SurfaceTextureListener#onSurfaceTextureAvailable is invoked)
-          - The surfaceCompleter has been set (after CallbackToFutureAdapter
-          .Resolver#attachCompleter is invoked).
-         */
-        if (mResolution == null || mSurfaceTexture == null || mSurfaceCompleter == null) {
-            return;
-        }
-
-        mSurfaceTexture.setDefaultBufferSize(mResolution.getWidth(), mResolution.getHeight());
-
-        final Surface surface = new Surface(mSurfaceTexture);
-        final ListenableFuture<Void> surfaceReleaseFuture = mSurfaceReleaseFuture;
-        mSurfaceReleaseFuture.addListener(() -> {
-            surface.release();
-            if (mSurfaceReleaseFuture == surfaceReleaseFuture) {
-                mSurfaceReleaseFuture = null;
-            }
-        }, ContextCompat.getMainExecutor(mTextureView.getContext()));
-
-        mSurfaceCompleter.set(surface);
-        mSurfaceCompleter = null;
-
-        transformPreview(mResolution);
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        DisplayManager dpyMgr =
+                Objects.requireNonNull((DisplayManager) getSystemService(Context.DISPLAY_SERVICE));
+        dpyMgr.unregisterDisplayListener(mDisplayListener);
+        mPreviewRenderer.shutdown();
     }
 
     void setupCamera() {
-        // Check for permissions before proceeding.
-        if (!mPermissionsGranted) {
-            Log.d(TAG, "Permissions denied.");
-            return;
-        }
+        // Only call setupCamera if permissions are granted
+        Preconditions.checkState(allPermissionsGranted());
 
         Log.d(TAG, "Camera direction: " + mCurrentCameraDirection);
         if (mCurrentCameraDirection.equalsIgnoreCase("BACKWARD")) {
@@ -839,22 +742,19 @@ public class CameraXActivity extends AppCompatActivity
 
         ImageButton directionToggle = findViewById(R.id.direction_toggle);
         directionToggle.setVisibility(View.VISIBLE);
-        directionToggle.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (mCurrentCameraLensFacing == CameraSelector.LENS_FACING_BACK) {
-                    mCurrentCameraSelector = FRONT_SELECTOR;
-                    mCurrentCameraLensFacing = CameraSelector.LENS_FACING_FRONT;
-                } else if (mCurrentCameraLensFacing == CameraSelector.LENS_FACING_FRONT) {
-                    mCurrentCameraSelector = BACK_SELECTOR;
-                    mCurrentCameraLensFacing = CameraSelector.LENS_FACING_BACK;
-                }
-
-                Log.d(TAG, "Change camera direction: " + mCurrentCameraSelector);
-                rebindUseCases();
-                refreshTorchButton();
-
+        directionToggle.setOnClickListener(v -> {
+            if (mCurrentCameraLensFacing == CameraSelector.LENS_FACING_BACK) {
+                mCurrentCameraSelector = FRONT_SELECTOR;
+                mCurrentCameraLensFacing = CameraSelector.LENS_FACING_FRONT;
+            } else if (mCurrentCameraLensFacing == CameraSelector.LENS_FACING_FRONT) {
+                mCurrentCameraSelector = BACK_SELECTOR;
+                mCurrentCameraLensFacing = CameraSelector.LENS_FACING_BACK;
             }
+
+            Log.d(TAG, "Change camera direction: " + mCurrentCameraSelector);
+            rebindUseCases();
+            refreshTorchButton();
+
         });
     }
 
@@ -875,26 +775,39 @@ public class CameraXActivity extends AppCompatActivity
         }
     }
 
-    private ListenableFuture<Boolean> setupPermissions() {
-        return CallbackToFutureAdapter.getFuture(completer -> {
-            mPermissionsCompleter = completer;
-            if (!allPermissionsGranted()) {
-                makePermissionRequest();
-            } else {
-                mPermissionsCompleter.set(true);
-            }
+    private void setupPermissions() {
+        if (!allPermissionsGranted()) {
+            ActivityResultLauncher<String[]> permissionLauncher =
+                    registerForActivityResult(
+                            new ActivityResultContracts.RequestMultiplePermissions(),
+                            result -> {
+                                for (String permission : REQUIRED_PERMISSIONS) {
+                                    if (!Objects.requireNonNull(result.get(permission))) {
+                                        Toast.makeText(getApplicationContext(),
+                                                "Camera permission denied.",
+                                                Toast.LENGTH_SHORT)
+                                                .show();
+                                        finish();
+                                        return;
+                                    }
+                                }
 
-            return "get_permissions";
-        });
-    }
+                                // All permissions granted.
+                                if (mCameraProvider != null) {
+                                    setupCamera();
+                                }
+                            });
 
-    private void makePermissionRequest() {
-        ActivityCompat.requestPermissions(this, getRequiredPermissions(), PERMISSIONS_REQUEST_CODE);
+            permissionLauncher.launch(REQUIRED_PERMISSIONS);
+        } else if (mCameraProvider != null) {
+            // Permissions already granted. Start camera.
+            setupCamera();
+        }
     }
 
     /** Returns true if all the necessary permissions have been granted already. */
     private boolean allPermissionsGranted() {
-        for (String permission : getRequiredPermissions()) {
+        for (String permission : REQUIRED_PERMISSIONS) {
             if (ContextCompat.checkSelfPermission(this, permission)
                     != PackageManager.PERMISSION_GRANTED) {
                 return false;
@@ -903,43 +816,13 @@ public class CameraXActivity extends AppCompatActivity
         return true;
     }
 
-    /** Tries to acquire all the necessary permissions through a dialog. */
-    private String[] getRequiredPermissions() {
-        PackageInfo info;
-        try {
-            info =
-                    getPackageManager()
-                            .getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS);
-        } catch (NameNotFoundException exception) {
-            Log.e(TAG, "Failed to obtain all required permissions.", exception);
-            return new String[0];
-        }
-        String[] permissions = info.requestedPermissions;
-        if (permissions != null && permissions.length > 0) {
-            return permissions;
-        } else {
-            return new String[0];
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(
-            int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
-        switch (requestCode) {
-            case PERMISSIONS_REQUEST_CODE: {
-                // If request is cancelled, the result arrays are empty.
-                if (grantResults.length > 0
-                        && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    Log.d(TAG, "Permissions Granted.");
-                    mPermissionsCompleter.set(true);
-                } else {
-                    Log.d(TAG, "Permissions Denied.");
-                    mPermissionsCompleter.set(false);
-                }
-                return;
+    private void createDefaultPictureFolderIfNotExist() {
+        File pictureFolder = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_PICTURES);
+        if (!pictureFolder.exists()) {
+            if (!pictureFolder.mkdir()) {
+                Log.e(TAG, "Failed to create directory: " + pictureFolder);
             }
-            default:
-                // No-op
         }
     }
 
@@ -950,13 +833,35 @@ public class CameraXActivity extends AppCompatActivity
                     useCase);
             return mCamera;
         } catch (IllegalArgumentException e) {
-            Log.e(TAG, e.getMessage());
+            Log.e(TAG, "bindToLifecycle() failed.", e);
             Toast.makeText(getApplicationContext(), "Bind too many use cases.", Toast.LENGTH_SHORT)
                     .show();
             Button button = this.findViewById(buttonViewId);
             button.setBackgroundColor(Color.RED);
         }
         return null;
+    }
+
+    private class SessionImagesUriSet {
+        private final Set<Uri> mSessionImages;
+
+        SessionImagesUriSet() {
+            mSessionImages = Collections.synchronizedSet(new HashSet<>());
+        }
+
+        public void add(@NonNull Uri uri) {
+            mSessionImages.add(uri);
+        }
+
+        public void deleteAllUris() {
+            synchronized (mSessionImages) {
+                Iterator<Uri> it = mSessionImages.iterator();
+                while (it.hasNext()) {
+                    getContentResolver().delete(it.next(), null, null);
+                    it.remove();
+                }
+            }
+        }
     }
 
     Preview getPreview() {

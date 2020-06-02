@@ -43,25 +43,19 @@ object DokkaPublicDocs {
     private const val UNZIP_DEPS_TASK_NAME = "unzipDokkaPublicDocsDeps"
 
     val hiddenPackages = listOf(
-        "androidx.animation.samples",
         "androidx.camera.camera2.impl",
-        "androidx.camera.camera2.impl.compat",
-        "androidx.camera.camera2.impl.compat.params",
+        "androidx.camera.camera2.internal",
+        "androidx.camera.camera2.internal.compat",
+        "androidx.camera.camera2.internal.compat.params",
         "androidx.camera.core.impl",
+        "androidx.camera.core.impl.annotation",
         "androidx.camera.core.impl.utils",
         "androidx.camera.core.impl.utils.executor",
         "androidx.camera.core.impl.utils.futures",
-        "androidx.camera.core.impl.utils.futures.internal",
-        "androidx.compose.samples",
+        "androidx.camera.core.internal",
+        "androidx.camera.core.internal.utils",
         "androidx.core.internal",
         "androidx.preference.internal",
-        "androidx.ui.animation.samples",
-        "androidx.ui.core.samples",
-        "androidx.ui.foundation.samples",
-        "androidx.ui.framework.samples",
-        "androidx.ui.layout.samples",
-        "androidx.ui.material.samples",
-        "androidx.ui.text.samples",
         "androidx.wear.internal.widget.drawer",
         "androidx.webkit.internal",
         "androidx.work.impl",
@@ -139,6 +133,12 @@ object DokkaPublicDocs {
         if (tryGetRunnerProject(project) == null) {
             return
         }
+        if (!extension.generateDocs) {
+            project.logger.info(
+                "Project ${project.name} has docs generation disabled, ignoring docs tasks."
+            )
+            return
+        }
         val projectSourcesLocationType = RELEASE_RULE.resolve(extension)?.strategy
         if (projectSourcesLocationType is Prebuilts) {
             val dependency = projectSourcesLocationType.dependency(extension)
@@ -181,35 +181,43 @@ object DokkaPublicDocs {
         runnerProject: Project,
         mavenId: String
     ): TaskProvider<Copy> {
-        val configuration = runnerProject.configurations.detachedConfiguration(
-            runnerProject.dependencies.create(mavenId)
-        )
-        configuration.isTransitive = false
-        try {
-            configuration.resolvedConfiguration.resolvedArtifacts
-        } catch (e: ResolveException) {
-            runnerProject.logger.error("DokkaPublicDocs failed to find prebuilts for $mavenId. " +
-                    "specified in PublishDocsRules.kt ." +
-                    "You should either add a prebuilt sources jar, " +
-                    "or add an overriding \"ignore\" rule into PublishDocsRules.kt")
-            throw e
-        }
-
         val sanitizedMavenId = mavenId.replace(":", "-")
         val buildDir = runnerProject.buildDir
         val destDir = runnerProject.file("$buildDir/sources-unzipped/$sanitizedMavenId")
-        return runnerProject.tasks.register("unzip$sanitizedMavenId", Copy::class.java) {
-            it.from(runnerProject.zipTree(configuration.singleFile)
-                .matching {
-                    it.exclude("**/*.MF")
-                    it.exclude("**/*.aidl")
-                    it.exclude("**/META-INF/**")
-                }
+
+        return runnerProject.tasks.register("unzip$sanitizedMavenId", Copy::class.java) { task ->
+            task.from(
+                // Create a provider that will resolve mavenId
+                runnerProject.provider({
+                    val configuration =
+                        runnerProject.configurations.detachedConfiguration(
+                            runnerProject.dependencies.create(mavenId)
+                        )
+                    configuration.isTransitive = false
+
+                    try {
+                        configuration.resolvedConfiguration.resolvedArtifacts
+                    } catch (e: ResolveException) {
+                        runnerProject.logger.error("DokkaPublicDocs failed to find prebuilts for " +
+                                "$mavenId. specified in PublishDocsRules.kt ." +
+                                "You should either add a prebuilt sources jar, " +
+                                "or add an overriding \"ignore\" rule into PublishDocsRules.kt")
+                        throw e
+                    }
+
+                    runnerProject.zipTree(configuration.singleFile)
+                        .matching {
+                            it.exclude("**/*.MF")
+                            it.exclude("**/*.aidl")
+                            it.exclude("**/META-INF/**")
+                        }
+                })
             )
-            it.destinationDir = destDir
+
+            task.destinationDir = destDir
             // TODO(123020809) remove this filter once it is no longer necessary to prevent Dokka from failing
             val regex = Regex("@attr ref ([^*]*)styleable#([^_*]*)_([^*]*)$")
-            it.filter { line ->
+            task.filter { line ->
                 regex.replace(line, "{@link $1attr#$3}")
             }
         }

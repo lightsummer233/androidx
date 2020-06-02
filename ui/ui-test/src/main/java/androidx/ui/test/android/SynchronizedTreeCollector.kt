@@ -16,51 +16,44 @@
 
 package androidx.ui.test.android
 
-import android.content.Context
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
+import android.view.Choreographer
+import androidx.compose.onCommit
 import androidx.test.espresso.Espresso
-import androidx.test.espresso.NoMatchingViewException
-import androidx.test.espresso.ViewAssertion
-import androidx.test.espresso.matcher.ViewMatchers
-import androidx.ui.core.SemanticsTreeNode
-import androidx.ui.core.SemanticsTreeProvider
+import androidx.ui.core.AndroidOwner
+import androidx.ui.core.semantics.SemanticsNode
+import androidx.ui.core.semantics.getAllSemanticsNodes
+import androidx.ui.test.isOnUiThread
+import androidx.ui.test.runOnUiThread
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Collects all [SemanticsTreeProvider]s that are part of the currently visible window.
+ * Collects all [SemanticsNode]s that are part of all compose hierarchies hosted by resumed
+ * activities.
  *
  * This operation is performed only after compose is idle via Espresso.
  */
 internal object SynchronizedTreeCollector {
     /**
-     * Collects all [SemanticsTreeProvider]s that are part of the currently visible window.
+     * Collects all [SemanticsNode]s from all compose hierarchies. Can only be used when using
+     * [ComposeTestRule][androidx.ui.test.ComposeTestRule].
      *
      * This is a blocking call. Returns only after compose is idle.
      *
      * Can crash in case Espresso hits time out. This is not supposed to be handled as it
      * surfaces only in incorrect tests.
      */
-    internal fun collectSemanticsProviders(): CollectedProviders {
-        ComposeIdlingResource.registerSelfIntoEspresso()
-        val viewForwarder = ViewForwarder()
+    internal fun collectAllSemanticsNodes(): List<SemanticsNode> {
+        ensureAndroidOwnerRegistryIsSetUp()
 
-        // Use Espresso to find the content view for us.
-        // We can't use onView(instanceOf(SemanticsTreeProvider::class.java)) as Espresso throws
-        // on multiple instances in the tree.
-        Espresso.onView(
-            ViewMatchers.withId(
-                android.R.id.content
-            )
-        ).check(viewForwarder)
+        // TODO(pavlis): Instead of returning a flatMap, let all consumers handle a tree
+        //  structure. In case of multiple AndroidOwners, add a fake root
+        waitForIdle()
 
-        if (viewForwarder.viewFound == null) {
-            throw IllegalArgumentException("Couldn't find a Compose root in the view hierarchy. " +
-                    "Are you using Compose in your Activity?")
-        }
-
-        val view = viewForwarder.viewFound!! as ViewGroup
-        return CollectedProviders(view.context, collectSemanticTreeProviders(view))
+        return AndroidOwnerRegistry.getOwners().also {
+            // TODO(b/153632210): This check should be done by callers of collectOwners
+            check(it.isNotEmpty()) { "No AndroidOwners found. Is your Activity resumed?" }
+        }.flatMap { it.semanticsOwner.getAllSemanticsNodes() }
     }
 
     /**
@@ -72,57 +65,65 @@ internal object SynchronizedTreeCollector {
      * surfaces only in incorrect tests.
      */
     internal fun waitForIdle() {
-        ComposeIdlingResource.registerSelfIntoEspresso()
+        registerComposeWithEspresso()
+        // First wait for Android mechanisms to settle down
         Espresso.onIdle()
+        // Then wait until we have an AndroidOwner (in case an Activity is being started)
+        waitForAndroidOwners()
+        // And when we have an AndroidOwner, we need to wait until it has composed
+        Espresso.onIdle()
+
+        // TODO(b/155774664): waitForAndroidOwners() may be satisfied by an AndroidOwner from an
+        //  Activity that is about to be paused, in cases where a new Activity is being started.
+        //  That means that AndroidOwnerRegistry.getOwners() may still return an empty list
+        //  between now and when the new Activity has created its AndroidOwner, even though
+        //  waitForAndroidOwners() suggests that we are now guaranteed one.
+
+        // Wait for onCommit callbacks last, as they might be posted while waiting for idle
+        waitForOnCommitCallbacks()
     }
 
-    private fun collectSemanticTreeProviders(
-        contentViewGroup: ViewGroup
-    ): Set<SemanticsTreeProvider> {
-        val collectedRoots = mutableSetOf<SemanticsTreeProvider>()
+    private fun ensureAndroidOwnerRegistryIsSetUp() {
+        check(AndroidOwnerRegistry.isSetUp) {
+            "Test not setup properly. Use a ComposeTestRule in your test to be able to interact " +
+                    "with composables"
+        }
+    }
 
-        fun collectSemanticTreeProvidersInternal(parent: ViewGroup) {
-            for (index in 0 until parent.childCount) {
-                when (val child = parent.getChildAt(index)) {
-                    is SemanticsTreeProvider -> collectedRoots.add(child)
-                    is ViewGroup -> collectSemanticTreeProvidersInternal(child)
-                    else -> { }
+    /**
+     * Waits for all scheduled [onCommit] callbacks to be executed.
+     */
+    private fun waitForOnCommitCallbacks() {
+        require(!isOnUiThread())
+        val latch = CountDownLatch(1)
+        runOnUiThread {
+            Choreographer.getInstance().postFrameCallbackDelayed({ latch.countDown() }, 1)
+        }
+        latch.await(1, TimeUnit.SECONDS)
+    }
+
+    private fun waitForAndroidOwners() {
+        ensureAndroidOwnerRegistryIsSetUp()
+
+        fun hasAndroidOwners(): Boolean = AndroidOwnerRegistry.getOwners().isNotEmpty()
+
+        if (!hasAndroidOwners()) {
+            val latch = CountDownLatch(1)
+            val listener = object : AndroidOwnerRegistry.OnRegistrationChangedListener {
+                override fun onRegistrationChanged(owner: AndroidOwner, registered: Boolean) {
+                    if (hasAndroidOwners()) {
+                        latch.countDown()
+                    }
                 }
             }
+            try {
+                AndroidOwnerRegistry.addOnRegistrationChangedListener(listener)
+                if (!hasAndroidOwners()) {
+                    latch.await(2, TimeUnit.SECONDS)
+                }
+            } finally {
+                AndroidOwnerRegistry.removeOnRegistrationChangedListener(listener)
+            }
         }
-
-        collectSemanticTreeProvidersInternal(contentViewGroup)
-        return collectedRoots
-    }
-
-    /** A hacky way to retrieve views from Espresso matchers. */
-    private class ViewForwarder : ViewAssertion {
-        var viewFound: View? = null
-
-        override fun check(view: View?, noViewFoundException: NoMatchingViewException?) {
-            viewFound = view
-        }
-    }
-}
-
-/**
- * There can be multiple Compose views in Android hierarchy and we want to interact with all of
- * them. This class merges all the semantics trees into one, hiding the fact that the API might
- * be interacting with several Compose roots.
- */
-internal data class CollectedProviders(
-    val context: Context,
-    val treeProviders: Set<SemanticsTreeProvider>
-) {
-    fun getAllSemanticNodes(): List<SemanticsTreeNode> {
-        // TODO(pavlis): Once we have a tree support we will just add a fake root parent here
-        return treeProviders.flatMap { it.getAllSemanticNodes() }
-    }
-
-    fun sendEvent(event: MotionEvent) {
-        // TODO: This seems wrong. Optimally this should be any { }. As any view that does not
-        // handle the event should return false. However our AndroidComposeViews all return true
-        // If we put any {} here it breaks MultipleComposeRootsTest.
-        treeProviders.forEach { it.sendEvent(event) }
     }
 }

@@ -15,63 +15,51 @@
  */
 package androidx.ui.foundation
 
-import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import android.view.PixelCopy
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
+import androidx.animation.ExponentialDecay
+import androidx.animation.ManualAnimationClock
 import androidx.annotation.RequiresApi
 import androidx.compose.Composable
+import androidx.compose.mutableStateOf
 import androidx.test.filters.SdkSuppress
 import androidx.test.filters.SmallTest
-import androidx.ui.core.Alignment
-import androidx.ui.core.AndroidComposeView
-import androidx.ui.core.Dp
-import androidx.ui.core.Draw
-import androidx.ui.core.IntPx
-import androidx.ui.core.Px
-import androidx.ui.core.TestTag
-import androidx.ui.core.Text
-import androidx.ui.core.dp
-import androidx.ui.core.ipx
-import androidx.ui.core.px
-import androidx.ui.core.setContent
-import androidx.ui.core.toPx
-import androidx.ui.core.toRect
-import androidx.ui.core.withDensity
-import androidx.ui.foundation.shape.DrawShape
-import androidx.ui.foundation.shape.RectangleShape
+import androidx.ui.core.Modifier
+import androidx.ui.core.testTag
+import androidx.ui.foundation.animation.FlingConfig
 import androidx.ui.graphics.Color
-import androidx.ui.graphics.Paint
-import androidx.ui.graphics.PaintingStyle
-import androidx.ui.graphics.toArgb
-import androidx.ui.layout.Align
-import androidx.ui.layout.Column
-import androidx.ui.layout.ConstrainedBox
-import androidx.ui.layout.Container
-import androidx.ui.layout.DpConstraints
-import androidx.ui.layout.Row
+import androidx.ui.layout.Stack
+import androidx.ui.layout.preferredHeight
+import androidx.ui.layout.preferredSize
 import androidx.ui.semantics.Semantics
 import androidx.ui.test.GestureScope
 import androidx.ui.test.SemanticsNodeInteraction
-import androidx.ui.test.android.AndroidComposeTestRule
+import androidx.ui.test.StateRestorationTester
 import androidx.ui.test.assertIsDisplayed
 import androidx.ui.test.assertIsNotDisplayed
+import androidx.ui.test.assertPixels
+import androidx.ui.test.captureToBitmap
 import androidx.ui.test.createComposeRule
 import androidx.ui.test.doGesture
 import androidx.ui.test.doScrollTo
 import androidx.ui.test.findByTag
 import androidx.ui.test.findByText
+import androidx.ui.test.runOnIdleCompose
+import androidx.ui.test.runOnUiThread
+import androidx.ui.test.sendClick
 import androidx.ui.test.sendSwipeDown
 import androidx.ui.test.sendSwipeLeft
 import androidx.ui.test.sendSwipeRight
 import androidx.ui.test.sendSwipeUp
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -86,14 +74,11 @@ class ScrollerTest {
     @get:Rule
     val composeTestRule = createComposeRule()
 
-    // TODO(malkov/pavlis) : some tests here require activity access as we need
-    // to take screen's bitmap, abstract it better
-    private val activity
-        get() = (composeTestRule as AndroidComposeTestRule).activityTestRule.activity
+    private val scrollerTag = "ScrollerTest"
 
-    private val defaultCrossAxisSize = 45.ipx
-    private val defaultMainAxisSize = 40.ipx
-    private val defaultCellSize = 5.ipx
+    private val defaultCrossAxisSize = 45
+    private val defaultMainAxisSize = 40
+    private val defaultCellSize = 5
 
     private val colors = listOf(
         Color(red = 0xFF, green = 0, blue = 0, alpha = 0xFF),
@@ -106,21 +91,10 @@ class ScrollerTest {
         Color(red = 0xA5, green = 0, blue = 0xFF, alpha = 0xFF)
     )
 
-    private var drawLatch = CountDownLatch(1)
-    private lateinit var handler: Handler
-
-    @Before
-    fun setupDrawLatch() {
-        drawLatch = CountDownLatch(1)
-        composeTestRule.runOnUiThread {
-            handler = Handler()
-        }
-    }
-
     @SdkSuppress(minSdkVersion = 26)
     @Test
     fun verticalScroller_SmallContent() {
-        val height = 40.ipx
+        val height = 40
 
         composeVerticalScroller(height = height)
 
@@ -129,19 +103,22 @@ class ScrollerTest {
 
     @Test
     fun verticalScroller_SmallContent_Unscrollable() {
-        val scrollerPosition = ScrollerPosition()
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        )
 
         composeVerticalScroller(scrollerPosition)
 
-        composeTestRule.runOnIdleCompose {
-            assertTrue(scrollerPosition.maxPosition == 0.px)
+        runOnIdleCompose {
+            assertTrue(scrollerPosition.maxPosition == 0f)
         }
     }
 
     @SdkSuppress(minSdkVersion = 26)
     @Test
     fun verticalScroller_LargeContent_NoScroll() {
-        val height = 30.ipx
+        val height = 30
 
         composeVerticalScroller(height = height)
 
@@ -151,27 +128,68 @@ class ScrollerTest {
     @SdkSuppress(minSdkVersion = 26)
     @Test
     fun verticalScroller_LargeContent_ScrollToEnd() {
-        val scrollerPosition = ScrollerPosition()
-        val height = 30.ipx
-        val scrollDistance = 10.ipx
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        )
+        val height = 30
+        val scrollDistance = 10
 
         composeVerticalScroller(scrollerPosition, height = height)
 
         validateVerticalScroller(height = height)
 
-        composeTestRule.runOnIdleCompose {
-            assertEquals(scrollDistance.toPx(), scrollerPosition.maxPosition)
-            scrollerPosition.scrollTo(scrollDistance.toPx())
+        runOnIdleCompose {
+            assertEquals(scrollDistance.toFloat(), scrollerPosition.maxPosition)
+            scrollerPosition.scrollTo(scrollDistance.toFloat())
         }
 
-        composeTestRule.runOnIdleCompose {} // Just so the block below is correct
+        runOnIdleCompose {} // Just so the block below is correct
         validateVerticalScroller(offset = scrollDistance, height = height)
     }
 
     @SdkSuppress(minSdkVersion = 26)
     @Test
+    fun verticalScroller_Reversed() {
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0),
+            isReversed = true
+        )
+        val height = 30
+        val expectedOffset = defaultCellSize * colors.size - height
+
+        composeVerticalScroller(scrollerPosition, height = height)
+
+        validateVerticalScroller(offset = expectedOffset, height = height)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun verticalScroller_LargeContent_Reversed_ScrollToEnd() {
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0),
+            isReversed = true
+        )
+        val height = 20
+        val scrollDistance = 10
+        val expectedOffset = defaultCellSize * colors.size - height - scrollDistance
+
+        composeVerticalScroller(scrollerPosition, height = height)
+
+        runOnIdleCompose {
+            scrollerPosition.scrollTo(scrollDistance.toFloat())
+        }
+
+        runOnIdleCompose {} // Just so the block below is correct
+        validateVerticalScroller(offset = expectedOffset, height = height)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
     fun horizontalScroller_SmallContent() {
-        val width = 40.ipx
+        val width = 40
 
         composeHorizontalScroller(width = width)
 
@@ -181,7 +199,7 @@ class ScrollerTest {
     @SdkSuppress(minSdkVersion = 26)
     @Test
     fun horizontalScroller_LargeContent_NoScroll() {
-        val width = 30.ipx
+        val width = 30
 
         composeHorizontalScroller(width = width)
 
@@ -191,22 +209,65 @@ class ScrollerTest {
     @SdkSuppress(minSdkVersion = 26)
     @Test
     fun horizontalScroller_LargeContent_ScrollToEnd() {
-        val width = 30.ipx
-        val scrollDistance = 10.ipx
+        val width = 30
+        val scrollDistance = 10
 
-        val scrollerPosition = ScrollerPosition()
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        )
 
         composeHorizontalScroller(scrollerPosition, width = width)
 
         validateHorizontalScroller(width = width)
 
-        composeTestRule.runOnIdleCompose {
-            assertEquals(scrollDistance.toPx(), scrollerPosition.maxPosition)
-            scrollerPosition.scrollTo(scrollDistance.toPx())
+        runOnIdleCompose {
+            assertEquals(scrollDistance.toFloat(), scrollerPosition.maxPosition)
+            scrollerPosition.scrollTo(scrollDistance.toFloat())
         }
 
-        composeTestRule.runOnIdleCompose {} // Just so the block below is correct
+        runOnIdleCompose {} // Just so the block below is correct
         validateHorizontalScroller(offset = scrollDistance, width = width)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun horizontalScroller_reversed() {
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0),
+            isReversed = true
+        )
+        val width = 30
+        val expectedOffset = defaultCellSize * colors.size - width
+
+        composeHorizontalScroller(scrollerPosition, width = width)
+
+        validateHorizontalScroller(offset = expectedOffset, width = width)
+    }
+
+    @SdkSuppress(minSdkVersion = 26)
+    @Test
+    fun horizontalScroller_LargeContent_Reversed_ScrollToEnd() {
+        val width = 30
+        val scrollDistance = 10
+
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0),
+            isReversed = true
+        )
+
+        val expectedOffset = defaultCellSize * colors.size - width - scrollDistance
+
+        composeHorizontalScroller(scrollerPosition, width = width)
+
+        runOnIdleCompose {
+            scrollerPosition.scrollTo(scrollDistance.toFloat())
+        }
+
+        runOnIdleCompose {} // Just so the block below is correct
+        validateHorizontalScroller(offset = expectedOffset, width = width)
     }
 
     @Test
@@ -222,6 +283,40 @@ class ScrollerTest {
     @Test
     fun horizontalScroller_scrollTo_scrollForward() {
         createScrollableContent(isVertical = false)
+
+        findByText("50")
+            .assertIsNotDisplayed()
+            .doScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Ignore("Unignore when b/156389287 is fixed for proper reverve delegation")
+    @Test
+    fun verticalScroller_reversed_scrollTo_scrollForward() {
+        createScrollableContent(
+            isVertical = true, scrollerPosition = ScrollerPosition(
+                FlingConfig(ExponentialDecay()),
+                animationClock = ManualAnimationClock(0),
+                isReversed = true
+            )
+        )
+
+        findByText("50")
+            .assertIsNotDisplayed()
+            .doScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Ignore("Unignore when b/156389287 is fixed for proper reverve delegation")
+    @Test
+    fun horizontalScroller_reversed_scrollTo_scrollForward() {
+        createScrollableContent(
+            isVertical = false, scrollerPosition = ScrollerPosition(
+                FlingConfig(ExponentialDecay()),
+                animationClock = ManualAnimationClock(0),
+                isReversed = true
+            )
+        )
 
         findByText("50")
             .assertIsNotDisplayed()
@@ -269,74 +364,275 @@ class ScrollerTest {
         swipeScrollerAndBack(false, GestureScope::sendSwipeLeft, GestureScope::sendSwipeRight)
     }
 
+    @Test
+    fun scroller_coerce_whenScrollTo() {
+        val clock = ManualAnimationClock(0)
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = clock
+        )
+
+        createScrollableContent(isVertical = true, scrollerPosition = scrollerPosition)
+
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+            assertThat(scrollerPosition.maxPosition).isGreaterThan(0f)
+        }
+        runOnUiThread {
+            scrollerPosition.scrollTo(-100f)
+        }
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+        }
+        runOnUiThread {
+            scrollerPosition.scrollBy(-100f)
+        }
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+        }
+        runOnUiThread {
+            scrollerPosition.scrollTo(scrollerPosition.maxPosition)
+        }
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(scrollerPosition.maxPosition)
+        }
+        runOnUiThread {
+            scrollerPosition.scrollTo(scrollerPosition.maxPosition + 1000)
+        }
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(scrollerPosition.maxPosition)
+        }
+        runOnUiThread {
+            scrollerPosition.scrollBy(100f)
+        }
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(scrollerPosition.maxPosition)
+        }
+    }
+
+    @Test
+    fun verticalScroller_LargeContent_coerceWhenMaxChanges() {
+        val clock = ManualAnimationClock(0)
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = clock
+        )
+        val itemCount = mutableStateOf(100)
+        composeTestRule.setContent {
+            Stack {
+                VerticalScroller(
+                    scrollerPosition = scrollerPosition,
+                    modifier = Modifier.preferredSize(100.dp).testTag(scrollerTag)
+                ) {
+                    for (i in 0..itemCount.value) {
+                        Text(i.toString())
+                    }
+                }
+            }
+        }
+
+        val max = runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+            assertThat(scrollerPosition.maxPosition).isGreaterThan(0f)
+            scrollerPosition.maxPosition
+        }
+
+        runOnUiThread {
+            scrollerPosition.scrollTo(max)
+        }
+        runOnUiThread {
+            itemCount.value -= 2
+        }
+        runOnIdleCompose {
+            val newMax = scrollerPosition.maxPosition
+            assertThat(newMax).isLessThan(max)
+            assertThat(scrollerPosition.value).isEqualTo(newMax)
+        }
+    }
+
+    @Test
+    fun scroller_coerce_whenScrollSmoothTo() {
+        val clock = ManualAnimationClock(0)
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = clock
+        )
+
+        createScrollableContent(isVertical = true, scrollerPosition = scrollerPosition)
+
+        val max = runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+            assertThat(scrollerPosition.maxPosition).isGreaterThan(0f)
+            scrollerPosition.maxPosition
+        }
+
+        performWithAnimationWaitAndAssertPosition(0f, scrollerPosition, clock) {
+            scrollerPosition.smoothScrollTo(-100f)
+        }
+
+        performWithAnimationWaitAndAssertPosition(0f, scrollerPosition, clock) {
+            scrollerPosition.smoothScrollBy(-100f)
+        }
+
+        performWithAnimationWaitAndAssertPosition(max, scrollerPosition, clock) {
+            scrollerPosition.smoothScrollTo(scrollerPosition.maxPosition)
+        }
+
+        performWithAnimationWaitAndAssertPosition(max, scrollerPosition, clock) {
+            scrollerPosition.smoothScrollTo(scrollerPosition.maxPosition + 1000)
+        }
+        performWithAnimationWaitAndAssertPosition(max, scrollerPosition, clock) {
+            scrollerPosition.smoothScrollBy(100f)
+        }
+    }
+
+    @Test
+    fun scroller_whenFling_stopsByTouchDown() {
+        val clock = ManualAnimationClock(0)
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = clock
+        )
+
+        createScrollableContent(isVertical = true, scrollerPosition = scrollerPosition)
+
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
+            assertThat(scrollerPosition.isAnimating).isEqualTo(false)
+        }
+
+        findByTag(scrollerTag)
+            .doGesture { sendSwipeUp() }
+
+        runOnIdleCompose {
+            clock.clockTimeMillis += 100
+            assertThat(scrollerPosition.isAnimating).isEqualTo(true)
+        }
+
+        // TODO (matvei/jelle): this should be down, and not click to be 100% fair
+        findByTag(scrollerTag)
+            .doGesture { sendClick() }
+
+        runOnIdleCompose {
+            assertThat(scrollerPosition.isAnimating).isEqualTo(false)
+        }
+    }
+
+    @Test
+    fun scroller_restoresScrollerPosition() {
+        val restorationTester = StateRestorationTester(composeTestRule)
+        var scrollerPosition: ScrollerPosition? = null
+
+        restorationTester.setContent {
+            scrollerPosition = ScrollerPosition()
+            VerticalScroller(scrollerPosition!!) {
+                repeat(50) {
+                    Box(Modifier.preferredHeight(100.dp))
+                }
+            }
+        }
+
+        runOnIdleCompose {
+            scrollerPosition!!.scrollTo(70f)
+            scrollerPosition = null
+        }
+
+        restorationTester.emulateSavedInstanceStateRestore()
+
+        runOnIdleCompose {
+            assertThat(scrollerPosition!!.value).isEqualTo(70f)
+        }
+    }
+
+    private fun performWithAnimationWaitAndAssertPosition(
+        assertValue: Float,
+        scrollerPosition: ScrollerPosition,
+        clock: ManualAnimationClock,
+        uiAction: () -> Unit
+    ) {
+        runOnUiThread {
+            uiAction.invoke()
+        }
+        runOnIdleCompose {
+            clock.clockTimeMillis += 5000
+        }
+        findByTag(scrollerTag).awaitScrollAnimation(scrollerPosition)
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(assertValue)
+        }
+    }
+
     private fun swipeScrollerAndBack(
         isVertical: Boolean,
         firstSwipe: GestureScope.() -> Unit,
         secondSwipe: GestureScope.() -> Unit
     ) {
-        val scrollerPosition = ScrollerPosition()
+        val clock = ManualAnimationClock(0)
+        val scrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = clock
+        )
 
         createScrollableContent(isVertical, scrollerPosition = scrollerPosition)
-        assertThat(scrollerPosition.getValueOnUiThread()).isEqualTo(0.px)
 
-        findByTag("scroller")
-            .doGesture { firstSwipe() }
-            .awaitScrollAnimation(scrollerPosition)
-
-        val scrolledValue = scrollerPosition.getValueOnUiThread()
-        assertThat(scrolledValue).isGreaterThan(0.px)
-
-        findByTag("scroller")
-            .doGesture { secondSwipe() }
-            .awaitScrollAnimation(scrollerPosition)
-
-        assertThat(scrollerPosition.getValueOnUiThread()).isLessThan(scrolledValue)
-    }
-
-    private fun ScrollerPosition.getValueOnUiThread(): Px {
-        var value = 0.px
-        val latch = CountDownLatch(1)
-        composeTestRule.runOnUiThread {
-            value = this.value
-            latch.countDown()
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isEqualTo(0f)
         }
-        latch.await()
-        return value
+
+        findByTag(scrollerTag)
+            .doGesture { firstSwipe() }
+
+        runOnIdleCompose {
+            clock.clockTimeMillis += 5000
+        }
+
+        findByTag(scrollerTag)
+            .awaitScrollAnimation(scrollerPosition)
+
+        val scrolledValue = runOnIdleCompose {
+            scrollerPosition.value
+        }
+        assertThat(scrolledValue).isGreaterThan(0f)
+
+        findByTag(scrollerTag)
+            .doGesture { secondSwipe() }
+
+        runOnIdleCompose {
+            clock.clockTimeMillis += 5000
+        }
+
+        findByTag(scrollerTag)
+            .awaitScrollAnimation(scrollerPosition)
+
+        runOnIdleCompose {
+            assertThat(scrollerPosition.value).isLessThan(scrolledValue)
+        }
     }
 
     private fun composeVerticalScroller(
-        scrollerPosition: ScrollerPosition = ScrollerPosition(),
-        width: IntPx = defaultCrossAxisSize,
-        height: IntPx = defaultMainAxisSize,
-        rowHeight: IntPx = defaultCellSize
+        scrollerPosition: ScrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        ),
+        width: Int = defaultCrossAxisSize,
+        height: Int = defaultMainAxisSize,
+        rowHeight: Int = defaultCellSize
     ) {
         // We assume that the height of the device is more than 45 px
-        withDensity(composeTestRule.density) {
-            val constraints = DpConstraints.tightConstraints(width.toDp(), height.toDp())
-            composeTestRule.runOnUiThread {
-                activity.setContent {
-                    Align(alignment = Alignment.TopLeft) {
-                        ConstrainedBox(constraints = constraints) {
-                            VerticalScroller(scrollerPosition = scrollerPosition) {
-                                Column {
-                                    colors.forEach { color ->
-                                        Container(
-                                            height = rowHeight.toDp(),
-                                            width = width.toDp()
-                                        ) {
-                                            Draw { canvas, parentSize ->
-                                                val paint = Paint()
-                                                paint.color = color
-                                                paint.style = PaintingStyle.fill
-                                                canvas.drawRect(parentSize.toRect(), paint)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Draw { _, _ ->
-                                drawLatch.countDown()
-                            }
+        with(composeTestRule.density) {
+            composeTestRule.setContent {
+                Stack {
+                    VerticalScroller(
+                        scrollerPosition = scrollerPosition,
+                        modifier = Modifier
+                            .preferredSize(width.toDp(), height.toDp())
+                            .testTag(scrollerTag)
+                    ) {
+                        colors.forEach { color ->
+                            Box(
+                                Modifier.preferredSize(width.toDp(), rowHeight.toDp()),
+                                backgroundColor = color
+                            )
                         }
                     }
                 }
@@ -345,38 +641,29 @@ class ScrollerTest {
     }
 
     private fun composeHorizontalScroller(
-        scrollerPosition: ScrollerPosition = ScrollerPosition(),
-        width: IntPx = defaultMainAxisSize,
-        height: IntPx = defaultCrossAxisSize,
-        columnWidth: IntPx = defaultCellSize
+        scrollerPosition: ScrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        ),
+        width: Int = defaultMainAxisSize,
+        height: Int = defaultCrossAxisSize,
+        columnWidth: Int = defaultCellSize
     ) {
         // We assume that the height of the device is more than 45 px
-        withDensity(composeTestRule.density) {
-            val constraints = DpConstraints.tightConstraints(width.toDp(), height.toDp())
-            composeTestRule.runOnUiThread {
-                activity.setContent {
-                    Align(alignment = Alignment.TopLeft) {
-                        ConstrainedBox(constraints = constraints) {
-                            HorizontalScroller(scrollerPosition = scrollerPosition) {
-                                Row {
-                                    colors.forEach { color ->
-                                        Container(
-                                            width = columnWidth.toDp(),
-                                            height = height.toDp()
-                                        ) {
-                                            Draw { canvas, parentSize ->
-                                                val paint = Paint()
-                                                paint.color = color
-                                                paint.style = PaintingStyle.fill
-                                                canvas.drawRect(parentSize.toRect(), paint)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Draw { _, _ ->
-                                drawLatch.countDown()
-                            }
+        with(composeTestRule.density) {
+            composeTestRule.setContent {
+                Stack {
+                    HorizontalScroller(
+                        scrollerPosition = scrollerPosition,
+                        modifier = Modifier
+                            .preferredSize(width.toDp(), height.toDp())
+                            .testTag(scrollerTag)
+                    ) {
+                        colors.forEach { color ->
+                            Box(
+                                Modifier.preferredSize(columnWidth.toDp(), height.toDp()),
+                                backgroundColor = color
+                            )
                         }
                     }
                 }
@@ -386,54 +673,32 @@ class ScrollerTest {
 
     @RequiresApi(api = 26)
     private fun validateVerticalScroller(
-        offset: IntPx = 0.ipx,
-        width: IntPx = 45.ipx,
-        height: IntPx = 40.ipx,
-        rowHeight: IntPx = 5.ipx
+        offset: Int = 0,
+        width: Int = 45,
+        height: Int = 40,
+        rowHeight: Int = 5
     ) {
-        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
-
-        val bitmap = waitAndScreenShot()
-        assertTrue(bitmap.height >= height.value)
-        assertTrue(bitmap.width >= width.value)
-        for (y in 0 until height.value) {
-            val colorIndex = (offset.value + y) / rowHeight.value
-            val expectedColor = colors[colorIndex]
-
-            for (x in 0 until width.value) {
-                val pixel = bitmap.getPixel(x, y)
-                assertEquals(
-                    "Expected $expectedColor, but got ${Color(pixel)} at $x, $y",
-                    expectedColor.toArgb(), pixel
-                )
+        findByTag(scrollerTag)
+            .captureToBitmap()
+            .assertPixels(expectedSize = IntPxSize(width.ipx, height.ipx)) { pos ->
+                val colorIndex = (offset + pos.y.value) / rowHeight
+                colors[colorIndex]
             }
-        }
     }
 
     @RequiresApi(api = 26)
     private fun validateHorizontalScroller(
-        offset: IntPx = 0.ipx,
-        width: IntPx = 40.ipx,
-        height: IntPx = 45.ipx,
-        columnWidth: IntPx = 5.ipx
+        offset: Int = 0,
+        width: Int = 40,
+        height: Int = 45,
+        columnWidth: Int = 5
     ) {
-        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
-
-        val bitmap = waitAndScreenShot()
-        assertTrue(bitmap.height >= height.value)
-        assertTrue(bitmap.width >= width.value)
-        for (x in 0 until width.value) {
-            val colorIndex = (offset.value + x) / columnWidth.value
-            val expectedColor = colors[colorIndex]
-
-            for (y in 0 until height.value) {
-                val pixel = bitmap.getPixel(x, y)
-                assertEquals(
-                    "Expected $expectedColor, but got ${Color(pixel)} at $x, $y",
-                    expectedColor.toArgb(), pixel
-                )
+        findByTag(scrollerTag)
+            .captureToBitmap()
+            .assertPixels(expectedSize = IntPxSize(width.ipx, height.ipx)) { pos ->
+                val colorIndex = (offset + pos.x.value) / columnWidth
+                colors[colorIndex]
             }
-        }
     }
 
     private fun createScrollableContent(
@@ -441,31 +706,35 @@ class ScrollerTest {
         itemCount: Int = 100,
         width: Dp = 100.dp,
         height: Dp = 100.dp,
-        scrollerPosition: ScrollerPosition = ScrollerPosition()
+        scrollerPosition: ScrollerPosition = ScrollerPosition(
+            FlingConfig(ExponentialDecay()),
+            animationClock = ManualAnimationClock(0)
+        )
     ) {
         composeTestRule.setContent {
             val content = @Composable {
                 repeat(itemCount) {
-                    Text(text = "$it")
+                    Semantics(container = true) {
+                        Text(text = "$it")
+                    }
                 }
             }
-            Align(alignment = Alignment.TopLeft) {
-                Container(width = width, height = height) {
-                    DrawShape(RectangleShape, Color.White)
-                    TestTag("scroller") {
-                        Semantics {
-                            if (isVertical) {
-                                VerticalScroller(scrollerPosition) {
-                                    Column {
-                                        content()
-                                    }
-                                }
-                            } else {
-                                HorizontalScroller(scrollerPosition) {
-                                    Row {
-                                        content()
-                                    }
-                                }
+            Stack {
+                Box(Modifier.preferredSize(width, height), backgroundColor = Color.White) {
+                    Semantics(container = true) {
+                        if (isVertical) {
+                            VerticalScroller(
+                                scrollerPosition,
+                                modifier = Modifier.testTag(scrollerTag)
+                            ) {
+                                content()
+                            }
+                        } else {
+                            HorizontalScroller(
+                                scrollerPosition,
+                                modifier = Modifier.testTag(scrollerTag)
+                            ) {
+                                content()
                             }
                         }
                     }
@@ -474,89 +743,23 @@ class ScrollerTest {
         }
     }
 
-    @RequiresApi(api = 26) // For PixelCopy.request(Window, Rect, Bitmap, listener, Handler)
-    private fun waitAndScreenShot(): Bitmap {
-        val view = findAndroidComposeView()
-        waitForDraw(view)
-
-        val offset = intArrayOf(0, 0)
-        val width = view.width
-        val height = view.height
-
-        val dest =
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val srcRect = android.graphics.Rect(0, 0, width, height)
-        srcRect.offset(offset[0], offset[1])
-        val latch = CountDownLatch(1)
-        var copyResult = 0
-        val onCopyFinished = object : PixelCopy.OnPixelCopyFinishedListener {
-            override fun onPixelCopyFinished(result: Int) {
-                copyResult = result
-                latch.countDown()
-            }
-        }
-        PixelCopy.request(activity.window, srcRect, dest, onCopyFinished, handler)
-        assertTrue(latch.await(1, TimeUnit.SECONDS))
-        assertEquals(PixelCopy.SUCCESS, copyResult)
-        return dest
-    }
-
+    // TODO(b/147291885): This should not be needed in the future.
     private fun SemanticsNodeInteraction.awaitScrollAnimation(
         scroller: ScrollerPosition
     ): SemanticsNodeInteraction {
-        if (!scroller.holder.animatedFloat.isRunning) {
-            return this
-        }
         val latch = CountDownLatch(1)
         val handler = Handler(Looper.getMainLooper())
         handler.post(object : Runnable {
             override fun run() {
-                if (scroller.holder.animatedFloat.isRunning) {
+                if (scroller.isAnimating) {
                     handler.post(this)
                 } else {
                     latch.countDown()
                 }
             }
         })
-        latch.await()
+        assertWithMessage("Scroll didn't finish after 20 seconds")
+            .that(latch.await(20, TimeUnit.SECONDS)).isTrue()
         return this
-    }
-
-    // TODO(malkov): ALL below is copypaste from LayoutTest as this test in ui-foundation now
-
-    private fun findAndroidComposeView(): AndroidComposeView {
-        val contentViewGroup = activity.findViewById<ViewGroup>(android.R.id.content)
-        return findAndroidComposeView(contentViewGroup)!!
-    }
-
-    private fun findAndroidComposeView(parent: ViewGroup): AndroidComposeView? {
-        for (index in 0 until parent.childCount) {
-            val child = parent.getChildAt(index)
-            if (child is AndroidComposeView) {
-                return child
-            } else if (child is ViewGroup) {
-                val composeView = findAndroidComposeView(child)
-                if (composeView != null) {
-                    return composeView
-                }
-            }
-        }
-        return null
-    }
-
-    private fun waitForDraw(view: View) {
-        val viewDrawLatch = CountDownLatch(1)
-        val listener = object : ViewTreeObserver.OnDrawListener {
-            override fun onDraw() {
-                viewDrawLatch.countDown()
-            }
-        }
-        view.post(object : Runnable {
-            override fun run() {
-                view.viewTreeObserver.addOnDrawListener(listener)
-                view.invalidate()
-            }
-        })
-        assertTrue(viewDrawLatch.await(1, TimeUnit.SECONDS))
     }
 }

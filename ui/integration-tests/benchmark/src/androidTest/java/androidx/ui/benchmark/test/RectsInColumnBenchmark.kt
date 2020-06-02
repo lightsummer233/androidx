@@ -28,7 +28,7 @@ import androidx.ui.benchmark.toggleStateBenchmarkDraw
 import androidx.ui.benchmark.toggleStateBenchmarkLayout
 import androidx.ui.benchmark.toggleStateBenchmarkMeasure
 import androidx.ui.benchmark.toggleStateBenchmarkRecompose
-import androidx.ui.test.cases.RectsInColumnTestCase
+import androidx.ui.integration.test.foundation.RectsInColumnTestCase
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,7 +44,7 @@ class RectsInColumnBenchmark(private val numberOfRectangles: Int) {
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
-        fun initParameters(): Array<Any> = arrayOf(1, 10)
+        fun initParameters(): Array<Any> = arrayOf(10, 100)
     }
 
     @get:Rule

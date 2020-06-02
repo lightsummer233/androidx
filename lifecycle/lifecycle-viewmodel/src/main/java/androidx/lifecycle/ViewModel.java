@@ -30,7 +30,7 @@ import java.util.Map;
  * It also handles the communication of the Activity / Fragment with the rest of the application
  * (e.g. calling the business logic classes).
  * <p>
- * A ViewModel is always created in association with a scope (an fragment or an activity) and will
+ * A ViewModel is always created in association with a scope (a fragment or an activity) and will
  * be retained as long as the scope is alive. E.g. if it is an Activity, until it is
  * finished.
  * <p>
@@ -55,7 +55,7 @@ import java.util.Map;
  *         super.onCreate(savedInstanceState);
  *         setContentView(R.layout.user_activity_layout);
  *         final UserModel viewModel = new ViewModelProvider(this).get(UserModel.class);
- *         viewModel.getUser().observe(this, new Observer<User>() {
+ *         viewModel.getUser().observe(this, new Observer&lt;User&gt;() {
  *             {@literal @}Override
  *             public void onChanged(@Nullable User data) {
  *                 // update ui.

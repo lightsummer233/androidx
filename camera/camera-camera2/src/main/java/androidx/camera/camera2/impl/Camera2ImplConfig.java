@@ -24,22 +24,20 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
-import androidx.camera.core.Config;
 import androidx.camera.core.ExtendableBuilder;
-import androidx.camera.core.MutableConfig;
-import androidx.camera.core.MutableOptionsBundle;
-import androidx.camera.core.OptionsBundle;
+import androidx.camera.core.impl.Config;
+import androidx.camera.core.impl.MutableConfig;
+import androidx.camera.core.impl.MutableOptionsBundle;
+import androidx.camera.core.impl.OptionsBundle;
+import androidx.camera.core.impl.ReadableConfig;
 
 import java.util.HashSet;
 import java.util.Set;
 
 /**
  * Internal shared implementation details for camera 2 interop.
- *
- * @hide
  */
-@RestrictTo(Scope.LIBRARY_GROUP)
-public final class Camera2ImplConfig implements Config {
+public final class Camera2ImplConfig implements ReadableConfig {
 
     /** @hide */
     @RestrictTo(Scope.LIBRARY)
@@ -105,9 +103,7 @@ public final class Camera2ImplConfig implements Config {
      * @param <ValueT>       The type of the value.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
     public <ValueT> ValueT getCaptureRequestOption(
             @NonNull CaptureRequest.Key<ValueT> key, @Nullable ValueT valueIfMissing) {
@@ -132,7 +128,7 @@ public final class Camera2ImplConfig implements Config {
                 Camera2ImplConfig.CAPTURE_REQUEST_ID_STEM,
                 new OptionMatcher() {
                     @Override
-                    public boolean onOptionMatched(Option<?> option) {
+                    public boolean onOptionMatched(@NonNull Option<?> option) {
                         optionSet.add(option);
                         return true;
                     }
@@ -149,9 +145,7 @@ public final class Camera2ImplConfig implements Config {
      * @param valueIfMissing The value to return if this configuration option has not been set.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     public int getCaptureRequestTemplate(int valueIfMissing) {
         return mConfig.retrieveOption(TEMPLATE_TYPE_OPTION, valueIfMissing);
     }
@@ -162,9 +156,7 @@ public final class Camera2ImplConfig implements Config {
      * @param valueIfMissing The value to return if this configuration option has not been set.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
     public CameraDevice.StateCallback getDeviceStateCallback(
             @Nullable CameraDevice.StateCallback valueIfMissing) {
@@ -178,9 +170,7 @@ public final class Camera2ImplConfig implements Config {
      * @param valueIfMissing The value to return if this configuration option has not been set.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
     public CameraCaptureSession.StateCallback getSessionStateCallback(
             @Nullable CameraCaptureSession.StateCallback valueIfMissing) {
@@ -193,9 +183,7 @@ public final class Camera2ImplConfig implements Config {
      * @param valueIfMissing The value to return if this configuration option has not been set.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
     public CameraCaptureSession.CaptureCallback getSessionCaptureCallback(
             @Nullable CameraCaptureSession.CaptureCallback valueIfMissing) {
@@ -208,61 +196,18 @@ public final class Camera2ImplConfig implements Config {
      * @param valueIfMissing The value to return if this configuration option has not been set.
      * @return The stored value or <code>valueIfMissing</code> if the value does not exist in this
      * configuration.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
     public CameraEventCallbacks getCameraEventCallback(
             @Nullable CameraEventCallbacks valueIfMissing) {
         return mConfig.retrieveOption(CAMERA_EVENT_CALLBACK_OPTION, valueIfMissing);
     }
 
-    // Start of the default implementation of Config
-    // *********************************************************************************************
-
-    // Implementations of Config default methods
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    public boolean containsOption(@NonNull Option<?> id) {
-        return mConfig.containsOption(id);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @Nullable
-    public <ValueT> ValueT retrieveOption(@NonNull Option<ValueT> id) {
-        return mConfig.retrieveOption(id);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    @Nullable
-    public <ValueT> ValueT retrieveOption(@NonNull Option<ValueT> id,
-            @Nullable ValueT valueIfMissing) {
-        return mConfig.retrieveOption(id, valueIfMissing);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
-    public void findOptions(@NonNull String idStem, @NonNull OptionMatcher matcher) {
-        mConfig.findOptions(idStem, matcher);
-    }
-
-    /** @hide */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Override
     @NonNull
-    public Set<Option<?>> listOptions() {
-        return mConfig.listOptions();
+    @Override
+    public Config getConfig() {
+        return mConfig;
     }
-
-    // End of the default implementation of Config
-    // *********************************************************************************************
 
     /**
      * Builder for creating {@link Camera2ImplConfig} instance.
@@ -272,10 +217,7 @@ public final class Camera2ImplConfig implements Config {
      * {@link androidx.camera.camera2.interop.Camera2Interop.Extender} to add Camera2 options on
      * existing other {@link
      * ExtendableBuilder}.
-     *
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     public static final class Builder implements ExtendableBuilder<Camera2ImplConfig> {
 
         private final MutableOptionsBundle mMutableOptionsBundle = MutableOptionsBundle.create();
@@ -294,6 +236,20 @@ public final class Camera2ImplConfig implements Config {
                 @NonNull CaptureRequest.Key<ValueT> key, @NonNull ValueT value) {
             Option<Object> opt = Camera2ImplConfig.createCaptureRequestOption(key);
             mMutableOptionsBundle.insertOption(opt, value);
+            return this;
+        }
+
+        /**
+         * Inserts new capture request option with specific {@link CaptureRequest.Key} setting and
+         * {@link OptionPriority}.
+         */
+        @NonNull
+        public <ValueT> Camera2ImplConfig.Builder setCaptureRequestOptionWithPriority(
+                @NonNull CaptureRequest.Key<ValueT> key, @NonNull ValueT value,
+                @NonNull OptionPriority priority) {
+            Option<Object> opt =
+                    Camera2ImplConfig.createCaptureRequestOption(key);
+            mMutableOptionsBundle.insertOption(opt, priority, value);
             return this;
         }
 
@@ -324,9 +280,7 @@ public final class Camera2ImplConfig implements Config {
      * Extends a {@link ExtendableBuilder} to add Camera2 implementation options.
      *
      * @param <T> the type being built by the extendable builder.
-     * @hide
      */
-    @RestrictTo(Scope.LIBRARY_GROUP)
     public static final class Extender<T> {
 
         ExtendableBuilder<T> mBaseBuilder;
@@ -346,9 +300,7 @@ public final class Camera2ImplConfig implements Config {
          *
          * @param cameraEventCallbacks The CameraEventCallbacks.
          * @return The current Extender.
-         * @hide
          */
-        @RestrictTo(Scope.LIBRARY_GROUP)
         @NonNull
         public Extender<T> setCameraEventCallback(
                 @NonNull CameraEventCallbacks cameraEventCallbacks) {

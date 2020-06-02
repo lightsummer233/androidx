@@ -18,6 +18,7 @@ package androidx.camera.core;
 
 import androidx.annotation.GuardedBy;
 import androidx.annotation.NonNull;
+import androidx.camera.core.impl.ImageReaderProxy;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.Futures;
@@ -61,7 +62,7 @@ final class ImageAnalysisNonBlockingAnalyzer extends ImageAnalysisAbstractAnalyz
     }
 
     @Override
-    public void onImageAvailable(ImageReaderProxy imageReaderProxy) {
+    public void onImageAvailable(@NonNull ImageReaderProxy imageReaderProxy) {
         ImageProxy imageProxy = imageReaderProxy.acquireLatestImage();
         if (imageProxy == null) {
             return;
@@ -126,11 +127,12 @@ final class ImageAnalysisNonBlockingAnalyzer extends ImageAnalysisAbstractAnalyz
             return;
         }
 
-        postedImage = new CacheAnalyzingImageProxy(imageProxy, this);
-        mPostedImage.set(postedImage);
-        mPostedImageTimestamp.set(postedImage.getImageInfo().getTimestamp());
+        final CacheAnalyzingImageProxy newPostedImage = new CacheAnalyzingImageProxy(imageProxy,
+                this);
+        mPostedImage.set(newPostedImage);
+        mPostedImageTimestamp.set(newPostedImage.getImageInfo().getTimestamp());
 
-        ListenableFuture<Void> analyzeFuture = analyzeImage(postedImage);
+        ListenableFuture<Void> analyzeFuture = analyzeImage(newPostedImage);
 
         // Callback to close the image only after analysis complete regardless of success
         Futures.addCallback(analyzeFuture, new FutureCallback<Void>() {
@@ -142,7 +144,7 @@ final class ImageAnalysisNonBlockingAnalyzer extends ImageAnalysisAbstractAnalyz
             @Override
             public void onFailure(Throwable t) {
                 // Close the image if we didn't post it to user.
-                imageProxy.close();
+                newPostedImage.close();
             }
         }, CameraXExecutors.directExecutor());
     }

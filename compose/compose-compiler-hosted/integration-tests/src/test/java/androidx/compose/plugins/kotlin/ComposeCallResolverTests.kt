@@ -19,7 +19,6 @@ package androidx.compose.plugins.kotlin
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
@@ -108,7 +107,7 @@ class ComposeCallResolverTests : AbstractCodegenTest() {
             import androidx.compose.*
 
             @Composable
-            fun test(children: @Composable() () -> Unit) {
+            fun test(children: @Composable () -> Unit) {
                 <call>children()
             }
         """
@@ -118,13 +117,13 @@ class ComposeCallResolverTests : AbstractCodegenTest() {
         """
             import androidx.compose.*
 
-            @Composable fun <T> A(value: T, block: @Composable() (T) -> Unit) {
+            @Composable fun <T> A(value: T, block: @Composable (T) -> Unit) {
                 <call>block(value)
             }
 
             @Composable fun <T> B(
                 value: T,
-                block: @Composable() (@Composable() (T) -> Unit) -> Unit
+                block: @Composable (@Composable (T) -> Unit) -> Unit
             ) {
                 <call>block({ })
             }
@@ -141,7 +140,8 @@ class ComposeCallResolverTests : AbstractCodegenTest() {
         """
     )
 
-    fun testMethodInvocations() = assertInterceptions(
+    // TODO(chuckj): Replace with another nested function call.
+    fun xtestMethodInvocations() = assertInterceptions(
         """
             import androidx.compose.*
 
@@ -160,18 +160,14 @@ class ComposeCallResolverTests : AbstractCodegenTest() {
         """
             import androidx.compose.*
 
-            class TextSpanScope internal constructor(val composer: ViewComposition)
+            class TextSpanScope internal constructor(val composer: ViewComposer)
 
-            class Root : Component() {
-                fun update() = composer.compose()
-                lateinit var scope: TextSpanScope
-                lateinit var compositionContext: CompositionContext
-                lateinit var composable: @Composable() TextSpanScope.() -> Unit
-                @Suppress("PLUGIN_ERROR")
-                override fun compose() {
-                    with(scope) {
-                        <call>composable()
-                    }
+            @Composable fun Foo(
+                scope: TextSpanScope, 
+                composable: @Composable TextSpanScope.() -> Unit
+            ) {
+                with(scope) {
+                    <call>composable()
                 }
             }
         """
@@ -204,7 +200,7 @@ class ComposeCallResolverTests : AbstractCodegenTest() {
 
             @Composable
             inline fun PointerInputWrapper(
-                crossinline children: @Composable() () -> Unit
+                crossinline children: @Composable () -> Unit
             ) {
                 // Hide the internals of PointerInputNode
                 <emit>LinearLayout {

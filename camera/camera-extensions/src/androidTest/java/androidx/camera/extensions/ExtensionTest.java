@@ -25,7 +25,6 @@ import static junit.framework.TestCase.assertNotNull;
 
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -35,6 +34,7 @@ import android.Manifest;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.graphics.SurfaceTexture;
+import android.hardware.camera2.CameraCharacteristics;
 import android.os.Build;
 import android.util.Size;
 
@@ -47,10 +47,11 @@ import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.CameraXConfig;
 import androidx.camera.core.ImageCapture;
-import androidx.camera.core.ImageCaptureConfig;
+import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
-import androidx.camera.core.PreviewConfig;
+import androidx.camera.core.impl.ImageCaptureConfig;
+import androidx.camera.core.impl.PreviewConfig;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.extensions.ExtensionsManager.EffectMode;
 import androidx.camera.extensions.util.ExtensionsTestUtil;
@@ -73,7 +74,6 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.Collection;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeoutException;
 
 @LargeTest
 @RunWith(Parameterized.class)
@@ -102,16 +102,17 @@ public class ExtensionTest {
     }
 
     @Before
-    public void setUp() throws InterruptedException, TimeoutException, ExecutionException {
+    public void setUp() throws Exception {
         assumeTrue(CameraUtil.deviceHasCamera());
 
         Context context = ApplicationProvider.getApplicationContext();
-        CameraXConfig cameraXConfig = Camera2Config.defaultConfig(context);
-        CameraX.initialize(context, cameraXConfig);
+        CameraXConfig cameraXConfig = Camera2Config.defaultConfig();
+        CameraX.initialize(context, cameraXConfig).get();
 
         assumeTrue(CameraUtil.hasCameraWithLensFacing(mLensFacing));
         assumeTrue(ExtensionsTestUtil.initExtensions());
         assumeTrue(ExtensionsManager.isExtensionAvailable(mEffectMode, mLensFacing));
+        assumeTrue(isTargetDeviceAvailableForExtensions(mLensFacing));
 
         mLifecycleOwner = new FakeLifecycleOwner();
         mLifecycleOwner.startAndResume();
@@ -140,7 +141,7 @@ public class ExtensionTest {
         mInstrumentation.runOnMainSync(
                 () -> {
                     // To set the update listener and Preview will change to active state.
-                    preview.setPreviewSurfaceProvider(createSurfaceTextureProvider(
+                    preview.setSurfaceProvider(createSurfaceTextureProvider(
                             new SurfaceTextureProvider.SurfaceTextureCallback() {
                                 @Override
                                 public void onSurfaceTextureReady(
@@ -170,8 +171,7 @@ public class ExtensionTest {
         imageProxy.getValue().close(); // Close the image after verification.
 
         // Verify the take picture should not have any error happen.
-        verify(mockOnImageCapturedCallback, never()).onError(any(Integer.class), anyString(),
-                any(Throwable.class));
+        verify(mockOnImageCapturedCallback, never()).onError(any(ImageCaptureException.class));
     }
 
     @Test
@@ -197,5 +197,39 @@ public class ExtensionTest {
         assertNotNull(callback2);
         assertEquals(callback2.getAllItems().size(), 1);
         assertThat(callback2.getAllItems().get(0)).isInstanceOf(CameraEventCallback.class);
+    }
+
+    /**
+     * Returns whether the target camera device can support the test cases.
+     *
+     * <p>The test cases bind both ImageCapture and Preview. In the test lib implementation for
+     * HDR mode, both use cases will occupy YUV_420_888 format of stream. Therefore, the testing
+     * target devices need to be LIMITED hardware level at least to support two YUV_420_888
+     * streams at the same time.
+     *
+     * @return true if the testing target camera device is LIMITED hardware level at least.
+     * @throws IllegalArgumentException if unable to retrieve {@link CameraCharacteristics} for
+     *                                  given lens facing.
+     */
+    private boolean isTargetDeviceAvailableForExtensions(
+            @CameraSelector.LensFacing int lensFacing) {
+        boolean isAvailable = false;
+        CameraCharacteristics cameraCharacteristics = CameraUtil.getCameraCharacteristics(
+                lensFacing);
+
+        if (cameraCharacteristics != null) {
+            Integer keyValue = cameraCharacteristics.get(
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL);
+
+            if (keyValue != null) {
+                isAvailable =
+                        keyValue != CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY;
+            }
+        } else {
+            throw new IllegalArgumentException(
+                    "Unable to retrieve info for " + lensFacing + " camera.");
+        }
+
+        return isAvailable;
     }
 }

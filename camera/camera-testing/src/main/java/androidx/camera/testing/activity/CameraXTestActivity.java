@@ -30,7 +30,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.Preview;
@@ -57,7 +56,7 @@ public class CameraXTestActivity extends AppCompatActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTheme(R.style.Theme_AppCompat);
+        setTheme(androidx.appcompat.R.style.Theme_AppCompat);
         setContentView(R.layout.activity_camera_main);
     }
 
@@ -81,7 +80,7 @@ public class CameraXTestActivity extends AppCompatActivity {
         if (!CameraUtil.hasCameraWithLensFacing(mLensFacing)) {
             try {
                 mLensFacing = CameraX.getDefaultLensFacing();
-            } catch (CameraInfoUnavailableException e) {
+            } catch (IllegalStateException e) {
                 throw new IllegalArgumentException("Cannot find camera to use", e);
             }
         }
@@ -90,7 +89,7 @@ public class CameraXTestActivity extends AppCompatActivity {
                 .setTargetName("Preview")
                 .build();
         TextureView textureView = findViewById(R.id.textureView);
-        mPreview.setPreviewSurfaceProvider(createSurfaceTextureProvider(
+        mPreview.setSurfaceProvider(createSurfaceTextureProvider(
                 new SurfaceTextureProvider.SurfaceTextureCallback() {
                     @Override
                     public void onSurfaceTextureReady(@NonNull SurfaceTexture surfaceTexture,
@@ -117,7 +116,8 @@ public class CameraXTestActivity extends AppCompatActivity {
             return;
         }
 
-        mCameraId = CameraX.getCameraWithCameraSelector(cameraSelector);
+        mCameraId = CameraX.getCameraWithCameraSelector(
+                cameraSelector).getCameraInfoInternal().getCameraId();
 
         textureView.setSurfaceTextureListener(
                 new TextureView.SurfaceTextureListener() {
