@@ -16,12 +16,11 @@
 
 package androidx.ui.test
 
-import android.graphics.Bitmap
-import android.os.Build
 import android.util.DisplayMetrics
-import androidx.annotation.RequiresApi
+import androidx.activity.ComponentActivity
 import androidx.compose.Composable
-import androidx.ui.core.Density
+import androidx.compose.Recomposer
+import androidx.ui.unit.Density
 import androidx.ui.test.android.AndroidComposeTestRule
 import org.junit.rules.TestRule
 
@@ -37,7 +36,12 @@ interface ComposeTestRule : TestRule {
     /**
      * Current device screen's density.
      */
-    val density: Density get
+    val density: Density
+
+    /**
+     * A test rule that allows you to control the animation clock
+     */
+    val clockTestRule: AnimationClockTestRule
 
     /**
      * Sets the given composable as a content of the current screen.
@@ -47,51 +51,19 @@ interface ComposeTestRule : TestRule {
      *
      * @throws IllegalStateException if called more than once per test.
      */
-    fun setContent(composable: @Composable() () -> Unit)
+    fun setContent(composable: @Composable () -> Unit)
 
     /**
      * Takes the given content and prepares it for execution-controlled test via
      * [ComposeTestCaseSetup].
      */
-    fun forGivenContent(composable: @Composable() () -> Unit): ComposeTestCaseSetup
+    fun forGivenContent(composable: @Composable () -> Unit): ComposeTestCaseSetup
 
     /**
      * Takes the given test case and prepares it for execution-controlled test via
      * [ComposeTestCaseSetup].
      */
     fun forGivenTestCase(testCase: ComposeTestCase): ComposeTestCaseSetup
-
-    /**
-     * Runs the given action on the UI thread.
-     *
-     * This method is blocking until the action is complete.
-     */
-    fun runOnUiThread(action: () -> Unit)
-
-    /**
-     * Executes the given action in the same way as [runOnUiThread] but also makes sure Compose
-     * is idle before executing it. This is great place for doing your assertions on shared
-     * variables.
-     *
-     * This method is blocking until the action is complete.
-     */
-    fun runOnIdleCompose(action: () -> Unit)
-
-    /**
-     * Takes screenshot of the Activity's window after Compose UI gets idle.
-     *
-     * This function blocks until complete.
-     *
-     * Note that this does not capture the full device screen as it has access only to the test
-     * Activity's window surface. The test Activity is the one that hosts the initial composition
-     * created via [setContent]. If there are windows on top of the Activity's window these won't
-     * be included. It will also not include any other Activities started afterwards.
-     *
-     * You can also use [SemanticsNodeInteraction.captureToBitmap] to capture individual components.
-     * That one does not require any specific Activity.
-     */
-    @RequiresApi(Build.VERSION_CODES.O)
-    fun captureScreenOnIdle(): Bitmap
 
     // TODO(pavlis): Provide better abstraction for host side reusability
     val displayMetrics: DisplayMetrics get
@@ -112,7 +84,15 @@ interface ComposeTestCaseSetup {
 
 /**
  * Factory method to provide implementation of [ComposeTestRule].
+ *
+ * This method is useful for tests in compose libraries where no custom Activity is usually
+ * needed. For app tests or launching custom activities, see [AndroidComposeTestRule].
+ *
+ * For Android this will use the default Activity (android.app.Activity). You need to add a
+ * reference to this activity into the manifest file of the corresponding tests (usually in
+ * androidTest/AndroidManifest.xml).
  */
-fun createComposeRule(disableTransitions: Boolean = false): ComposeTestRule {
-    return AndroidComposeTestRule(disableTransitions)
-}
+fun createComposeRule(
+    recomposer: Recomposer? = null,
+    disableTransitions: Boolean = false
+): ComposeTestRule = AndroidComposeTestRule<ComponentActivity>(recomposer, disableTransitions)

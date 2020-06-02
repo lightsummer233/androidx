@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThat;
+import static org.junit.Assert.assertTrue;
 
 import androidx.core.graphics.Insets;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -39,9 +40,45 @@ public class WindowInsetsCompatTest {
     public void consumeDisplayCutout_returnsNonNullWindowInsets_pre28() {
         // There is no API create a WindowInsets instance, so we cannot test the 28 code path.
         if (SDK_INT < 28) {
-            WindowInsetsCompat insets = new WindowInsetsCompat(new Object());
+            WindowInsetsCompat insets = new WindowInsetsCompat.Builder().build();
             assertThat(insets.consumeDisplayCutout(), notNullValue());
         }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 21)
+    public void inset() {
+        final Insets sysWindow = Insets.of(12, 34, 35, 31);
+        final WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(sysWindow)
+                .build();
+
+        final Insets resultSysWindow = insets.inset(10, 10, 10, 10)
+                .getSystemWindowInsets();
+
+        assertEquals(sysWindow.left - 10, resultSysWindow.left);
+        assertEquals(sysWindow.top - 10, resultSysWindow.top);
+        assertEquals(sysWindow.right - 10, resultSysWindow.right);
+        assertEquals(sysWindow.bottom - 10, resultSysWindow.bottom);
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 21)
+    public void inset_largeValues() {
+        final Insets sysWindow = Insets.of(12, 34, 35, 31);
+        final WindowInsetsCompat insets = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(sysWindow)
+                .build();
+
+        // This time we inset with values larger than the inset values
+        final Insets resultSysWindow = insets.inset(100, 100, 100, 100)
+                .getSystemWindowInsets();
+
+        // And assert that we have 0 inset values
+        assertEquals(0, resultSysWindow.left);
+        assertEquals(0, resultSysWindow.top);
+        assertEquals(0, resultSysWindow.right);
+        assertEquals(0, resultSysWindow.bottom);
     }
 
     /**
@@ -98,5 +135,49 @@ public class WindowInsetsCompatTest {
                 .build();
 
         assertNotNull(result);
+    }
+
+    @Test
+    @SdkSuppress(maxSdkVersion = 19)
+    public void consumed_exists() {
+        assertNotNull(WindowInsetsCompat.CONSUMED);
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 20)
+    public void consumed_exists_api20() {
+        assertNotNull(WindowInsetsCompat.CONSUMED);
+        assertNotNull(WindowInsetsCompat.CONSUMED.toWindowInsets());
+        assertTrue(WindowInsetsCompat.CONSUMED.isConsumed());
+    }
+
+    @Test
+    public void test_equals() {
+        WindowInsetsCompat result = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(Insets.of(1, 2, 3, 4))
+                .setStableInsets(Insets.of(11, 12, 13, 14))
+                .build();
+
+        WindowInsetsCompat result2 = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(Insets.of(1, 2, 3, 4))
+                .setStableInsets(Insets.of(11, 12, 13, 14))
+                .build();
+
+        assertEquals(result, result2);
+    }
+
+    @Test
+    public void test_hashCode() {
+        WindowInsetsCompat result = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(Insets.of(1, 2, 3, 4))
+                .setStableInsets(Insets.of(11, 12, 13, 14))
+                .build();
+
+        WindowInsetsCompat result2 = new WindowInsetsCompat.Builder()
+                .setSystemWindowInsets(Insets.of(1, 2, 3, 4))
+                .setStableInsets(Insets.of(11, 12, 13, 14))
+                .build();
+
+        assertEquals(result.hashCode(), result2.hashCode());
     }
 }

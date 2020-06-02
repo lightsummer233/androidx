@@ -16,26 +16,29 @@
 
 package androidx.ui.layout
 
-import androidx.ui.core.Constraints
-import androidx.ui.core.IntPx
-import androidx.ui.core.IntPxSize
-import androidx.ui.core.Measurable
-import androidx.ui.core.Placeable
-import androidx.ui.core.looseMin
-import androidx.ui.core.max
 import androidx.compose.Composable
+import androidx.compose.Immutable
+import androidx.compose.Stable
 import androidx.ui.core.Alignment
-import androidx.ui.core.DensityScope
+import androidx.ui.core.Constraints
 import androidx.ui.core.Layout
-import androidx.ui.core.LayoutModifier
+import androidx.ui.core.Measurable
 import androidx.ui.core.Modifier
-import androidx.ui.core.isFinite
+import androidx.ui.core.ParentDataModifier
+import androidx.ui.core.Placeable
+import androidx.ui.unit.Density
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.ipx
+import androidx.ui.unit.isFinite
+import androidx.ui.unit.max
 
 /**
  * A composable that positions its children relative to its edges.
  * The component is useful for drawing children that overlap. The children will always be
  * drawn in the order they are specified in the body of the [Stack].
- * Use [LayoutGravity] options to define how to position a target component inside the [Stack] box.
+ * Use [StackScope.gravity] modifier to define the position of the target element inside the
+ * [Stack] box.
  *
  * Example usage:
  *
@@ -43,16 +46,17 @@ import androidx.ui.core.isFinite
  */
 @Composable
 fun Stack(
-    modifier: Modifier = Modifier.None,
-    children: @Composable() StackScope.() -> Unit
+    modifier: Modifier = Modifier,
+    children: @Composable StackScope.() -> Unit
 ) {
-    val stackChildren: @Composable() () -> Unit = { StackScope().children() }
+    val stackChildren: @Composable () -> Unit = { StackScope().children() }
 
-    Layout(stackChildren, modifier = modifier) { measurables, constraints ->
+    Layout(stackChildren, modifier = modifier) { measurables, constraints, layoutDirection ->
         val placeables = arrayOfNulls<Placeable>(measurables.size)
         // First measure aligned children to get the size of the layout.
+        val childConstraints = constraints.copy(minWidth = 0.ipx, minHeight = 0.ipx)
         (0 until measurables.size).filter { i -> !measurables[i].stretch }.forEach { i ->
-            placeables[i] = measurables[i].measure(constraints.looseMin())
+            placeables[i] = measurables[i].measure(childConstraints)
         }
         val (stackWidth, stackHeight) = with(placeables.filterNotNull()) {
             Pair(
@@ -82,9 +86,10 @@ fun Stack(
                     IntPxSize(
                         stackWidth - placeable.width,
                         stackHeight - placeable.height
-                    )
+                    ),
+                    layoutDirection
                 )
-                placeable.place(position.x, position.y)
+                placeable.placeAbsolute(position.x, position.y)
             }
         }
     }
@@ -94,96 +99,32 @@ fun Stack(
  * A StackScope provides a scope for the children of a [Stack].
  */
 @LayoutScopeMarker
-@Suppress("unused") // Note: Gravity object provides a scope only but is never used itself
+@Immutable
 class StackScope {
     /**
-     * A layout modifier within a [Stack] that makes the target component to occupy the whole
-     * space occupied by the [Stack]. Components using this layout modifier do not define the
-     * size of the [Stack] and are positioned within the stack after its size is calculated to
-     * wrap the non-stretch components.
+     * Pull the content element to a specific [Alignment] within the [Stack].
      */
-    val LayoutGravity.Stretch: LayoutModifier get() = StretchGravityModifier
+    @Stable
+    fun Modifier.gravity(align: Alignment) = this + StackGravityModifier(align)
 
     /**
-     * A layout modifier that defines that child should be positioned top-left inside the [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-    */
-    val LayoutGravity.TopLeft: LayoutModifier get() = TopLeftGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned top-center inside the [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
+     * Size the element to match the size of the [Stack] after all other content elements have
+     * been measured.
+     *
+     * The element using this modifier does not take part in defining the size of the [Stack].
+     * Instead, it matches the size of the [Stack] after all other children (not using
+     * matchParentSize() modifier) have been measured to obtain the [Stack]'s size.
+     * In contrast, a general-purpose [Modifier.fillMaxSize] modifier, which makes an element
+     * occupy all available space, will take part in defining the size of the [Stack]. Consequently,
+     * using it for an element inside a [Stack] will make the [Stack] itself always fill the
+     * available space.
      */
-    val LayoutGravity.TopCenter: LayoutModifier get() = TopCenterGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned top-right inside the [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.TopRight: LayoutModifier get() = TopRightGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned center-left inside the
-     * [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.CenterLeft: LayoutModifier get() = CenterLeftGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned in the center of the [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.Center: LayoutModifier get() = CenterGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned center-right inside the
-     * [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.CenterRight: LayoutModifier get() = CenterRightGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned bottom-left inside the
-     * [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.BottomLeft: LayoutModifier get() = BottomLeftGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned bottom-center inside the
-     * [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.BottomCenter: LayoutModifier get() = BottomCenterGravityModifier
-
-    /**
-     * A layout modifier that defines that child should be positioned bottom-right inside the
-     * [Stack].
-     * If the [Stack] wraps its content (by not being constrained to a min size by its own
-     * parent), a child with this gravity option will contribute to the size of the [Stack].
-     */
-    val LayoutGravity.BottomRight: LayoutModifier get() = BottomRightGravityModifier
+    @Stable
+    fun Modifier.matchParentSize() = this + StretchGravityModifier
 
     internal companion object {
-        val TopLeftGravityModifier: LayoutModifier = StackGravityModifier(Alignment.TopLeft)
-        val TopCenterGravityModifier: LayoutModifier = StackGravityModifier(Alignment.TopCenter)
-        val TopRightGravityModifier: LayoutModifier = StackGravityModifier(Alignment.TopRight)
-        val CenterLeftGravityModifier: LayoutModifier = StackGravityModifier(Alignment.CenterLeft)
-        val CenterGravityModifier: LayoutModifier = StackGravityModifier(Alignment.Center)
-        val CenterRightGravityModifier: LayoutModifier = StackGravityModifier(Alignment.CenterRight)
-        val BottomLeftGravityModifier: LayoutModifier = StackGravityModifier(Alignment.BottomLeft)
-        val BottomCenterGravityModifier: LayoutModifier =
-            StackGravityModifier(Alignment.BottomCenter)
-        val BottomRightGravityModifier: LayoutModifier = StackGravityModifier(Alignment.BottomRight)
-        val StretchGravityModifier: LayoutModifier =
+        @Stable
+        val StretchGravityModifier: ParentDataModifier =
             StackGravityModifier(Alignment.Center, true)
     }
 }
@@ -194,15 +135,15 @@ private data class StackChildData(
 )
 
 private val Measurable.stackChildData: StackChildData
-    get() = (parentData as? StackChildData) ?: StackChildData(Alignment.TopLeft)
+    get() = (parentData as? StackChildData) ?: StackChildData(Alignment.TopStart)
 private val Measurable.stretch: Boolean
     get() = stackChildData.stretch
 
 private data class StackGravityModifier(
     val alignment: Alignment,
     val stretch: Boolean = false
-) : LayoutModifier {
-    override fun DensityScope.modifyParentData(parentData: Any?): StackChildData {
+) : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): StackChildData {
         return ((parentData as? StackChildData) ?: StackChildData(alignment, stretch))
     }
 }

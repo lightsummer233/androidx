@@ -34,12 +34,15 @@ const val ANTLR = "org.antlr:antlr4:4.7.1"
 const val APACHE_COMMONS_CODEC = "commons-codec:commons-codec:1.10"
 const val CHECKER_FRAMEWORK = "org.checkerframework:checker-qual:2.5.3"
 const val CONSTRAINT_LAYOUT = "androidx.constraintlayout:constraintlayout:1.1.0@aar"
-const val CONSTRAINT_LAYOUT_SOLVER = "androidx.constraintlayout:constraintlayout-solver:2.0.0-beta3"
+const val CONSTRAINT_LAYOUT_CORE = "androidx.constraintlayout:constraintlayout-core:1.0.0-alpha1"
+const val DAGGER = "com.google.dagger:dagger:2.28"
+const val DAGGER_COMPILER = "com.google.dagger:dagger-compiler:2.28"
 const val DEXMAKER_MOCKITO = "com.linkedin.dexmaker:dexmaker-mockito:2.25.0"
-const val ESPRESSO_CONTRIB = "androidx.test.espresso:espresso-contrib:3.1.0"
-const val ESPRESSO_CORE = "androidx.test.espresso:espresso-core:3.1.0"
-const val ESPRESSO_IDLING_RESOURCE = "androidx.test.espresso:espresso-idling-resource:3.1.0"
-const val ESPRESSO_WEB = "androidx.test.espresso:espresso-web:3.1.0"
+const val ESPRESSO_CONTRIB = "androidx.test.espresso:espresso-contrib:3.2.0"
+const val ESPRESSO_CORE = "androidx.test.espresso:espresso-core:3.2.0"
+const val ESPRESSO_INTENTS = "androidx.test.espresso:espresso-intents:3.2.0"
+const val ESPRESSO_IDLING_RESOURCE = "androidx.test.espresso:espresso-idling-resource:3.2.0"
+const val ESPRESSO_WEB = "androidx.test.espresso:espresso-web:3.2.0"
 const val FINDBUGS = "com.google.code.findbugs:jsr305:3.0.2"
 const val GCM_NETWORK_MANAGER = "com.google.android.gms:play-services-gcm:17.0.0"
 const val GOOGLE_COMPILE_TESTING = "com.google.testing.compile:compile-testing:0.18"
@@ -51,8 +54,12 @@ const val GUAVA_ANDROID = "com.google.guava:guava:$GUAVA_ANDROID_VERSION"
 const val GUAVA_LISTENABLE_FUTURE = "com.google.guava:listenablefuture:1.0"
 const val GRADLE_INCAP_HELPER = "net.ltgt.gradle.incap:incap:0.2"
 const val GRADLE_INCAP_HELPER_PROCESSOR = "net.ltgt.gradle.incap:incap-processor:0.2"
+const val HILT_ANDROID = "com.google.dagger:hilt-android:2.28-alpha"
+const val HILT_ANDROID_COMPILER = "com.google.dagger:hilt-android-compiler:2.28-alpha"
+const val HILT_ANDROID_TESTING = "com.google.dagger:hilt-android-testing:2.28-alpha"
+const val HILT_ANDROID_GRADLE_PLUGIN = "com.google.dagger:hilt-android-gradle-plugin:2.28-alpha"
 const val INTELLIJ_ANNOTATIONS = "com.intellij:annotations:12.0"
-const val JAVAPOET = "com.squareup:javapoet:1.8.0"
+const val JAVAPOET = "com.squareup:javapoet:1.12.1"
 const val JSR250 = "javax.annotation:javax.annotation-api:1.2"
 const val JUNIT = "junit:junit:4.12"
 const val KOTLINPOET = "com.squareup:kotlinpoet:1.4.0"
@@ -61,36 +68,35 @@ const val KOTLIN_GRADLE_PLUGIN = "org.jetbrains.kotlin:kotlin-gradle-plugin:1.3.
 const val KOTLIN_METADATA = "me.eugeniomarletti.kotlin.metadata:kotlin-metadata:1.4.0"
 const val KOTLIN_METADATA_JVM = "org.jetbrains.kotlinx:kotlinx-metadata-jvm:0.1.0"
 
-private const val KOTLIN_COROUTINES_VERSION = "1.3.0"
-const val KOTLIN_COROUTINES_ANDROID =
-    "org.jetbrains.kotlinx:kotlinx-coroutines-android:$KOTLIN_COROUTINES_VERSION"
-const val KOTLIN_COROUTINES_CORE =
-    "org.jetbrains.kotlinx:kotlinx-coroutines-core:$KOTLIN_COROUTINES_VERSION"
-const val KOTLIN_COROUTINES_GUAVA =
-    "org.jetbrains.kotlinx:kotlinx-coroutines-guava:$KOTLIN_COROUTINES_VERSION"
-const val KOTLIN_COROUTINES_TEST =
-    "org.jetbrains.kotlinx:kotlinx-coroutines-test:$KOTLIN_COROUTINES_VERSION"
-const val KOTLIN_COROUTINES_RX2 =
-    "org.jetbrains.kotlinx:kotlinx-coroutines-rx2:$KOTLIN_COROUTINES_VERSION"
-
+const val LEAKCANARY = "com.squareup.leakcanary:leakcanary-android:2.2"
 const val LEAKCANARY_INSTRUMENTATION =
-    "com.squareup.leakcanary:leakcanary-android-instrumentation:1.6.2"
+    "com.squareup.leakcanary:leakcanary-android-instrumentation:2.2"
 const val MATERIAL = "com.google.android.material:material:1.0.0"
 const val MOCKITO_CORE = "org.mockito:mockito-core:2.25.0"
 const val MOCKITO_KOTLIN = "com.nhaarman.mockitokotlin2:mockito-kotlin:2.1.0"
 const val MULTIDEX = "androidx.multidex:multidex:2.0.0"
 const val NULLAWAY = "com.uber.nullaway:nullaway:0.3.7"
-const val OKHTTP_MOCKWEBSERVER = "com.squareup.okhttp3:mockwebserver:3.11.0"
+const val PLAY_CORE = "com.google.android.play:core:1.7.2"
 const val REACTIVE_STREAMS = "org.reactivestreams:reactive-streams:1.0.0"
 const val RX_JAVA = "io.reactivex.rxjava2:rxjava:2.2.9"
-const val TRUTH = "com.google.truth:truth:1.0"
+const val RX_JAVA3 = "io.reactivex.rxjava3:rxjava:3.0.0"
+const val TRUTH = "com.google.truth:truth:1.0.1"
 const val XERIAL = "org.xerial:sqlite-jdbc:3.25.2"
 const val XPP3 = "xpp3:xpp3:1.1.4c"
 const val XMLPULL = "xmlpull:xmlpull:1.1.3.1"
 
-const val ROBOLECTRIC = "org.robolectric:robolectric:4.3"
+const val RETROFIT = "com.squareup.retrofit2:retrofit:2.7.2"
+const val OKHTTP_MOCKWEBSERVER = "com.squareup.okhttp3:mockwebserver:3.14.7"
+const val SQLDELIGHT_ANDROID = "com.squareup.sqldelight:android-driver:1.3.0"
+const val SQLDELIGHT_COROUTINES_EXT = "com.squareup.sqldelight:coroutines-extensions:1.3.0"
+
+const val ROBOLECTRIC = "org.robolectric:robolectric:4.3.1"
+
+const val SHADOW_PLUGIN = "com.github.jengelman.gradle.plugins:shadow:5.2.0"
 
 const val PROTOBUF = "com.google.protobuf:protobuf-java:3.4.0"
+const val PROTOBUF_COMPILER = "com.google.protobuf:protoc:3.10.0"
+const val PROTOBUF_LITE = "com.google.protobuf:protobuf-javalite:3.10.0"
 
 const val FLOGGER = "com.google.flogger:flogger:0.4"
 const val FLOGGER_SYSTEM_BACKEND = "com.google.flogger:flogger-system-backend:0.4"
@@ -113,6 +119,23 @@ val KOTLIN_TEST_ANNOTATIONS_COMMON get() =
 val KOTLIN_TEST_JUNIT get() = "org.jetbrains.kotlin:kotlin-test-junit:$kotlinVersion"
 val KOTLIN_TEST_JS get() = "org.jetbrains.kotlin:kotlin-test-js:$kotlinVersion"
 val KOTLIN_REFLECT get() = "org.jetbrains.kotlin:kotlin-reflect:$kotlinVersion"
+
+internal lateinit var kotlinCoroutinesVersion: String
+
+val KOTLIN_COROUTINES_ANDROID
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-android:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_SWING
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-swing:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_CORE
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-core:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_CORE_COMMON
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-core-common:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_GUAVA
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-guava:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_TEST
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-test:$kotlinCoroutinesVersion"
+val KOTLIN_COROUTINES_RX2
+    get() = "org.jetbrains.kotlinx:kotlinx-coroutines-rx2:$kotlinCoroutinesVersion"
 
 internal lateinit var agpVersion: String
 

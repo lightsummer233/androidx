@@ -16,8 +16,8 @@
 
 package androidx.build.metalava
 
+import androidx.build.checkapi.ApiBaselinesLocation
 import androidx.build.checkapi.ApiLocation
-import androidx.build.checkapi.ApiViolationBaselines
 import androidx.build.java.JavaCompileInputs
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
@@ -38,10 +38,10 @@ abstract class GenerateApiTask @Inject constructor(
     abstract val apiLocation: Property<ApiLocation>
 
     @get:Input
-    abstract val baselines: Property<ApiViolationBaselines>
+    abstract val baselines: Property<ApiBaselinesLocation>
 
     @get:Input
-    var generateRestrictedAPIs = false
+    var generateRestrictToLibraryGroupAPIs = true
 
     @Optional
     @InputFile
@@ -56,7 +56,7 @@ abstract class GenerateApiTask @Inject constructor(
         return listOfNotNull(
             prop.publicApiFile,
             prop.experimentalApiFile,
-            if (generateRestrictedAPIs) prop.restrictedApiFile else null
+            prop.restrictedApiFile
         )
     }
 
@@ -74,8 +74,9 @@ abstract class GenerateApiTask @Inject constructor(
             inputs,
             apiLocation.get(),
             ApiLintMode.CheckBaseline(baselines.get().apiLintFile),
-            generateRestrictedAPIs,
-            workerExecutor
+            generateRestrictToLibraryGroupAPIs,
+            workerExecutor,
+            manifestPath.orNull?.asFile?.absolutePath
         )
     }
 }

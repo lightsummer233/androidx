@@ -21,19 +21,18 @@ import android.util.Size;
 import androidx.annotation.NonNull;
 import androidx.camera.testing.fakes.FakeUseCase;
 
-import java.util.Map;
-
 /**
  * A second fake {@link UseCase}.
  *
  * <p>This is used to complement the {@link FakeUseCase} for testing instances where a use case of
  * different type is created.
  */
-class FakeOtherUseCase extends UseCase {
+
+public class FakeOtherUseCase extends UseCase {
     private volatile boolean mIsCleared = false;
 
     /** Creates a new instance of a {@link FakeOtherUseCase} with a given configuration. */
-    FakeOtherUseCase(FakeOtherUseCaseConfig config) {
+    public FakeOtherUseCase(FakeOtherUseCaseConfig config) {
         super(config);
     }
 
@@ -50,9 +49,8 @@ class FakeOtherUseCase extends UseCase {
 
     @Override
     @NonNull
-    protected Map<String, Size> onSuggestedResolutionUpdated(
-            @NonNull Map<String, Size> suggestedResolutionMap) {
-        return suggestedResolutionMap;
+    protected Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution) {
+        return suggestedResolution;
     }
 
     /** Returns true if {@link #clear()} has been called previously. */

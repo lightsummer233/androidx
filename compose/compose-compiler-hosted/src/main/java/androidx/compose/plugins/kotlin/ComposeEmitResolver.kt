@@ -159,7 +159,6 @@ class ComposeEmitResolver(
     fun resolveCandidates(
         call: Call,
         candidates: Collection<FunctionDescriptor>,
-        getComposerCall: ResolvedCall<*>,
         name: Name,
         resolutionContext: ResolutionContext<*>
     ): List<ComposableEmitDescriptor> {
@@ -230,7 +229,6 @@ class ComposeEmitResolver(
         val result = resolveChild(
             openTagExpr,
             candidates,
-            getComposerCall,
             name,
             makeCall(
                 callElement = call.callElement,
@@ -249,7 +247,6 @@ class ComposeEmitResolver(
     private fun resolveChild(
         expression: KtExpression,
         candidates: Collection<FunctionDescriptor>,
-        getComposerCall: ResolvedCall<*>,
         name: Name,
         call: Call,
         attributes: Map<String, AttributeInfo>,
@@ -398,9 +395,9 @@ class ComposeEmitResolver(
                 validations = setterValidations,
                 pivotals = pivotals,
                 ctorParams = resolvedCall.buildParamsFromAttributes(attributes),
-                composerCall = getComposerCall,
                 emitCall = emitCall,
-                name = name
+                name = name,
+                composerMetadata = composer
             )
         }
     }
@@ -415,11 +412,7 @@ class ComposeEmitResolver(
         val result = mutableListOf<String>()
 
         if (returnType == null || returnType.isUnit()) {
-            return callParamInfos
-                .filter { it.descriptor.hasPivotalAnnotation() }
-                .map {
-                    it.attribute.name
-                }
+            return emptyList()
         }
 
         val validationSet = validations.map { it.name }.toSet()
@@ -438,10 +431,6 @@ class ComposeEmitResolver(
             val name = assignment.name
             val descriptor = assignment.descriptor
 
-            if (descriptor.hasPivotalAnnotation()) {
-                result.add(name)
-                continue
-            }
             if (descriptor is PropertyDescriptor &&
                 attrsUsedInCall.contains(name) && !descriptor.isVar) {
                 result.add(name)
@@ -600,7 +589,6 @@ class ComposeEmitResolver(
                     it.isLateInit && it.visibility.isVisibleOutside() &&
                             !Visibilities.isPrivate(it.visibility)
                 }
-                .filter { !it.hasHiddenAttributeAnnotation() }
 
             requiredAttributes
                 .filter { !consumedAttributes.contains(it.name.asString()) }

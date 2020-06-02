@@ -16,32 +16,29 @@
 
 package androidx.compose.plugins.kotlin
 
+import org.junit.Ignore
+
 class KtxTransformationTest : AbstractCodegenTest() {
 
-    fun testObserveLowering() = testCompile(
+    fun testObserveLowering() = ensureSetup { testCompile(
         """
             import android.widget.Button
             import androidx.compose.*
             import androidx.ui.androidview.adapters.setOnClick
 
-            @Model
-            class FancyButtonData() {
-                var x = 0
-            }
-
             @Composable
             fun SimpleComposable() {
-                FancyButton(state=FancyButtonData())
+                FancyButton(state=mutableStateOf(0))
             }
 
             @Composable
-            fun FancyButton(state: FancyButtonData) {
-               Button(text=("Clicked "+state.x+" times"), onClick={state.x++}, id=42)
+            fun FancyButton(state: MutableState<Int>) {
+               Button(text=("Clicked "+state.value+" times"), onClick={state.value++}, id=42)
             }
         """
-    )
+    ) }
 
-    fun testEmptyComposeFunction() = testCompile(
+    fun testEmptyComposeFunction() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -50,9 +47,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             operator fun invoke() {}
         }
         """
-    )
+    ) }
 
-    fun testSingleViewCompose() = testCompile(
+    fun testSingleViewCompose() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.*
@@ -64,9 +61,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testMultipleRootViewCompose() = testCompile(
+    fun testMultipleRootViewCompose() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.*
@@ -80,9 +77,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testNestedViewCompose() = testCompile(
+    fun testNestedViewCompose() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.*
@@ -100,9 +97,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testSingleComposite() = testCompile(
+    fun testSingleComposite() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -116,9 +113,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testMultipleRootComposite() = testCompile(
+    fun testMultipleRootComposite() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -134,9 +131,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testViewAndComposites() = testCompile(
+    fun testViewAndComposites() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.*
@@ -153,9 +150,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testForEach() = testCompile(
+    fun testForEach() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -171,9 +168,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testForLoop() = testCompile(
+    fun testForLoop() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -189,9 +186,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testEarlyReturns() = testCompile(
+    fun testEarlyReturns() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -208,9 +205,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testConditionalRendering() = testCompile(
+    fun testConditionalRendering() = ensureSetup { testCompile(
         """
          import androidx.compose.*
 
@@ -232,30 +229,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testFunctionInstanceZeroArgs() = testCompile(
-        """
-        import androidx.compose.*
-
-        @Composable
-        fun Bar() {}
-
-        class Foo {
-            @Composable
-            operator fun invoke() {
-                val foo = object: Function0<Unit> {
-                    override fun invoke() {
-                        Bar()
-                    }
-                }
-                foo()
-            }
-        }
-        """
-    )
-
-    fun testExtensionFunctions() = testCompile(
+    fun testExtensionFunctions() = ensureSetup { testCompile(
         """
 
         import androidx.compose.*
@@ -270,15 +246,15 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testChildrenWithTypedParameters() = testCompile(
+    fun testChildrenWithTypedParameters() = ensureSetup { testCompile(
         """
         import android.widget.*
         import androidx.compose.*
 
         @Composable fun HelperComponent(
-            children: @Composable() (title: String, rating: Int) -> Unit
+            children: @Composable (title: String, rating: Int) -> Unit
         ) {
             children("Hello World!", 5)
             children("Kompose is awesome!", 5)
@@ -295,14 +271,14 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testChildrenCaptureVariables() = testCompile(
+    fun testChildrenCaptureVariables() = ensureSetup { testCompile(
         """
         import android.widget.*
         import androidx.compose.*
 
-        @Composable fun HelperComponent(children: @Composable() () -> Unit) {
+        @Composable fun HelperComponent(children: @Composable () -> Unit) {
         }
 
         class MainComponent {
@@ -316,18 +292,18 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testChildrenDeepCaptureVariables() = testCompile(
+    fun testChildrenDeepCaptureVariables() = ensureSetup { testCompile(
         """
         import android.widget.*
         import androidx.compose.*
 
-        @Composable fun A(children: @Composable() () -> Unit) {
+        @Composable fun A(children: @Composable () -> Unit) {
             children()
         }
 
-        @Composable fun B(children: @Composable() () -> Unit) {
+        @Composable fun B(children: @Composable () -> Unit) {
             children()
         }
 
@@ -344,18 +320,19 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testChildrenDeepCaptureVariablesWithParameters() = testCompile(
+    fun testChildrenDeepCaptureVariablesWithParameters() = ensureSetup {
+        testCompile(
         """
         import android.widget.*
         import androidx.compose.*
 
-        @Composable fun A(children: @Composable() (x: String) -> Unit) {
+        @Composable fun A(children: @Composable (x: String) -> Unit) {
             children("")
         }
 
-        @Composable fun B(children: @Composable() (y: String) -> Unit) {
+        @Composable fun B(children: @Composable (y: String) -> Unit) {
             children("")
         }
 
@@ -372,9 +349,10 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+        )
+    }
 
-    fun testChildrenOfNativeView() = testCompile(
+    fun testChildrenOfNativeView() = ensureSetup { testCompile(
         """
         import android.widget.*
         import androidx.compose.*
@@ -389,14 +367,14 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testIrSpecial() = testCompile(
+    fun testIrSpecial() = ensureSetup { testCompile(
         """
         import android.widget.*
         import androidx.compose.*
 
-        @Composable fun HelperComponent(children: @Composable() () -> Unit) {}
+        @Composable fun HelperComponent(children: @Composable () -> Unit) {}
 
         class MainComponent {
             @Composable
@@ -411,9 +389,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testGenericsInnerClass() = testCompile(
+    fun testGenericsInnerClass() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -422,6 +400,7 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
 
+        @Composable
         fun doStuff() {
             val a = A(123)
 
@@ -429,9 +408,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             a.Getter(x=456)
         }
         """
-    )
+    ) }
 
-    fun testXGenericConstructorParams() = testCompile(
+    fun testXGenericConstructorParams() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -456,9 +435,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             )
         }
         """
-    )
+    ) }
 
-    fun testSimpleNoArgsComponent() = testCompile(
+    fun testSimpleNoArgsComponent() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -470,9 +449,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             Simple()
         }
         """
-    )
+    ) }
 
-    fun testDotQualifiedObjectToClass() = testCompile(
+    fun testDotQualifiedObjectToClass() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -486,9 +465,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             Obj.B()
         }
         """
-    )
+    ) }
 
-    fun testPackageQualifiedTags() = testCompile(
+    fun testPackageQualifiedTags() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -497,23 +476,24 @@ class KtxTransformationTest : AbstractCodegenTest() {
             android.widget.TextView(text="bar")
         }
         """
-    )
+    ) }
 
-    fun testLocalLambda() = testCompile(
+    fun testLocalLambda() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
         @Composable
         fun Simple() {}
 
+        @Composable
         fun run() {
             val foo = @Composable { Simple() }
             foo()
         }
         """
-    )
+    ) }
 
-    fun testPropertyLambda() = testCompile(
+    fun testPropertyLambda() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -524,22 +504,22 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testLambdaWithArgs() = testCompile(
+    fun testLambdaWithArgs() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
-        class Test(var children: @Composable() (x: Int) -> Unit) {
+        class Test(var children: @Composable (x: Int) -> Unit) {
             @Composable
             operator fun invoke() {
                 children(x=123)
             }
         }
         """
-    )
+    ) }
 
-    fun testLocalMethod() = testCompile(
+    fun testLocalMethod() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -552,32 +532,17 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testSimpleLambdaChildren() = testCompile(
+    fun testSimpleLambdaChildren() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.*
         import android.content.*
 
-        @Composable fun Example(children: @Composable() () -> Unit) {
+        @Composable fun Example(children: @Composable () -> Unit) {
 
         }
-
-        fun run(text: String) {
-            Example {
-                println("hello ${"$"}text")
-            }
-        }
-        """
-    )
-
-    fun testFunctionComponentsWithChildrenSimple() = testCompile(
-        """
-        import androidx.compose.*
-
-        @Composable
-        fun Example(children: @Composable() () -> Unit) {}
 
         @Composable
         fun run(text: String) {
@@ -586,14 +551,30 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testFunctionComponentWithChildrenOneArg() = testCompile(
+    fun testFunctionComponentsWithChildrenSimple() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
         @Composable
-        fun Example(children: @Composable() (String) -> Unit) {}
+        fun Example(children: @Composable () -> Unit) {}
+
+        @Composable
+        fun run(text: String) {
+            Example {
+                println("hello ${"$"}text")
+            }
+        }
+        """
+    ) }
+
+    fun testFunctionComponentWithChildrenOneArg() = ensureSetup { testCompile(
+        """
+        import androidx.compose.*
+
+        @Composable
+        fun Example(children: @Composable (String) -> Unit) {}
 
         @Composable
         fun run(text: String) {
@@ -602,13 +583,14 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testKtxLambdaInForLoop() = testCompile(
+    fun testKtxLambdaInForLoop() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.TextView
 
+        @Composable
         fun foo() {
             val lambda = @Composable {  }
             for(x in 1..5) {
@@ -617,9 +599,9 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testKtxLambdaInIfElse() = testCompile(
+    fun testKtxLambdaInIfElse() = ensureSetup { testCompile(
         """
         import androidx.compose.*
         import android.widget.TextView
@@ -636,68 +618,19 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+    ) }
 
-    fun testMultiplePivotalAttributesOdd() = testCompile(
-        """
-        import androidx.compose.*
-
-        @Composable fun Foo(
-            @Pivotal a: Int,
-            @Pivotal b: Int,
-            @Pivotal c: Int,
-            @Pivotal d: Int,
-            @Pivotal e: Int
-        ) {
-
-        }
-
-        class Bar {
-            @Composable
-            operator fun invoke() {
-                Foo(
-                    a=1,
-                    b=2,
-                    c=3,
-                    d=4,
-                    e=5
-                )
-            }
-        }
-        """
-    )
-
-    fun testSinglePivotalAttribute() = testCompile(
-        """
-        import androidx.compose.*
-
-        @Composable fun Foo(
-            @Pivotal a: Int
-        ) {
-
-        }
-
-        class Bar {
-            @Composable
-            operator fun invoke() {
-                Foo(
-                    a=1
-                )
-            }
-        }
-        """
-    )
-
-    fun testKtxVariableTagsProperlyCapturedAcrossKtxLambdas() = testCompile(
+    fun testKtxVariableTagsProperlyCapturedAcrossKtxLambdas() = ensureSetup {
+        testCompile(
         """
         import androidx.compose.*
         import androidx.ui.androidview.adapters.*
 
-        @Composable fun Foo(children: @Composable() (sub: @Composable() () -> Unit) -> Unit) {
+        @Composable fun Foo(children: @Composable (sub: @Composable () -> Unit) -> Unit) {
 
         }
 
-        @Composable fun Boo(children: @Composable() () -> Unit) {
+        @Composable fun Boo(children: @Composable () -> Unit) {
 
         }
 
@@ -712,11 +645,11 @@ class KtxTransformationTest : AbstractCodegenTest() {
             }
         }
         """
-    )
+        )
+    }
 
-    fun testKtxEmittable() = testCompile(
+    fun testKtxEmittable() = ensureSetup { testCompileEmittable(
         """
-        import androidx.compose.*
 
         open class MockEmittable: Emittable {
           override fun emitInsertAt(index: Int, instance: Emittable) {}
@@ -729,43 +662,39 @@ class KtxTransformationTest : AbstractCodegenTest() {
         }
 
         class Comp {
-          @Composable
-            operator fun invoke() {
-            MyEmittable(a=2)
-          }
-        }
-        """
-    )
-
-    fun testKtxCompoundEmittable() = testCompile(
-        """
-        import androidx.compose.*
-
-        open class MockEmittable: Emittable {
-          override fun emitInsertAt(index: Int, instance: Emittable) {}
-          override fun emitRemoveAt(index: Int, count: Int) {}
-          override fun emitMove(from: Int, to: Int, count: Int) {}
-        }
-
-        class MyEmittable: MockEmittable() {
-          var a: Int = 1
-        }
-
-        class Comp {
-          @Composable
-            operator fun invoke() {
-            MyEmittable(a=1) {
-              MyEmittable(a=2)
-              MyEmittable(a=3)
-              MyEmittable(a=4)
-              MyEmittable(a=5)
+            @Composable
+            fun Example() {
+                MyEmittable(a=2)
             }
-          }
         }
         """
-    )
+    ) }
 
-    fun testInvocableObject() = testCompile(
+    @Ignore("b/150394471")
+    fun xtestKtxCompoundEmittable() = ensureSetup { testCompileEmittable(
+        """
+        open class MockEmittable: Emittable {
+          override fun emitInsertAt(index: Int, instance: Emittable) {}
+          override fun emitRemoveAt(index: Int, count: Int) {}
+          override fun emitMove(from: Int, to: Int, count: Int) {}
+        }
+
+        class MyEmittable: MockEmittable() {
+          var a: Int = 1
+        }
+
+        @Composable fun Test() {
+            MyEmittable(a=1) {
+                MyEmittable(a=2)
+                MyEmittable(a=3)
+                MyEmittable(a=4)
+                MyEmittable(a=5)
+            }
+        }
+        """
+    ) }
+
+    fun testInvocableObject() = ensureSetup { testCompile(
         """
         import androidx.compose.*
 
@@ -779,5 +708,5 @@ class KtxTransformationTest : AbstractCodegenTest() {
             foo()
         }
         """
-    )
+    ) }
 }

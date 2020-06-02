@@ -98,8 +98,8 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*;
             import android.widget.TextView;
 
-            val myLambda1 = @Composable() { TextView(text="Hello World!") }
-            val myLambda2: @Composable() ()->Unit = { TextView(text="Hello World!") }
+            val myLambda1 = @Composable { TextView(text="Hello World!") }
+            val myLambda2: @Composable ()->Unit = { TextView(text="Hello World!") }
         """)
     }
 
@@ -160,7 +160,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*;
             import android.widget.TextView;
 
-            fun foo(children: @Composable() ()->Unit) {
+            fun foo(children: @Composable ()->Unit) {
                 <!SVC_INVOCATION!>children<!>()
             }
         """)
@@ -172,7 +172,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import android.widget.TextView;
 
             fun foo() {
-                val bar: @Composable() ()->Unit = @Composable {
+                val bar: @Composable ()->Unit = @Composable {
                     TextView()
                 }
                 <!SVC_INVOCATION!>bar<!>()
@@ -220,7 +220,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
         check("""
             import androidx.compose.*;
 
-            val adHoc = <!WRONG_ANNOTATION_TARGET!>@Composable()<!> object {
+            val adHoc = <!WRONG_ANNOTATION_TARGET!>@Composable<!> object {
                 var x: Int = 0
                 var y: Int = 0
             }
@@ -231,7 +231,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
 
             open class Noise() {}
 
-            val adHoc = <!WRONG_ANNOTATION_TARGET!>@Composable()<!> object : Noise() {
+            val adHoc = <!WRONG_ANNOTATION_TARGET!>@Composable<!> object : Noise() {
                 var x: Int = 0
                 var y: Int = 0
             }
@@ -326,10 +326,10 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*;
             import android.widget.TextView;
 
-            fun foo() {
+            fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>foo<!>() {
                 val myList = listOf(1,2,3,4,5)
                 myList.forEach @Composable { value: Int -> 
-                    <!NONE_APPLICABLE!>TextView<!>(text=value.toString())
+                    <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>TextView<!>(text=value.toString())
                     System.out.println(value) 
                 }
             }
@@ -339,11 +339,12 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
     fun testComposableReporting024() {
         check("""
             import androidx.compose.*;
+            import androidx.ui.core.setViewContent
             import android.widget.TextView;
             import android.widget.LinearLayout;
 
             fun foo(ll: LinearLayout) {
-                ll.setViewContent({ TextView(text="Hello World!") })
+                ll.setViewContent { TextView(text="Hello World!") }
             }
         """)
     }
@@ -397,7 +398,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*;
             import android.widget.TextView;
 
-            fun foo(v: @Composable() ()->Unit) {
+            fun foo(v: @Composable ()->Unit) {
                 val myVariable: ()->Unit = v
                 myVariable()
             }
@@ -406,7 +407,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*;
             import android.widget.TextView;
 
-            fun foo(v: @Composable() ()->Unit) {
+            fun foo(v: @Composable ()->Unit) {
                 val myVariable: ()->Unit = <!TYPE_MISMATCH!>v<!>
                 myVariable()
             }
@@ -420,7 +421,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
 
             @Composable
             fun foo() {
-                val myVariable: @Composable() ()->Unit = {};
+                val myVariable: @Composable ()->Unit = {};
                 myVariable()
             }
         """)
@@ -444,7 +445,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import android.widget.TextView;
 
             @Composable
-            fun MyComposable(children: @Composable() ()->Unit) { children() }
+            fun MyComposable(children: @Composable ()->Unit) { children() }
 
             @Composable
             fun foo() {
@@ -459,7 +460,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import android.widget.TextView;
 
             @Composable
-            fun MyComposable(children: @Composable() ()->Unit) { children() }
+            fun MyComposable(children: @Composable ()->Unit) { children() }
 
             @Composable
             fun foo() {
@@ -476,8 +477,8 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             fun identity(f: ()->Unit): ()->Unit { return f; }
 
             @Composable
-            fun test(f: @Composable() ()->Unit) {
-                val f2: @Composable() ()->Unit = identity(f);
+            fun test(f: @Composable ()->Unit) {
+                val f2: @Composable ()->Unit = identity(f);
                 f2()
             }
         """)
@@ -488,8 +489,8 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             fun identity(f: ()->Unit): ()->Unit { return f; }
 
             @Composable
-            fun test(f: @Composable() ()->Unit) {
-                val f2: @Composable() ()->Unit = <!TYPE_MISMATCH!>identity (<!TYPE_MISMATCH!>f<!>)<!>;
+            fun test(f: @Composable ()->Unit) {
+                val f2: @Composable ()->Unit = <!TYPE_MISMATCH!>identity (<!TYPE_MISMATCH!>f<!>)<!>;
                 f2()
             }
         """)
@@ -577,7 +578,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*
             import android.widget.TextView;
 
-            fun composeInto(l: @Composable() ()->Unit) { System.out.println(l) }
+            fun composeInto(l: @Composable ()->Unit) { System.out.println(l) }
 
             fun Foo() {
                 composeInto {
@@ -616,7 +617,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             import androidx.compose.*
             import android.widget.TextView;
 
-            typealias COMPOSABLE_UNIT_LAMBDA = @Composable() () -> Unit
+            typealias COMPOSABLE_UNIT_LAMBDA = @Composable () -> Unit
 
             @Composable
             fun ComposeWrapperComposable(children: COMPOSABLE_UNIT_LAMBDA) {
@@ -642,7 +643,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             fun FancyButton() {}
 
             fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Noise<!>() {
-                <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>FancyButton<!>()
+                <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>FancyButton<!>()
             }
         """)
     }
@@ -699,7 +700,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
         checkFail("""
             import androidx.compose.*
 
-            val lambda: @Composable() (() -> Unit)? = null
+            val lambda: @Composable (() -> Unit)? = null
 
             @Composable
             fun Foo() {
@@ -710,7 +711,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             }
 
             @Composable
-            fun Bar(child: @Composable() () -> Unit) {
+            fun Bar(child: @Composable () -> Unit) {
                 child()
             }
         """)
@@ -719,7 +720,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
         check("""
             import androidx.compose.*
 
-            val lambda: @Composable() (() -> Unit)? = null
+            val lambda: @Composable (() -> Unit)? = null
 
             @Composable
             fun Foo() {
@@ -729,7 +730,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             }
 
             @Composable
-            fun Bar(child: @Composable() (() -> Unit)?) {
+            fun Bar(child: @Composable (() -> Unit)?) {
                 child?.invoke()
             }
         """)
@@ -738,7 +739,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
         check("""
             import androidx.compose.*
 
-            val lambda: @Composable() (() -> Unit)? = null
+            val lambda: @Composable (() -> Unit)? = null
 
             @Composable
             fun Foo() {
@@ -749,7 +750,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             }
 
             @Composable
-            fun Bar(child: @Composable() (() -> Unit)? = null) {
+            fun Bar(child: @Composable (() -> Unit)? = null) {
                 child?.invoke()
             }
         """)
@@ -758,7 +759,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
         check("""
             import androidx.compose.*
 
-            val lambda: @Composable() (() -> Unit)? = null
+            val lambda: @Composable (() -> Unit)? = null
 
             @Composable
             fun Foo() {
@@ -769,7 +770,7 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             }
 
             @Composable
-            fun Bar(child: @Composable() (() -> Unit)? = {}) {
+            fun Bar(child: @Composable (() -> Unit)? = {}) {
                 child?.invoke()
             }
         """)
@@ -877,6 +878,108 @@ class ComposableCheckerTests : AbstractComposeDiagnosticsTest() {
             @Composable val bam: Int get() {
                 Foo()
                 return 123
+            }
+        """)
+    }
+
+    fun testComposableReporting053() {
+        check("""
+            import androidx.compose.*;
+
+            @Composable fun foo(): Int = 123
+
+            fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>App<!>() {
+                val x = <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>foo<!>()
+                print(x)
+            }
+        """)
+    }
+
+    fun testComposableReporting054() {
+        check("""
+            import androidx.compose.*;
+
+            @Composable fun Foo() {}
+
+            val y: Any <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>get() = 
+            <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!> { 1 }<!>
+
+            fun App() {
+                val x = object {
+                  val a <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>get() = 
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!> { 2 }<!>
+                  @Composable val c get() = state { 4 }
+                  @Composable fun bar() { Foo() }
+                  fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>foo<!>() {
+                    <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Foo<!>() 
+                  }
+                }
+                class Bar {
+                  val b <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>get() =
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!> { 6 }<!>
+                  @Composable val c get() = state { 7 }
+                }
+                fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Bam<!>() {
+                    <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Foo<!>()
+                }
+                @Composable fun Boo() {
+                    Foo()
+                }
+                print(x)
+            }
+        """)
+    }
+
+    fun testComposableReporting055() {
+        check("""
+            import androidx.compose.*;
+
+            @Composable fun Foo() {}
+
+            @Composable fun App() {
+                val x = object {
+                  val a <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>get() = 
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!><!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!><!> { 2 }<!>
+                  @Composable val c get() = state { 4 }
+                  fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>foo<!>() { 
+                    <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Foo<!>() 
+                  }
+                  @Composable fun bar() { Foo() }
+                }
+                class Bar {
+                  val b <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>get() = 
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!><!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!><!> { 6 }<!>
+                  @Composable val c get() = state { 7 }
+                }
+                fun <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Bam<!>() {
+                    <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE,COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>Foo<!>()
+                }
+                @Composable fun Boo() {
+                    Foo()
+                }
+                print(x)
+            }
+        """)
+    }
+
+    fun testComposableReporting057() {
+        // This tests composable calls in initialization expressions of object literals inside of
+        // composable functions. I don't see any reason why we shouldn't support this, but right now
+        // we catch it and prevent it. Enabling it is nontrivial so i'm writing the test to assert
+        // on the current behavior, and we can consider changing it at a later date.
+        check("""
+            import androidx.compose.*;
+
+            @Composable fun App() {
+                val x = object {
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>val b = 
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!><!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!><!> { 3 }<!>
+                }
+                class Bar {
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>val a = 
+                  <!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!><!COMPOSABLE_INVOCATION_IN_NON_COMPOSABLE!>state<!><!> { 5 }<!>
+                }
+                print(x)
             }
         """)
     }

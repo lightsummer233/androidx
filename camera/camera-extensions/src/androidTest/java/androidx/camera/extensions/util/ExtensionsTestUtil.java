@@ -29,9 +29,9 @@ import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.ImageCapture;
-import androidx.camera.core.ImageCaptureConfig;
 import androidx.camera.core.Preview;
-import androidx.camera.core.PreviewConfig;
+import androidx.camera.core.impl.ImageCaptureConfig;
+import androidx.camera.core.impl.PreviewConfig;
 import androidx.camera.extensions.AutoImageCaptureExtender;
 import androidx.camera.extensions.AutoPreviewExtender;
 import androidx.camera.extensions.BeautyImageCaptureExtender;
@@ -418,7 +418,8 @@ public class ExtensionsTestUtil {
     @Nullable
     private static String getCameraIdUnchecked(@NonNull CameraSelector cameraSelector) {
         try {
-            return CameraX.getCameraWithCameraSelector(cameraSelector);
+            return CameraX.getCameraWithCameraSelector(
+                    cameraSelector).getCameraInfoInternal().getCameraId();
         } catch (IllegalArgumentException e) {
             // Returns null if there's no camera id can be found.
             return null;

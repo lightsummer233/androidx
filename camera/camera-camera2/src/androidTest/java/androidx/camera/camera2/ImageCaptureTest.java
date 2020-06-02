@@ -18,11 +18,10 @@ package androidx.camera.camera2;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
@@ -31,45 +30,55 @@ import static org.mockito.Mockito.verify;
 
 import android.Manifest;
 import android.app.Instrumentation;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.graphics.ImageFormat;
-import android.hardware.camera2.CameraAccessException;
+import android.graphics.Rect;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.location.Location;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Rational;
 import android.util.Size;
 import android.view.Surface;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.experimental.UseExperimental;
-import androidx.camera.camera2.impl.util.FakeRepeatingUseCase;
+import androidx.camera.camera2.internal.util.FakeRepeatingUseCase;
 import androidx.camera.camera2.interop.Camera2Interop;
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
-import androidx.camera.core.CameraFactory;
+import androidx.camera.core.AspectRatio;
 import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.CameraXConfig;
-import androidx.camera.core.CaptureBundle;
-import androidx.camera.core.CaptureConfig;
-import androidx.camera.core.CaptureProcessor;
-import androidx.camera.core.CaptureStage;
-import androidx.camera.core.Exif;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCapture.Metadata;
 import androidx.camera.core.ImageCapture.OnImageCapturedCallback;
 import androidx.camera.core.ImageCapture.OnImageSavedCallback;
-import androidx.camera.core.ImageCaptureConfig;
+import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.ImageProxy;
-import androidx.camera.core.impl.CameraControlInternal;
+import androidx.camera.core.impl.CaptureBundle;
+import androidx.camera.core.impl.CaptureConfig;
+import androidx.camera.core.impl.CaptureProcessor;
+import androidx.camera.core.impl.CaptureStage;
+import androidx.camera.core.impl.ImageCaptureConfig;
+import androidx.camera.core.impl.ImageOutputConfig;
+import androidx.camera.core.impl.utils.CameraOrientationUtil;
+import androidx.camera.core.impl.utils.Exif;
 import androidx.camera.testing.CameraUtil;
-import androidx.camera.testing.fakes.FakeCameraControl;
 import androidx.camera.testing.fakes.FakeCaptureStage;
 import androidx.camera.testing.fakes.FakeLifecycleOwner;
 import androidx.camera.testing.fakes.FakeUseCaseConfig;
+import androidx.concurrent.futures.ResolvableFuture;
+import androidx.core.content.ContextCompat;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
@@ -85,8 +94,12 @@ import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatcher;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -94,17 +107,15 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 @LargeTest
 @RunWith(AndroidJUnit4.class)
 public final class ImageCaptureTest {
     @Rule
     public GrantPermissionRule mRuntimePermissionRule = GrantPermissionRule.grant(
-            Manifest.permission.CAMERA);
+            Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE);
 
     private static final Size DEFAULT_RESOLUTION = new Size(640, 480);
     private static final Size GUARANTEED_RESOLUTION = new Size(640, 480);
@@ -115,37 +126,18 @@ public final class ImageCaptureTest {
 
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
 
-    private ExecutorService mListenerExecutor;
     private ImageCapture.Builder mDefaultBuilder;
     private FakeRepeatingUseCase mRepeatingUseCase;
     private FakeUseCaseConfig mFakeUseCaseConfig;
-    private String mCameraId;
     private FakeLifecycleOwner mLifecycleOwner;
+    private Executor mMainExecutor;
+    private ContentResolver mContentResolver;
 
-    private ImageCaptureConfig createNonRotatedConfiguration()
-            throws CameraInfoUnavailableException {
+    private ImageCaptureConfig createNonRotatedConfiguration() {
         // Create a configuration with target rotation that matches the sensor rotation.
         // This assumes a back-facing camera (facing away from screen)
-        String backCameraId = CameraX.getCameraWithLensFacing(BACK_LENS_FACING);
-        int sensorRotation = CameraX.getCameraInfo(backCameraId).getSensorRotationDegrees();
-
-        int surfaceRotation = Surface.ROTATION_0;
-        switch (sensorRotation) {
-            case 0:
-                surfaceRotation = Surface.ROTATION_0;
-                break;
-            case 90:
-                surfaceRotation = Surface.ROTATION_90;
-                break;
-            case 180:
-                surfaceRotation = Surface.ROTATION_180;
-                break;
-            case 270:
-                surfaceRotation = Surface.ROTATION_270;
-                break;
-            default:
-                throw new IllegalStateException("Invalid sensor rotation: " + sensorRotation);
-        }
+        Integer sensorRotation = CameraUtil.getSensorOrientation(BACK_LENS_FACING);
+        int surfaceRotation = CameraOrientationUtil.degreesToSurfaceRotation(sensorRotation);
 
         return new ImageCapture.Builder()
                 .setTargetRotation(surfaceRotation)
@@ -153,24 +145,27 @@ public final class ImageCaptureTest {
     }
 
     @Before
-    public void setUp() {
+    @UseExperimental(markerClass = ExperimentalCamera2Interop.class)
+    public void setUp() throws ExecutionException, InterruptedException {
         assumeTrue(CameraUtil.deviceHasCamera());
-        mListenerExecutor = Executors.newSingleThreadExecutor();
+
+        createDefaultPictureFolderIfNotExist();
         Context context = ApplicationProvider.getApplicationContext();
-        CameraXConfig cameraXConfig = Camera2Config.defaultConfig(context);
-        CameraFactory cameraFactory = cameraXConfig.getCameraFactory(null);
-        CameraX.initialize(context, cameraXConfig);
-        try {
-            mCameraId = cameraFactory.cameraIdForLensFacing(BACK_LENS_FACING);
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Unable to attach to camera with LensFacing " + BACK_LENS_FACING, e);
-        }
+        CameraXConfig cameraXConfig = Camera2Config.defaultConfig();
+
+        CameraX.initialize(context, cameraXConfig).get();
         mDefaultBuilder = new ImageCapture.Builder();
 
         mFakeUseCaseConfig = new FakeUseCaseConfig.Builder().getUseCaseConfig();
-        mRepeatingUseCase = new FakeRepeatingUseCase(mFakeUseCaseConfig, BACK_SELECTOR);
+        mRepeatingUseCase = new FakeRepeatingUseCase(mFakeUseCaseConfig);
         mLifecycleOwner = new FakeLifecycleOwner();
+        mMainExecutor = ContextCompat.getMainExecutor(context);
+        mContentResolver = ApplicationProvider.getApplicationContext().getContentResolver();
+
+        // Get the camera ID
+        mInstrumentation.runOnMainSync(() -> {
+            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR);
+        });
     }
 
     @After
@@ -178,35 +173,31 @@ public final class ImageCaptureTest {
         if (CameraX.isInitialized()) {
             mInstrumentation.runOnMainSync(() -> CameraX.unbindAll());
         }
-
-        if (mListenerExecutor != null) {
-            mListenerExecutor.shutdown();
-        }
         CameraX.shutdown().get();
     }
 
     @Test
-    public void capturedImageHasCorrectSize() {
+    public void capturedImageHasCorrectSize() throws ExecutionException, InterruptedException {
         ImageCapture useCase = new ImageCapture.Builder().setTargetResolution(
                 DEFAULT_RESOLUTION).setTargetRotation(Surface.ROTATION_0).build();
 
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
-        AtomicReference<ImageProperties> imageProperties = new AtomicReference<>(null);
+        ResolvableFuture<ImageProperties> imageProperties = ResolvableFuture.create();
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imageProperties);
-        useCase.takePicture(mListenerExecutor, callback);
+        useCase.takePicture(mMainExecutor, callback);
         // Wait for the signal that the image has been captured.
-        verify(callback, timeout(1000)).onCaptureSuccess(any(ImageProxy.class));
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
 
         Size sizeEnvelope = imageProperties.get().size;
         // Some devices may not be able to fit the requested resolution within the image
         // boundaries. In this case, they should always fall back to a guaranteed resolution of
         // 640 x 480.
-        // TODO(b/143734827): Create a more robust test for the case of guaranteed resolution
         if (!Objects.equals(sizeEnvelope, GUARANTEED_RESOLUTION)) {
             int rotationDegrees = imageProperties.get().rotationDegrees;
             // If the image data is rotated by 90 or 270, we need to ensure our desired width fits
@@ -222,22 +213,72 @@ public final class ImageCaptureTest {
     }
 
     @Test
+    public void canSupportGuaranteedSize()
+            throws CameraInfoUnavailableException, ExecutionException, InterruptedException {
+        // CameraSelector.LENS_FACING_FRONT/LENS_FACING_BACK are defined as constant int 0 and 1.
+        // Using for-loop to check both front and back device cameras can support the guaranteed
+        // 640x480 size.
+        for (int i = 0; i <= 1; i++) {
+            final int lensFacing = i;
+            if (!CameraUtil.hasCameraWithLensFacing(lensFacing)) {
+                continue;
+            }
+
+            // Checks camera device sensor degrees to set correct target rotation value to make sure
+            // the exactly matching result size 640x480 can be selected if the device supports it.
+            Integer sensorOrientation = CameraUtil.getSensorOrientation(BACK_LENS_FACING);
+            boolean isRotateNeeded = (sensorOrientation % 180) != 0;
+            ImageCapture useCase = new ImageCapture.Builder().setTargetResolution(
+                    GUARANTEED_RESOLUTION).setTargetRotation(
+                    isRotateNeeded ? Surface.ROTATION_90 : Surface.ROTATION_0).build();
+
+            mInstrumentation.runOnMainSync(
+                    () -> {
+                        CameraSelector cameraSelector =
+                                new CameraSelector.Builder().requireLensFacing(lensFacing).build();
+                        CameraX.bindToLifecycle(mLifecycleOwner, cameraSelector, useCase,
+                                mRepeatingUseCase);
+                        mLifecycleOwner.startAndResume();
+                    });
+
+            ResolvableFuture<ImageProperties> imageProperties = ResolvableFuture.create();
+            OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imageProperties);
+            useCase.takePicture(mMainExecutor, callback);
+            // Wait for the signal that the image has been captured.
+            verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
+
+            // Check the captured image exactly matches 640x480 size. This test can also check
+            // whether the guaranteed resolution 640x480 is really supported for JPEG format on the
+            // devices when running the test.
+            assertEquals(GUARANTEED_RESOLUTION, imageProperties.get().size);
+
+            // Reset the environment to run test for the other lens facing camera device.
+            mInstrumentation.runOnMainSync(() -> {
+                CameraX.unbindAll();
+                mLifecycleOwner.pauseAndStop();
+                mRepeatingUseCase = new FakeRepeatingUseCase(mFakeUseCaseConfig);
+            });
+        }
+    }
+
+    @Test
     public void canCaptureMultipleImages() {
         ImageCapture useCase = mDefaultBuilder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
         int numImages = 5;
         for (int i = 0; i < numImages; ++i) {
-            useCase.takePicture(mListenerExecutor, callback);
+            useCase.takePicture(mMainExecutor, callback);
         }
 
         // Wait for the signal that the image has been captured.
-        verify(callback, timeout(5000).times(numImages)).onCaptureSuccess(any(ImageProxy.class));
+        verify(callback, timeout(50000).times(numImages)).onCaptureSuccess(any(ImageProxy.class));
     }
 
     @Test
@@ -255,7 +296,27 @@ public final class ImageCaptureTest {
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
         int numImages = 5;
         for (int i = 0; i < numImages; ++i) {
-            useCase.takePicture(mListenerExecutor, callback);
+            useCase.takePicture(mMainExecutor, callback);
+        }
+
+        verify(callback, timeout(50000).times(numImages)).onCaptureSuccess(any(ImageProxy.class));
+    }
+
+    @Test
+    public void canCaptureMultipleImagesWithMaxQualityNoRepeating() {
+        ImageCapture useCase = new ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .build();
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
+        int numImages = 5;
+        for (int i = 0; i < numImages; ++i) {
+            useCase.takePicture(mMainExecutor, callback);
         }
 
         verify(callback, timeout(10000).times(numImages)).onCaptureSuccess(any(ImageProxy.class));
@@ -266,44 +327,140 @@ public final class ImageCaptureTest {
         ImageCapture useCase = mDefaultBuilder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
         File saveLocation = File.createTempFile("test", ".jpg");
         saveLocation.deleteOnExit();
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, mListenerExecutor, callback);
+        useCase.takePicture(new ImageCapture.OutputFileOptions.Builder(saveLocation).build(),
+                mMainExecutor, callback);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000)).onImageSaved(eq(saveLocation));
+        verify(callback, timeout(10000)).onImageSaved(any());
+    }
+
+    @Test
+    public void saveToUri() {
+        // Arrange.
+        ImageCapture useCase = mDefaultBuilder.build();
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        ContentValues contentValues = new ContentValues();
+        contentValues.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+        OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
+        ImageCapture.OutputFileOptions outputFileOptions =
+                new ImageCapture.OutputFileOptions.Builder(
+                        mContentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        contentValues).build();
+
+        // Act.
+        useCase.takePicture(outputFileOptions, mMainExecutor, callback);
+
+        // Assert: Wait for the signal that the image has been saved.
+        ArgumentCaptor<ImageCapture.OutputFileResults> outputFileResultsArgumentCaptor =
+                ArgumentCaptor.forClass(ImageCapture.OutputFileResults.class);
+        verify(callback, timeout(10000)).onImageSaved(outputFileResultsArgumentCaptor.capture());
+
+        // Verify save location Uri is available.
+        Uri saveLocationUri = outputFileResultsArgumentCaptor.getValue().getSavedUri();
+        assertThat(saveLocationUri).isNotNull();
+
+        // Clean up.
+        mContentResolver.delete(saveLocationUri, null, null);
+    }
+
+    @Test
+    public void saveToOutputStream() throws IOException {
+        // Arrange.
+        ImageCapture useCase = mDefaultBuilder.build();
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        File saveLocation = File.createTempFile("test", ".jpg");
+        saveLocation.deleteOnExit();
+        OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
+        try (OutputStream outputStream = new FileOutputStream(saveLocation)) {
+            // Act.
+            useCase.takePicture(new ImageCapture.OutputFileOptions.Builder(
+                    outputStream).build(), mMainExecutor, callback);
+
+            // Assert: Wait for the signal that the image has been saved.
+            verify(callback, timeout(10000)).onImageSaved(any());
+        }
     }
 
     @Test
     public void canSaveFile_withRotation() throws IOException {
+        // TODO(b/147448711) Add back in once cuttlefish has correct user cropping functionality.
+        Assume.assumeFalse("Cuttlefish does not correctly handle crops. Unable to test.",
+                android.os.Build.MODEL.contains("Cuttlefish"));
         ImageCapture useCase = new ImageCapture.Builder().setTargetRotation(
                 Surface.ROTATION_0).build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
         File saveLocation = File.createTempFile("test", ".jpg");
         saveLocation.deleteOnExit();
-        Metadata metadata = new Metadata();
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, mListenerExecutor, callback);
+
+        useCase.takePicture(new ImageCapture.OutputFileOptions.Builder(
+                saveLocation).build(), mMainExecutor, callback);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000)).onImageSaved(eq(saveLocation));
-
-        // Retrieve the sensor orientation
-        int rotationDegrees = CameraX.getCameraInfo(mCameraId).getSensorRotationDegrees();
+        verify(callback, timeout(10000)).onImageSaved(any());
 
         // Retrieve the exif from the image
         Exif exif = Exif.createFromFile(saveLocation);
-        assertThat(exif.getRotation()).isEqualTo(rotationDegrees);
+
+        File saveLocationRotated90 = File.createTempFile("testRotated90", ".jpg");
+        saveLocationRotated90.deleteOnExit();
+        OnImageSavedCallback callbackRotated90 = mock(OnImageSavedCallback.class);
+        useCase.setTargetRotation(Surface.ROTATION_90);
+        useCase.takePicture(new ImageCapture.OutputFileOptions.Builder(
+                saveLocationRotated90).build(), mMainExecutor, callbackRotated90);
+
+        // Wait for the signal that the image has been saved.
+        verify(callbackRotated90, timeout(10000)).onImageSaved(any());
+
+        // Retrieve the exif from the image
+        Exif exifRotated90 = Exif.createFromFile(saveLocationRotated90);
+
+        // Compare aspect ratio with a threshold due to floating point rounding. Can't do direct
+        // comparison of height and width, because the rotated capture is scaled to fit within
+        // the sensor region
+        double aspectRatioThreshold = 0.01;
+
+        // If rotation is equal then buffers were rotated by HAL so the aspect ratio should be
+        // rotated by 90 degrees. Otherwise the aspect ratio should be the same.
+        if (exif.getRotation() == exifRotated90.getRotation()) {
+            double aspectRatio = (double) exif.getHeight() / exif.getWidth();
+            double aspectRatioRotated90 =
+                    (double) exifRotated90.getWidth() / exifRotated90.getHeight();
+            assertThat(Math.abs(aspectRatio - aspectRatioRotated90)).isLessThan(
+                    aspectRatioThreshold);
+        } else {
+            double aspectRatio = (double) exif.getWidth() / exif.getHeight();
+            double aspectRatioRotated90 =
+                    (double) exifRotated90.getWidth() / exifRotated90.getHeight();
+            assertThat(Math.abs(aspectRatio - aspectRatioRotated90)).isLessThan(
+                    aspectRatioThreshold);
+        }
     }
 
     @Test
@@ -315,7 +472,8 @@ public final class ImageCaptureTest {
                 createNonRotatedConfiguration()).build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
@@ -324,10 +482,13 @@ public final class ImageCaptureTest {
         Metadata metadata = new Metadata();
         metadata.setReversedHorizontal(true);
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, metadata, mListenerExecutor, callback);
+        ImageCapture.OutputFileOptions outputFileOptions =
+                new ImageCapture.OutputFileOptions.Builder(
+                        saveLocation).setMetadata(metadata).build();
+        useCase.takePicture(outputFileOptions, mMainExecutor, callback);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000)).onImageSaved(eq(saveLocation));
+        verify(callback, timeout(10000)).onImageSaved(any());
 
         // Retrieve the exif from the image
         Exif exif = Exif.createFromFile(saveLocation);
@@ -343,7 +504,8 @@ public final class ImageCaptureTest {
                 createNonRotatedConfiguration()).build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
@@ -352,10 +514,13 @@ public final class ImageCaptureTest {
         Metadata metadata = new Metadata();
         metadata.setReversedVertical(true);
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, metadata, mListenerExecutor, callback);
+        ImageCapture.OutputFileOptions outputFileOptions =
+                new ImageCapture.OutputFileOptions.Builder(
+                        saveLocation).setMetadata(metadata).build();
+        useCase.takePicture(outputFileOptions, mMainExecutor, callback);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000)).onImageSaved(eq(saveLocation));
+        verify(callback, timeout(10000)).onImageSaved(any());
 
         // Retrieve the exif from the image
         Exif exif = Exif.createFromFile(saveLocation);
@@ -367,7 +532,8 @@ public final class ImageCaptureTest {
         ImageCapture useCase = mDefaultBuilder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
@@ -377,10 +543,13 @@ public final class ImageCaptureTest {
         Metadata metadata = new Metadata();
         metadata.setLocation(location);
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, metadata, mListenerExecutor, callback);
+        ImageCapture.OutputFileOptions outputFileOptions =
+                new ImageCapture.OutputFileOptions.Builder(
+                        saveLocation).setMetadata(metadata).build();
+        useCase.takePicture(outputFileOptions, mMainExecutor, callback);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000)).onImageSaved(eq(saveLocation));
+        verify(callback, timeout(10000)).onImageSaved(any());
 
         // Retrieve the exif from the image
         Exif exif = Exif.createFromFile(saveLocation);
@@ -392,7 +561,8 @@ public final class ImageCaptureTest {
         ImageCapture useCase = mDefaultBuilder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
@@ -401,12 +571,14 @@ public final class ImageCaptureTest {
         for (int i = 0; i < numImages; ++i) {
             File saveLocation = File.createTempFile("test" + i, ".jpg");
             saveLocation.deleteOnExit();
-
-            useCase.takePicture(saveLocation, mListenerExecutor, callback);
+            ImageCapture.OutputFileOptions outputFileOptions =
+                    new ImageCapture.OutputFileOptions.Builder(
+                            saveLocation).build();
+            useCase.takePicture(outputFileOptions, mMainExecutor, callback);
         }
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(5000).times(numImages)).onImageSaved(any(File.class));
+        verify(callback, timeout(50000).times(numImages)).onImageSaved(any());
     }
 
     @Test
@@ -414,18 +586,25 @@ public final class ImageCaptureTest {
         ImageCapture useCase = mDefaultBuilder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
         // Note the invalid path
         File saveLocation = new File("/not/a/real/path.jpg");
         OnImageSavedCallback callback = mock(OnImageSavedCallback.class);
-        useCase.takePicture(saveLocation, mListenerExecutor, callback);
+        ImageCapture.OutputFileOptions outputFileOptions =
+                new ImageCapture.OutputFileOptions.Builder(saveLocation).build();
+        useCase.takePicture(outputFileOptions, mMainExecutor, callback);
+
+        final ArgumentCaptor<ImageCaptureException> exceptionCaptor =
+                ArgumentCaptor.forClass(ImageCaptureException.class);
 
         // Wait for the signal that the image has been saved.
-        verify(callback, timeout(2000))
-                .onError(eq(ImageCapture.ERROR_FILE_IO), anyString(), any(Throwable.class));
+        verify(callback, timeout(10000)).onError(exceptionCaptor.capture());
+        assertThat(exceptionCaptor.getValue().getImageCaptureError()).isEqualTo(
+                ImageCapture.ERROR_FILE_IO);
     }
 
     @Test
@@ -438,14 +617,15 @@ public final class ImageCaptureTest {
         ImageCapture useCase = builder.build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
-        useCase.takePicture(mListenerExecutor, callback);
+        useCase.takePicture(mMainExecutor, callback);
         // Wait for the signal that the image has been captured.
-        verify(callback, timeout(1000)).onCaptureSuccess(any(ImageProxy.class));
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
 
         // Note: preview callbacks also fire on interop listener.
         ArgumentMatcher<CaptureRequest> matcher = new ArgumentMatcher<CaptureRequest>() {
@@ -464,9 +644,10 @@ public final class ImageCaptureTest {
     }
 
     @Test
-    public void takePicture_withBufferFormatRaw10() throws CameraAccessException {
+    public void takePicture_withBufferFormatRaw10()
+            throws ExecutionException, InterruptedException {
         CameraCharacteristics cameraCharacteristics =
-                CameraUtil.getCameraManager().getCameraCharacteristics(mCameraId);
+                CameraUtil.getCameraCharacteristics(BACK_LENS_FACING);
         StreamConfigurationMap map =
                 cameraCharacteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Size[] resolutions = map.getOutputSizes(ImageFormat.RAW10);
@@ -480,15 +661,16 @@ public final class ImageCaptureTest {
                 .build();
         mInstrumentation.runOnMainSync(
                 () -> {
-                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase);
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
                     mLifecycleOwner.startAndResume();
                 });
 
-        AtomicReference<ImageProperties> imageProperties = new AtomicReference<>();
+        ResolvableFuture<ImageProperties> imageProperties = ResolvableFuture.create();
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imageProperties);
-        useCase.takePicture(mListenerExecutor, callback);
+        useCase.takePicture(mMainExecutor, callback);
         // Wait for the signal that the image has been captured.
-        verify(callback, timeout(1000)).onCaptureSuccess(any(ImageProxy.class));
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
 
         assertThat(imageProperties.get().format).isEqualTo(ImageFormat.RAW10);
     }
@@ -522,16 +704,19 @@ public final class ImageCaptureTest {
                 captureBundle).build();
 
         mInstrumentation.runOnMainSync(() -> {
-            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture);
+            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture,
+                    mRepeatingUseCase);
             mLifecycleOwner.startAndResume();
         });
 
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
-        imageCapture.takePicture(mListenerExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
 
-        verify(callback, timeout(3000)).onError(any(Integer.class),
-                anyString(), any(IllegalArgumentException.class));
-
+        final ArgumentCaptor<ImageCaptureException> exceptionCaptor =
+                ArgumentCaptor.forClass(ImageCaptureException.class);
+        verify(callback, timeout(10000)).onError(exceptionCaptor.capture());
+        assertThat(exceptionCaptor.getValue().getCause()).isInstanceOf(
+                IllegalArgumentException.class);
     }
 
     @Test
@@ -555,7 +740,8 @@ public final class ImageCaptureTest {
                 .build();
 
         mInstrumentation.runOnMainSync(() -> {
-            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture);
+            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture,
+                    mRepeatingUseCase);
             mLifecycleOwner.startAndResume();
         });
 
@@ -566,97 +752,64 @@ public final class ImageCaptureTest {
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
 
         // Take 2 photos.
-        imageCapture.takePicture(mListenerExecutor, callback);
-        imageCapture.takePicture(mListenerExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
 
         // It should get onError() callback twice.
-        verify(callback, timeout(3000).times(2)).onError(any(Integer.class), anyString(),
-                any(IllegalArgumentException.class));
+        final ArgumentCaptor<ImageCaptureException> exceptionCaptor = ArgumentCaptor.forClass(
+                ImageCaptureException.class);
+        verify(callback, timeout(10000).times(2)).onError(exceptionCaptor.capture());
+        assertThat(exceptionCaptor.getValue().getCause()).isInstanceOf(
+                IllegalArgumentException.class);
 
     }
 
     @Test
-    public void onCaptureCancelled_onErrorCAMERA_CLOSED() throws InterruptedException {
+    public void onStateOffline_abortAllCaptureRequests() throws InterruptedException {
         ImageCapture imageCapture = new ImageCapture.Builder().build();
         mInstrumentation.runOnMainSync(() -> {
-            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture);
+            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture,
+                    mRepeatingUseCase);
             mLifecycleOwner.startAndResume();
         });
 
-        FakeCameraControl fakeCameraControl = new FakeCameraControl(mock(
-                CameraControlInternal.ControlUpdateCallback.class));
-        imageCapture.attachCameraControl(mCameraId, fakeCameraControl);
-        CountDownLatch captureSubmittedLatch = new CountDownLatch(1);
-        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
+        CountingCallback callback = new CountingCallback(3, 500);
 
-        imageCapture.takePicture(mListenerExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
 
-        captureSubmittedLatch.await(500, TimeUnit.MILLISECONDS);
-        fakeCameraControl.notifyAllRequestOnCaptureCancelled();
+        mInstrumentation.runOnMainSync(imageCapture::onStateDetached);
 
-        ArgumentCaptor<Integer> errorCaptor = ArgumentCaptor.forClass(Integer.class);
-        verify(callback, timeout(500).times(1)).onError(errorCaptor.capture(),
-                any(String.class),
-                any(Throwable.class));
-        assertThat(errorCaptor.getValue()).isEqualTo(ImageCapture.ERROR_CAMERA_CLOSED);
+        assertThat(callback.getNumOnCaptureSuccess() + callback.getNumOnError()).isEqualTo(3);
+
+        for (Integer imageCaptureError : callback.getImageCaptureErrors()) {
+            assertThat(imageCaptureError).isEqualTo(ImageCapture.ERROR_CAMERA_CLOSED);
+        }
     }
 
     @Test
-    public void onRequestFailed_OnErrorCAPTURE_FAILED() throws InterruptedException {
+    public void unbind_abortAllCaptureRequests() throws InterruptedException {
         ImageCapture imageCapture = new ImageCapture.Builder().build();
         mInstrumentation.runOnMainSync(() -> {
-            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture);
+            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture,
+                    mRepeatingUseCase);
             mLifecycleOwner.startAndResume();
         });
 
-        FakeCameraControl fakeCameraControl = new FakeCameraControl(mock(
-                CameraControlInternal.ControlUpdateCallback.class));
-        imageCapture.attachCameraControl(mCameraId, fakeCameraControl);
-        CountDownLatch captureSubmittedLatch = new CountDownLatch(1);
-        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
-        fakeCameraControl.setOnNewCaptureRequestListener(captureConfigs -> {
-            captureSubmittedLatch.countDown();
-        });
+        CountingCallback callback = new CountingCallback(3, 500);
 
-        imageCapture.takePicture(mListenerExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
 
-        captureSubmittedLatch.await(500, TimeUnit.MILLISECONDS);
-        fakeCameraControl.notifyAllRequestsOnCaptureFailed();
+        mInstrumentation.runOnMainSync(CameraX::unbindAll);
 
-        ArgumentCaptor<Integer> errorCaptor = ArgumentCaptor.forClass(Integer.class);
-        verify(callback, timeout(500).times(1)).onError(errorCaptor.capture(),
-                any(String.class),
-                any(Throwable.class));
-        assertThat(errorCaptor.getValue()).isEqualTo(ImageCapture.ERROR_CAPTURE_FAILED);
-    }
+        assertThat(callback.getNumOnCaptureSuccess() + callback.getNumOnError()).isEqualTo(3);
 
-    @Test
-    public void onStateOffline_abortAllCaptureRequests() {
-        ImageCapture imageCapture = new ImageCapture.Builder().build();
-        mInstrumentation.runOnMainSync(() -> {
-            CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, imageCapture);
-            mLifecycleOwner.startAndResume();
-        });
-
-        FakeCameraControl fakeCameraControl = new FakeCameraControl(mock(
-                CameraControlInternal.ControlUpdateCallback.class));
-        imageCapture.attachCameraControl(mCameraId, fakeCameraControl);
-        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
-
-        imageCapture.takePicture(mListenerExecutor, callback);
-        imageCapture.takePicture(mListenerExecutor, callback);
-        imageCapture.takePicture(mListenerExecutor, callback);
-
-        mInstrumentation.runOnMainSync(() -> imageCapture.onStateOffline(mCameraId));
-
-        ArgumentCaptor<Integer> errorCaptor = ArgumentCaptor.forClass(Integer.class);
-        verify(callback, timeout(500).times(3)).onError(errorCaptor.capture(),
-                any(String.class),
-                any(Throwable.class));
-        assertThat(errorCaptor.getAllValues()).containsExactly(
-                ImageCapture.ERROR_CAMERA_CLOSED,
-                ImageCapture.ERROR_CAMERA_CLOSED,
-                ImageCapture.ERROR_CAMERA_CLOSED);
+        for (Integer imageCaptureError : callback.getImageCaptureErrors()) {
+            assertThat(imageCaptureError).isEqualTo(ImageCapture.ERROR_CAMERA_CLOSED);
+        }
     }
 
     @Test
@@ -664,22 +817,264 @@ public final class ImageCaptureTest {
         ImageCapture imageCapture = new ImageCapture.Builder().build();
 
         OnImageCapturedCallback callback = createMockOnImageCapturedCallback(null);
-        imageCapture.takePicture(mListenerExecutor, callback);
+        imageCapture.takePicture(mMainExecutor, callback);
 
-        ArgumentCaptor<Integer> errorCaptor = ArgumentCaptor.forClass(Integer.class);
-        verify(callback, timeout(500)).onError(errorCaptor.capture(), any(String.class),
-                any(Throwable.class));
-        assertThat(errorCaptor.getValue()).isEqualTo(ImageCapture.ERROR_INVALID_CAMERA);
+        final ArgumentCaptor<ImageCaptureException> exceptionCaptor = ArgumentCaptor.forClass(
+                ImageCaptureException.class);
+        verify(callback, timeout(10000)).onError(exceptionCaptor.capture());
+        assertThat(exceptionCaptor.getValue().getImageCaptureError()).isEqualTo(
+                ImageCapture.ERROR_INVALID_CAMERA);
+    }
+
+    private void createDefaultPictureFolderIfNotExist() {
+        File pictureFolder = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_PICTURES);
+        if (!pictureFolder.exists()) {
+            pictureFolder.mkdir();
+        }
+    }
+
+    @Test
+    public void defaultAspectRatioCustomWontBeSet_whenTargetAspectRatioIsSet() {
+        ImageCapture useCase = new ImageCapture.Builder().setTargetAspectRatio(
+                AspectRatio.RATIO_16_9).build();
+
+        assertThat(useCase.getUseCaseConfig().containsOption(
+                ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM)).isFalse();
+
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        assertThat(useCase.getUseCaseConfig().containsOption(
+                ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM)).isFalse();
+    }
+
+    @Test
+    public void targetRotationCanBeUpdatedAfterUseCaseIsCreated() {
+        ImageCapture imageCapture = new ImageCapture.Builder().setTargetRotation(
+                Surface.ROTATION_0).build();
+        imageCapture.setTargetRotation(Surface.ROTATION_90);
+
+        assertThat(imageCapture.getTargetRotation()).isEqualTo(Surface.ROTATION_90);
+    }
+
+    @Test
+    public void targetAspectRatioCustomCanBeUpdatedAfterUseCaseIsCreated() {
+        Rational oldRatio = new Rational(9, 16);
+        Rational newRatio = new Rational(16, 9);
+        ImageCapture imageCapture = new ImageCapture.Builder().setTargetAspectRatioCustom(
+                oldRatio).setTargetRotation(Surface.ROTATION_0).build();
+        imageCapture.setCropAspectRatio(newRatio);
+
+        Rational resultRatio =
+                ((ImageOutputConfig) imageCapture.getUseCaseConfig()).getTargetAspectRatioCustom(
+                        null);
+
+        assertThat(resultRatio).isEqualTo(newRatio);
+    }
+
+    @Test
+    public void targetResolutionIsUpdatedAfterTargetRotationIsUpdated() {
+        // setTargetResolution will also set corresponding value to targetAspectRatioCustom.
+        ImageCapture imageCapture = new ImageCapture.Builder().setTargetResolution(
+                DEFAULT_RESOLUTION).setTargetRotation(Surface.ROTATION_0).build();
+
+        // Updates target rotation from ROTATION_0 to ROTATION_90.
+        imageCapture.setTargetRotation(Surface.ROTATION_90);
+
+        ImageOutputConfig newConfig = (ImageOutputConfig) imageCapture.getUseCaseConfig();
+        Size expectedTargetResolution = new Size(DEFAULT_RESOLUTION.getHeight(),
+                DEFAULT_RESOLUTION.getWidth());
+        Rational expectedTargetAspectRatioCustom = new Rational(DEFAULT_RESOLUTION.getHeight(),
+                DEFAULT_RESOLUTION.getWidth());
+
+        // Expected targetResolution and targetAspectRatioCustom will be reversed from original
+        // target resolution.
+        assertThat(newConfig.getTargetResolution().equals(expectedTargetResolution)).isTrue();
+        assertThat(newConfig.getTargetAspectRatioCustom().equals(
+                expectedTargetAspectRatioCustom)).isTrue();
+    }
+
+    @Test
+    public void targetAspectRatioCustomIsUpdatedAfterTargetRotationIsUpdated() {
+        // No targetResolution and targetAspectRatioCustom are set to the use case.
+        ImageCapture imageCapture = new ImageCapture.Builder().setTargetRotation(
+                Surface.ROTATION_0).build();
+
+        // ImageCapture provide public API to setTargetAspectRatioCustom after use case is created.
+        imageCapture.setCropAspectRatio(new Rational(DEFAULT_RESOLUTION.getWidth(),
+                DEFAULT_RESOLUTION.getHeight()));
+
+        // Updates target rotation from ROTATION_0 to ROTATION_90.
+        imageCapture.setTargetRotation(Surface.ROTATION_90);
+
+        ImageOutputConfig newConfig = (ImageOutputConfig) imageCapture.getUseCaseConfig();
+        Rational expectedTargetAspectRatioCustom = new Rational(DEFAULT_RESOLUTION.getHeight(),
+                DEFAULT_RESOLUTION.getWidth());
+
+        // Expected targetAspectRatioCustom will be reversed from original one.
+        assertThat(newConfig.getTargetAspectRatioCustom().equals(
+                expectedTargetAspectRatioCustom)).isTrue();
+    }
+
+    @Test
+    public void capturedImageHasCorrectCroppingSizeWithoutSettingRotation()
+            throws ExecutionException, InterruptedException {
+        ImageCapture useCase = new ImageCapture.Builder().setTargetResolution(
+                DEFAULT_RESOLUTION).build();
+
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        ResolvableFuture<ImageProperties> imagePropertiesFuture = ResolvableFuture.create();
+        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imagePropertiesFuture);
+        useCase.takePicture(mMainExecutor, callback);
+        // Wait for the signal that the image has been captured.
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
+
+        // After target rotation is updated, the result cropping aspect ratio should still the
+        // same as original one.
+        Rational expectedCroppingRatio = new Rational(DEFAULT_RESOLUTION.getWidth(),
+                DEFAULT_RESOLUTION.getHeight());
+        ImageProperties imageProperties = imagePropertiesFuture.get();
+        Rect cropRect = imageProperties.cropRect;
+        Rational resultCroppingRatio;
+
+        // Rotate the captured ImageProxy's crop rect into the coordinate space of the final
+        // displayed image
+        if ((imageProperties.rotationDegrees % 180) != 0) {
+            resultCroppingRatio = new Rational(cropRect.height(), cropRect.width());
+        } else {
+            resultCroppingRatio = new Rational(cropRect.width(), cropRect.height());
+        }
+
+        if (imageProperties.format == ImageFormat.JPEG) {
+            assertThat(imageProperties.rotationDegrees).isEqualTo(
+                    imageProperties.exif.getRotation());
+        }
+        assertThat(resultCroppingRatio).isEqualTo(expectedCroppingRatio);
+    }
+
+    @Test
+    public void capturedImageHasCorrectCroppingSizeSetRotationBuilder() throws ExecutionException,
+            InterruptedException {
+        // Checks camera device sensor degrees to set correct target rotation value to make sure
+        // that the initial set target cropping aspect ratio matches the sensor orientation.
+        Integer sensorOrientation = CameraUtil.getSensorOrientation(BACK_LENS_FACING);
+        boolean isRotateNeeded = (sensorOrientation % 180) != 0;
+        ImageCapture useCase = new ImageCapture.Builder().setTargetResolution(
+                DEFAULT_RESOLUTION).setTargetRotation(
+                isRotateNeeded ? Surface.ROTATION_90 : Surface.ROTATION_0).build();
+
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        ResolvableFuture<ImageProperties> imagePropertiesFuture = ResolvableFuture.create();
+        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imagePropertiesFuture);
+        useCase.takePicture(mMainExecutor, callback);
+        // Wait for the signal that the image has been captured.
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
+
+        // After target rotation is updated, the result cropping aspect ratio should still the
+        // same as original one.
+        Rational expectedCroppingRatio = new Rational(DEFAULT_RESOLUTION.getWidth(),
+                DEFAULT_RESOLUTION.getHeight());
+        ImageProperties imageProperties = imagePropertiesFuture.get();
+        Rect cropRect = imageProperties.cropRect;
+        Rational resultCroppingRatio;
+
+        // Rotate the captured ImageProxy's crop rect into the coordinate space of the final
+        // displayed image
+        if ((imageProperties.rotationDegrees % 180) != 0) {
+            resultCroppingRatio = new Rational(cropRect.height(), cropRect.width());
+        } else {
+            resultCroppingRatio = new Rational(cropRect.width(), cropRect.height());
+        }
+
+        if (imageProperties.format == ImageFormat.JPEG) {
+            assertThat(imageProperties.rotationDegrees).isEqualTo(
+                    imageProperties.exif.getRotation());
+        }
+        assertThat(resultCroppingRatio).isEqualTo(expectedCroppingRatio);
+    }
+
+    @Test
+    public void capturedImageHasCorrectCroppingSize_setUseCaseRotation90FromRotationInBuilder()
+            throws ExecutionException,
+            InterruptedException {
+        // Checks camera device sensor degrees to set correct target rotation value to make sure
+        // that the initial set target cropping aspect ratio matches the sensor orientation.
+        Integer sensorOrientation = CameraUtil.getSensorOrientation(BACK_LENS_FACING);
+        boolean isRotateNeeded = (sensorOrientation % 180) != 0;
+        ImageCapture useCase = new ImageCapture.Builder().setTargetResolution(
+                DEFAULT_RESOLUTION).setTargetRotation(
+                isRotateNeeded ? Surface.ROTATION_90 : Surface.ROTATION_0).build();
+
+        // Updates target rotation to opposite one.
+        useCase.setTargetRotation(isRotateNeeded ? Surface.ROTATION_0 : Surface.ROTATION_90);
+
+        mInstrumentation.runOnMainSync(
+                () -> {
+                    CameraX.bindToLifecycle(mLifecycleOwner, BACK_SELECTOR, useCase,
+                            mRepeatingUseCase);
+                    mLifecycleOwner.startAndResume();
+                });
+
+        ResolvableFuture<ImageProperties> imagePropertiesFuture = ResolvableFuture.create();
+        OnImageCapturedCallback callback = createMockOnImageCapturedCallback(imagePropertiesFuture);
+        useCase.takePicture(mMainExecutor, callback);
+        // Wait for the signal that the image has been captured.
+        verify(callback, timeout(10000)).onCaptureSuccess(any(ImageProxy.class));
+
+        // After target rotation is updated, the result cropping aspect ratio should still the
+        // same as original one.
+        Rational expectedCroppingRatio = new Rational(DEFAULT_RESOLUTION.getWidth(),
+                DEFAULT_RESOLUTION.getHeight());
+
+        ImageProperties imageProperties = imagePropertiesFuture.get();
+        Rect cropRect = imageProperties.cropRect;
+        Rational resultCroppingRatio;
+
+        // Rotate the captured ImageProxy's crop rect into the coordinate space of the final
+        // displayed image. When setting the rotation on the ImageCapture use case it will rotate
+        // the crop aspect ratio relative to the previously set target rotation. Hence in this
+        // case if the rotation degrees is divisible by 180 then aspect ratio needs to be inverted.
+        if ((imageProperties.rotationDegrees % 180) == 0) {
+            resultCroppingRatio = new Rational(cropRect.height(), cropRect.width());
+        } else {
+            resultCroppingRatio = new Rational(cropRect.width(), cropRect.height());
+        }
+
+        if (imageProperties.format == ImageFormat.JPEG) {
+            assertThat(imageProperties.rotationDegrees).isEqualTo(
+                    imageProperties.exif.getRotation());
+        }
+        assertThat(resultCroppingRatio).isEqualTo(expectedCroppingRatio);
     }
 
     private static final class ImageProperties {
         public Size size;
         public int format;
         public int rotationDegrees;
+        public Rect cropRect;
+
+        public Exif exif;
     }
 
     private OnImageCapturedCallback createMockOnImageCapturedCallback(
-            @Nullable AtomicReference<ImageProperties> resultProperties) {
+            @Nullable ResolvableFuture<ImageProperties> resultProperties) {
         OnImageCapturedCallback callback = mock(OnImageCapturedCallback.class);
         doAnswer(
                 i -> {
@@ -688,7 +1083,20 @@ public final class ImageCaptureTest {
                         ImageProperties imageProperties = new ImageProperties();
                         imageProperties.size = new Size(image.getWidth(), image.getHeight());
                         imageProperties.format = image.getFormat();
-                        imageProperties.rotationDegrees = image.getImageInfo().getRotationDegrees();
+                        imageProperties.rotationDegrees =
+                                image.getImageInfo().getRotationDegrees();
+                        imageProperties.cropRect = image.getCropRect();
+
+                        if (imageProperties.format == ImageFormat.JPEG) {
+                            ImageProxy.PlaneProxy[] planes = image.getPlanes();
+                            ByteBuffer buffer = planes[0].getBuffer();
+                            byte[] data = new byte[buffer.capacity()];
+                            buffer.get(data);
+
+                            imageProperties.exif = Exif.createFromInputStream(
+                                    new ByteArrayInputStream(data));
+                        }
+
                         resultProperties.set(imageProperties);
                     }
                     image.close();
@@ -696,5 +1104,47 @@ public final class ImageCaptureTest {
                 }).when(callback).onCaptureSuccess(any(ImageProxy.class));
 
         return callback;
+    }
+
+    private static class CountingCallback extends OnImageCapturedCallback {
+        CountDownLatch mCountDownLatch;
+        long mTimeout;
+        private int mNumOnCaptureSuccess = 0;
+        private int mNumOnErrorSuccess = 0;
+
+        List<Integer> mImageCaptureErrors = new ArrayList<>();
+
+        CountingCallback(int numTakePictures, long timeout) {
+            mTimeout = timeout;
+            mCountDownLatch = new CountDownLatch(numTakePictures);
+        }
+
+        int getNumOnCaptureSuccess() throws InterruptedException {
+            mCountDownLatch.await(mTimeout, TimeUnit.MILLISECONDS);
+            return mNumOnCaptureSuccess;
+        }
+
+        int getNumOnError() throws InterruptedException {
+            mCountDownLatch.await(mTimeout, TimeUnit.MILLISECONDS);
+            return mNumOnErrorSuccess;
+        }
+
+        List<Integer> getImageCaptureErrors() throws InterruptedException {
+            mCountDownLatch.await(mTimeout, TimeUnit.MILLISECONDS);
+            return mImageCaptureErrors;
+        }
+
+        @Override
+        public void onCaptureSuccess(@NonNull ImageProxy image) {
+            mNumOnCaptureSuccess++;
+            mCountDownLatch.countDown();
+        }
+
+        @Override
+        public void onError(@NonNull final ImageCaptureException exception) {
+            mNumOnErrorSuccess++;
+            mImageCaptureErrors.add(exception.getImageCaptureError());
+            mCountDownLatch.countDown();
+        }
     }
 }

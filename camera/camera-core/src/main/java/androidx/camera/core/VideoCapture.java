@@ -16,7 +16,6 @@
 
 package androidx.camera.core;
 
-import android.annotation.SuppressLint;
 import android.location.Location;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -41,15 +40,24 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
-import androidx.camera.core.ImageOutputConfig.RotationValue;
+import androidx.camera.core.impl.CameraInfoInternal;
+import androidx.camera.core.impl.CameraInternal;
+import androidx.camera.core.impl.ConfigProvider;
+import androidx.camera.core.impl.DeferrableSurface;
+import androidx.camera.core.impl.ImageOutputConfig;
+import androidx.camera.core.impl.ImageOutputConfig.RotationValue;
+import androidx.camera.core.impl.ImmediateSurface;
+import androidx.camera.core.impl.SessionConfig;
+import androidx.camera.core.impl.UseCaseConfig;
+import androidx.camera.core.impl.VideoCaptureConfig;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.internal.utils.UseCaseConfigUtil;
 
 import java.io.File;
 import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.nio.ByteBuffer;
-import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -63,7 +71,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @hide In the earlier stage, the VideoCapture is deprioritized.
  */
 @RestrictTo(Scope.LIBRARY_GROUP)
-@SuppressWarnings("ClassCanBeStatic") // TODO(b/141958189): Suppressed during upgrade to AGP 3.6.
 public class VideoCapture extends UseCase {
 
     /**
@@ -132,7 +139,6 @@ public class VideoCapture extends UseCase {
     /** For record the first sample written time. */
     private final AtomicBoolean mIsFirstVideoSampleWrite = new AtomicBoolean(false);
     private final AtomicBoolean mIsFirstAudioSampleWrite = new AtomicBoolean(false);
-    private final VideoCaptureConfig.Builder mUseCaseConfigBuilder;
 
     @NonNull
     MediaCodec mVideoEncoder;
@@ -148,6 +154,7 @@ public class VideoCapture extends UseCase {
     private int mAudioTrackIndex;
     /** Surface the camera writes to, which the videoEncoder uses as input. */
     Surface mCameraSurface;
+
     /** audio raw data */
     @NonNull
     private AudioRecord mAudioRecorder;
@@ -165,7 +172,6 @@ public class VideoCapture extends UseCase {
      */
     public VideoCapture(VideoCaptureConfig config) {
         super(config);
-        mUseCaseConfigBuilder = VideoCaptureConfig.Builder.fromConfig(config);
 
         // video thread start
         mVideoHandlerThread.start();
@@ -198,9 +204,9 @@ public class VideoCapture extends UseCase {
     @Override
     @Nullable
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable Integer lensFacing) {
-        VideoCaptureConfig defaults = CameraX.getDefaultUseCaseConfig(
-                VideoCaptureConfig.class, lensFacing);
+    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable CameraInfo cameraInfo) {
+        VideoCaptureConfig defaults = CameraX.getDefaultUseCaseConfig(VideoCaptureConfig.class,
+                cameraInfo);
         if (defaults != null) {
             return VideoCaptureConfig.Builder.fromConfig(defaults);
         }
@@ -216,8 +222,7 @@ public class VideoCapture extends UseCase {
     @Override
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    protected Map<String, Size> onSuggestedResolutionUpdated(
-            @NonNull Map<String, Size> suggestedResolutionMap) {
+    protected Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution) {
         if (mCameraSurface != null) {
             mVideoEncoder.stop();
             mVideoEncoder.release();
@@ -233,15 +238,8 @@ public class VideoCapture extends UseCase {
             throw new IllegalStateException("Unable to create MediaCodec due to: " + e.getCause());
         }
 
-        String cameraId = getBoundCameraId();
-        Size resolution = suggestedResolutionMap.get(cameraId);
-        if (resolution == null) {
-            throw new IllegalArgumentException(
-                    "Suggested resolution map missing resolution for camera " + cameraId);
-        }
-
-        setupEncoder(cameraId, resolution);
-        return suggestedResolutionMap;
+        setupEncoder(getCameraId(), suggestedResolution);
+        return suggestedResolution;
     }
 
     /**
@@ -255,7 +253,6 @@ public class VideoCapture extends UseCase {
      * @param executor     The executor in which the callback methods will be run.
      * @param callback     Callback for when the recorded video saving completion or failure.
      */
-    @SuppressLint("LambdaLast") // Maybe remove after https://issuetracker.google.com/135275901
     public void startRecording(@NonNull File saveLocation,
             @NonNull Executor executor, @NonNull OnVideoSavedCallback callback) {
         mIsFirstVideoSampleWrite.set(false);
@@ -275,7 +272,6 @@ public class VideoCapture extends UseCase {
      * @param executor     The executor in which the callback methods will be run.
      * @param callback     Callback for when the recorded video saving completion or failure.
      */
-    @SuppressLint("LambdaLast") // Maybe remove after https://issuetracker.google.com/135275901
     public void startRecording(
             @NonNull File saveLocation, @NonNull Metadata metadata,
             @NonNull Executor executor,
@@ -298,8 +294,9 @@ public class VideoCapture extends UseCase {
             return;
         }
 
-        String cameraId = getBoundCameraId();
-        Size resolution = getAttachedSurfaceResolution(cameraId);
+        CameraInternal attachedCamera = getCamera();
+        String cameraId = getCameraId();
+        Size resolution = getAttachedSurfaceResolution();
         try {
             // video encoder start
             Log.i(TAG, "videoEncoder start");
@@ -315,7 +312,7 @@ public class VideoCapture extends UseCase {
             return;
         }
 
-        CameraInfoInternal cameraInfoInternal = CameraX.getCameraInfo(cameraId);
+        CameraInfoInternal cameraInfoInternal = attachedCamera.getCameraInfoInternal();
         int relativeRotation = cameraInfoInternal.getSensorRotationDegrees(
                 ((ImageOutputConfig) getUseCaseConfig()).getTargetRotation(Surface.ROTATION_0));
 
@@ -409,8 +406,6 @@ public class VideoCapture extends UseCase {
         if (mCameraSurface != null) {
             releaseCameraSurface(true);
         }
-
-        super.clear();
     }
 
     private void releaseCameraSurface(final boolean releaseVideoEncoder) {
@@ -418,23 +413,17 @@ public class VideoCapture extends UseCase {
             return;
         }
 
-        final Surface surface = mCameraSurface;
         final MediaCodec videoEncoder = mVideoEncoder;
 
-        mDeferrableSurface.setOnSurfaceDetachedListener(
-                CameraXExecutors.mainThreadExecutor(),
-                new DeferrableSurface.OnSurfaceDetachedListener() {
-                    @Override
-                    public void onSurfaceDetached() {
+        // Calling close should allow termination future to complete and close the surface with
+        // the listener that was added after constructing the DeferrableSurface.
+        mDeferrableSurface.close();
+        mDeferrableSurface.getTerminationFuture().addListener(
+                () -> {
                         if (releaseVideoEncoder && videoEncoder != null) {
                             videoEncoder.release();
                         }
-
-                        if (surface != null) {
-                            surface.release();
-                        }
-                    }
-                });
+                }, CameraXExecutors.mainThreadExecutor());
 
         if (releaseVideoEncoder) {
             mVideoEncoder = null;
@@ -453,11 +442,12 @@ public class VideoCapture extends UseCase {
      * @param rotation Desired rotation of the output video.
      */
     public void setTargetRotation(@RotationValue int rotation) {
-        ImageOutputConfig oldConfig = (ImageOutputConfig) getUseCaseConfig();
+        VideoCaptureConfig oldConfig = (VideoCaptureConfig) getUseCaseConfig();
+        VideoCaptureConfig.Builder builder = VideoCaptureConfig.Builder.fromConfig(oldConfig);
         int oldRotation = oldConfig.getTargetRotation(ImageOutputConfig.INVALID_ROTATION);
         if (oldRotation == ImageOutputConfig.INVALID_ROTATION || oldRotation != rotation) {
-            mUseCaseConfigBuilder.setTargetRotation(rotation);
-            updateUseCaseConfig(mUseCaseConfigBuilder.getUseCaseConfig());
+            UseCaseConfigUtil.updateTargetRotationAndRelatedConfigs(builder, rotation);
+            updateUseCaseConfig(builder.getUseCaseConfig());
 
             // TODO(b/122846516): Update session configuration and possibly reconfigure session.
         }
@@ -481,11 +471,18 @@ public class VideoCapture extends UseCase {
         if (mCameraSurface != null) {
             releaseCameraSurface(false);
         }
-        mCameraSurface = mVideoEncoder.createInputSurface();
+        Surface cameraSurface = mVideoEncoder.createInputSurface();
+        mCameraSurface = cameraSurface;
 
         SessionConfig.Builder sessionConfigBuilder = SessionConfig.Builder.createFrom(config);
 
+        if (mDeferrableSurface != null) {
+            mDeferrableSurface.close();
+        }
         mDeferrableSurface = new ImmediateSurface(mCameraSurface);
+        mDeferrableSurface.getTerminationFuture().addListener(
+                cameraSurface::release, CameraXExecutors.mainThreadExecutor()
+        );
 
         sessionConfigBuilder.addSurface(mDeferrableSurface);
 
@@ -493,17 +490,17 @@ public class VideoCapture extends UseCase {
             @Override
             public void onError(@NonNull SessionConfig sessionConfig,
                     @NonNull SessionConfig.SessionError error) {
-                // Ensure the bound camera has not changed before calling setupEncoder.
-                // TODO(b/143915543): Ensure this never gets called by a camera that is not bound
+                // Ensure the attached camera has not changed before calling setupEncoder.
+                // TODO(b/143915543): Ensure this never gets called by a camera that is not attached
                 //  to this use case so we don't need to do this check.
-                if (isCurrentlyBoundCamera(cameraId)) {
+                if (isCurrentCamera(cameraId)) {
                     // Only reset the pipeline when the bound camera is the same.
                     setupEncoder(cameraId, resolution);
                 }
             }
         });
 
-        attachToCamera(cameraId, sessionConfigBuilder.build());
+        updateSessionConfig(sessionConfigBuilder.build());
 
         // audio encoder setup
         setAudioParametersByCamcorderProfile(resolution, cameraId);
@@ -640,10 +637,6 @@ public class VideoCapture extends UseCase {
                     break;
                 case MediaCodec.INFO_TRY_AGAIN_LATER:
                     // Timed out. Just wait until next attempt to deque.
-                case MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED:
-                    // Ignore output buffers changed since we dequeue a single buffer instead of
-                    // multiple
-                    break;
                 default:
                     videoEos = writeVideoEncodedBuffer(outputBufferId);
             }
@@ -881,6 +874,8 @@ public class VideoCapture extends UseCase {
     /** Listener containing callbacks for video file I/O events. */
     public interface OnVideoSavedCallback {
         /** Called when the video has been successfully saved. */
+        // TODO: Should remove file argument to match ImageCapture.OnImageSavedCallback
+        //  #onImageSaved()
         void onVideoSaved(@NonNull File file);
 
         /** Called when an error occurs while attempting to save the video. */
@@ -938,8 +933,9 @@ public class VideoCapture extends UseCase {
             DEFAULT_CONFIG = builder.getUseCaseConfig();
         }
 
+        @NonNull
         @Override
-        public VideoCaptureConfig getConfig(@Nullable Integer lensFacing) {
+        public VideoCaptureConfig getConfig(@Nullable CameraInfo cameraInfo) {
             return DEFAULT_CONFIG;
         }
     }
@@ -951,7 +947,7 @@ public class VideoCapture extends UseCase {
         public Location location;
     }
 
-    private final class VideoSavedListenerWrapper implements OnVideoSavedCallback {
+    private static final class VideoSavedListenerWrapper implements OnVideoSavedCallback {
 
         @NonNull
         Executor mExecutor;

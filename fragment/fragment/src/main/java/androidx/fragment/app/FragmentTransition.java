@@ -74,11 +74,11 @@ class FragmentTransition {
         void onComplete(@NonNull Fragment fragment, @NonNull CancellationSignal signal);
     }
 
-    private static final FragmentTransitionImpl PLATFORM_IMPL = Build.VERSION.SDK_INT >= 21
+    static final FragmentTransitionImpl PLATFORM_IMPL = Build.VERSION.SDK_INT >= 21
             ? new FragmentTransitionCompat21()
             : null;
 
-    private static final FragmentTransitionImpl SUPPORT_IMPL = resolveSupportImpl();
+    static final FragmentTransitionImpl SUPPORT_IMPL = resolveSupportImpl();
 
     private static FragmentTransitionImpl resolveSupportImpl() {
         try {
@@ -1070,7 +1070,6 @@ class FragmentTransition {
     /**
      * Sets the visibility of all Views in {@code views} to {@code visibility}.
      */
-    @SuppressWarnings("WeakerAccess") /* synthetic access */
     static void setViewVisibility(ArrayList<View> views, int visibility) {
         if (views == null) {
             return;

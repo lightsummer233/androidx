@@ -16,25 +16,25 @@
 
 package androidx.camera.core;
 
-import static androidx.camera.core.CameraDeviceConfig.OPTION_CAMERA_ID_FILTER;
-import static androidx.camera.core.CameraDeviceConfig.OPTION_LENS_FACING;
-import static androidx.camera.core.ImageAnalysisConfig.OPTION_BACKPRESSURE_STRATEGY;
-import static androidx.camera.core.ImageAnalysisConfig.OPTION_IMAGE_QUEUE_DEPTH;
-import static androidx.camera.core.ImageOutputConfig.OPTION_MAX_RESOLUTION;
-import static androidx.camera.core.ImageOutputConfig.OPTION_SUPPORTED_RESOLUTIONS;
-import static androidx.camera.core.ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO;
-import static androidx.camera.core.ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM;
-import static androidx.camera.core.ImageOutputConfig.OPTION_TARGET_RESOLUTION;
-import static androidx.camera.core.ImageOutputConfig.OPTION_TARGET_ROTATION;
-import static androidx.camera.core.ThreadConfig.OPTION_BACKGROUND_EXECUTOR;
-import static androidx.camera.core.UseCaseConfig.OPTION_CAPTURE_CONFIG_UNPACKER;
-import static androidx.camera.core.UseCaseConfig.OPTION_DEFAULT_CAPTURE_CONFIG;
-import static androidx.camera.core.UseCaseConfig.OPTION_DEFAULT_SESSION_CONFIG;
-import static androidx.camera.core.UseCaseConfig.OPTION_SESSION_CONFIG_UNPACKER;
-import static androidx.camera.core.UseCaseConfig.OPTION_SURFACE_OCCUPANCY_PRIORITY;
-import static androidx.camera.core.UseCaseConfig.OPTION_TARGET_CLASS;
-import static androidx.camera.core.UseCaseConfig.OPTION_TARGET_NAME;
-import static androidx.camera.core.UseCaseConfig.OPTION_USE_CASE_EVENT_CALLBACK;
+import static androidx.camera.core.impl.ImageAnalysisConfig.OPTION_BACKPRESSURE_STRATEGY;
+import static androidx.camera.core.impl.ImageAnalysisConfig.OPTION_IMAGE_QUEUE_DEPTH;
+import static androidx.camera.core.impl.ImageAnalysisConfig.OPTION_IMAGE_READER_PROXY_PROVIDER;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_MAX_RESOLUTION;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_SUPPORTED_RESOLUTIONS;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_TARGET_RESOLUTION;
+import static androidx.camera.core.impl.ImageOutputConfig.OPTION_TARGET_ROTATION;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_CAMERA_SELECTOR;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_CAPTURE_CONFIG_UNPACKER;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_DEFAULT_CAPTURE_CONFIG;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_DEFAULT_SESSION_CONFIG;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_SESSION_CONFIG_UNPACKER;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_SURFACE_OCCUPANCY_PRIORITY;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_TARGET_CLASS;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_TARGET_NAME;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_USE_CASE_EVENT_CALLBACK;
+import static androidx.camera.core.internal.ThreadConfig.OPTION_BACKGROUND_EXECUTOR;
 
 import android.media.ImageReader;
 import android.util.Log;
@@ -50,17 +50,31 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
-import androidx.camera.core.ImageOutputConfig.RotationValue;
+import androidx.camera.core.impl.CameraInfoInternal;
+import androidx.camera.core.impl.CaptureConfig;
+import androidx.camera.core.impl.ConfigProvider;
+import androidx.camera.core.impl.DeferrableSurface;
+import androidx.camera.core.impl.ImageAnalysisConfig;
+import androidx.camera.core.impl.ImageOutputConfig;
+import androidx.camera.core.impl.ImageOutputConfig.RotationValue;
+import androidx.camera.core.impl.ImmediateSurface;
+import androidx.camera.core.impl.MutableConfig;
+import androidx.camera.core.impl.MutableOptionsBundle;
+import androidx.camera.core.impl.OptionsBundle;
+import androidx.camera.core.impl.SessionConfig;
+import androidx.camera.core.impl.UseCaseConfig;
 import androidx.camera.core.impl.utils.Threads;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.internal.TargetConfig;
+import androidx.camera.core.internal.ThreadConfig;
+import androidx.camera.core.internal.utils.UseCaseConfigUtil;
+import androidx.core.util.Preconditions;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
-
 
 /**
  * A use case providing CPU accessible images for an app to perform image analysis on.
@@ -127,18 +141,13 @@ public final class ImageAnalysis extends UseCase {
     // ImageReader depth for KEEP_ONLY_LATEST mode.
     private static final int NON_BLOCKING_IMAGE_DEPTH = 4;
 
-    private final Builder mUseCaseConfigBuilder;
     @SuppressWarnings("WeakerAccess") /* synthetic access */
     final ImageAnalysisAbstractAnalyzer mImageAnalysisAbstractAnalyzer;
+    private final Object mAnalysisLock = new Object();
     @GuardedBy("mAnalysisLock")
     private ImageAnalysis.Analyzer mSubscribedAnalyzer;
-
-    @Nullable
-    private ImageReaderProxy mImageReader;
     @Nullable
     private DeferrableSurface mDeferrableSurface;
-
-    private final Object mAnalysisLock = new Object();
 
     /**
      * Creates a new image analysis use case from the given configuration.
@@ -148,11 +157,9 @@ public final class ImageAnalysis extends UseCase {
     @SuppressWarnings("WeakerAccess")
     ImageAnalysis(@NonNull ImageAnalysisConfig config) {
         super(config);
-        mUseCaseConfigBuilder = Builder.fromConfig(config);
 
         // Get the combined configuration with defaults
         ImageAnalysisConfig combinedConfig = (ImageAnalysisConfig) getUseCaseConfig();
-        setImageFormat(ImageReaderFormatRecommender.chooseCombo().imageAnalysisFormat());
 
         if (combinedConfig.getBackpressureStrategy() == STRATEGY_BLOCK_PRODUCER) {
             mImageAnalysisAbstractAnalyzer = new ImageAnalysisBlockingAnalyzer();
@@ -167,52 +174,58 @@ public final class ImageAnalysis extends UseCase {
             @NonNull ImageAnalysisConfig config, @NonNull Size resolution) {
         Threads.checkMainThread();
 
-        Executor backgroundExecutor = config.getBackgroundExecutor(
-                CameraXExecutors.highPriorityExecutor());
+        Executor backgroundExecutor = Preconditions.checkNotNull(config.getBackgroundExecutor(
+                CameraXExecutors.highPriorityExecutor()));
 
         int imageQueueDepth =
                 config.getBackpressureStrategy() == STRATEGY_BLOCK_PRODUCER
                         ? config.getImageQueueDepth() : NON_BLOCKING_IMAGE_DEPTH;
+        SafeCloseImageReaderProxy imageReaderProxy;
+        if (config.getImageReaderProxyProvider() != null) {
+            imageReaderProxy = new SafeCloseImageReaderProxy(
+                    config.getImageReaderProxyProvider().newInstance(
+                            resolution.getWidth(), resolution.getHeight(), getImageFormat(),
+                            imageQueueDepth, 0));
+        } else {
+            imageReaderProxy =
+                    new SafeCloseImageReaderProxy(ImageReaderProxys.createIsolatedReader(
+                            resolution.getWidth(),
+                            resolution.getHeight(),
+                            getImageFormat(),
+                            imageQueueDepth));
+        }
 
-        mImageReader =
-                ImageReaderProxys.createCompatibleReader(
-                        CameraX.getSurfaceManager(),
-                        cameraId,
-                        resolution.getWidth(),
-                        resolution.getHeight(),
-                        getImageFormat(),
-                        imageQueueDepth,
-                        backgroundExecutor);
-
-        tryUpdateRelativeRotation(cameraId);
+        tryUpdateRelativeRotation();
 
         mImageAnalysisAbstractAnalyzer.open();
-        mImageReader.setOnImageAvailableListener(mImageAnalysisAbstractAnalyzer,
+        imageReaderProxy.setOnImageAvailableListener(mImageAnalysisAbstractAnalyzer,
                 backgroundExecutor);
 
         SessionConfig.Builder sessionConfigBuilder = SessionConfig.Builder.createFrom(config);
 
-        mDeferrableSurface = new ImmediateSurface(mImageReader.getSurface());
+        if (mDeferrableSurface != null) {
+            mDeferrableSurface.close();
+        }
+        mDeferrableSurface = new ImmediateSurface(imageReaderProxy.getSurface());
+        mDeferrableSurface.getTerminationFuture().addListener(imageReaderProxy::safeClose,
+                CameraXExecutors.mainThreadExecutor());
 
         sessionConfigBuilder.addSurface(mDeferrableSurface);
 
-        sessionConfigBuilder.addErrorListener(new SessionConfig.ErrorListener() {
-            @Override
-            public void onError(@NonNull SessionConfig sessionConfig,
-                    @NonNull SessionConfig.SessionError error) {
-                clearPipeline();
 
-                // Ensure the bound camera has not changed before resetting.
-                // TODO(b/143915543): Ensure this never gets called by a camera that is not bound
-                //  to this use case so we don't need to do this check.
-                if (isCurrentlyBoundCamera(cameraId)) {
-                    // Only reset the pipeline when the bound camera is the same.
-                    SessionConfig.Builder sessionConfigBuilder = createPipeline(cameraId, config,
-                            resolution);
-                    attachToCamera(cameraId, sessionConfigBuilder.build());
+        sessionConfigBuilder.addErrorListener((sessionConfig, error) -> {
+            clearPipeline();
 
-                    notifyReset();
-                }
+            // Ensure the attached camera has not changed before resetting.
+            // TODO(b/143915543): Ensure this never gets called by a camera that is not attached
+            //  to this use case so we don't need to do this check.
+            if (isCurrentCamera(cameraId)) {
+                // Only reset the pipeline when the bound camera is the same.
+                SessionConfig.Builder errorSessionConfigBuilder = createPipeline(cameraId, config,
+                        resolution);
+                updateSessionConfig(errorSessionConfigBuilder.build());
+
+                notifyReset();
             }
         });
 
@@ -222,25 +235,14 @@ public final class ImageAnalysis extends UseCase {
     /**
      * Clear the internal pipeline so that the pipeline can be set up again.
      */
+    @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     void clearPipeline() {
         Threads.checkMainThread();
         mImageAnalysisAbstractAnalyzer.close();
 
-        final DeferrableSurface deferrableSurface = mDeferrableSurface;
-        mDeferrableSurface = null;
-        final ImageReaderProxy imageReaderProxy = mImageReader;
-        mImageReader = null;
-        if (deferrableSurface != null) {
-            deferrableSurface.setOnSurfaceDetachedListener(
-                    CameraXExecutors.mainThreadExecutor(),
-                    new DeferrableSurface.OnSurfaceDetachedListener() {
-                        @Override
-                        public void onSurfaceDetached() {
-                            if (imageReaderProxy != null) {
-                                imageReaderProxy.close();
-                            }
-                        }
-                    });
+        if (mDeferrableSurface != null) {
+            mDeferrableSurface.close();
+            mDeferrableSurface = null;
         }
     }
 
@@ -252,11 +254,31 @@ public final class ImageAnalysis extends UseCase {
     public void clearAnalyzer() {
         synchronized (mAnalysisLock) {
             mImageAnalysisAbstractAnalyzer.setAnalyzer(null, null);
+            mImageAnalysisAbstractAnalyzer.close();
             if (mSubscribedAnalyzer != null) {
                 notifyInactive();
             }
             mSubscribedAnalyzer = null;
         }
+    }
+
+    /**
+     * Returns the rotation of the intended target for images.
+     *
+     * <p>
+     * The rotation can be set when constructing an {@link ImageAnalysis} instance using
+     * {@link ImageAnalysis.Builder#setTargetRotation(int)}, or dynamically by calling
+     * {@link ImageAnalysis#setTargetRotation(int)}. If not set, the target rotation defaults to
+     * the value of {@link Display#getRotation()} of the default display at the time the use case
+     * is created.
+     * </p>
+     *
+     * @return The rotation of the intended target for images.
+     * @see ImageAnalysis#setTargetRotation(int)
+     */
+    @RotationValue
+    public int getTargetRotation() {
+        return ((ImageAnalysisConfig) getUseCaseConfig()).getTargetRotation();
     }
 
     /**
@@ -279,8 +301,16 @@ public final class ImageAnalysis extends UseCase {
      * {@link ImageAnalysis#setTargetRotation} to set target rotation dynamically according to
      * the {@link android.view.OrientationEventListener}, without re-creating the use case. Note
      * the OrientationEventListener output of degrees in the range [0..359] should be converted to
-     * a surface rotation, i.e. one of {@link Surface#ROTATION_0}, {@link Surface#ROTATION_90},
-     * {@link Surface#ROTATION_180}, or {@link Surface#ROTATION_270}.
+     * a surface rotation. The mapping values are listed as the following.
+     * <p>{@link android.view.OrientationEventListener#ORIENTATION_UNKNOWN}: orientation == -1
+     * <p>{@link Surface#ROTATION_0}: orientation >= 315 || orientation < 45
+     * <p>{@link Surface#ROTATION_90}: orientation >= 225 && orientation < 315
+     * <p>{@link Surface#ROTATION_180}: orientation >= 135 && orientation < 225
+     * <p>{@link Surface#ROTATION_270}: orientation >= 45 && orientation < 135
+     *
+     * <p>When this function is called, value set by
+     * {@link ImageAnalysis.Builder#setTargetResolution(Size)} will be updated automatically to
+     * make sure the suitable resolution can be selected when the use case is bound.
      *
      * <p>If not set here or by configuration, the target rotation will default to the value of
      * {@link Display#getRotation()} of the default display at the time the
@@ -292,10 +322,11 @@ public final class ImageAnalysis extends UseCase {
      */
     public void setTargetRotation(@RotationValue int rotation) {
         ImageAnalysisConfig oldConfig = (ImageAnalysisConfig) getUseCaseConfig();
+        Builder builder = Builder.fromConfig(oldConfig);
         int oldRotation = oldConfig.getTargetRotation(ImageOutputConfig.INVALID_ROTATION);
         if (oldRotation == ImageOutputConfig.INVALID_ROTATION || oldRotation != rotation) {
-            mUseCaseConfigBuilder.setTargetRotation(rotation);
-            updateUseCaseConfig(mUseCaseConfigBuilder.getUseCaseConfig());
+            UseCaseConfigUtil.updateTargetRotationAndRelatedConfigs(builder, rotation);
+            updateUseCaseConfig(builder.getUseCaseConfig());
 
             // TODO(b/122846516): Update session configuration and possibly reconfigure session.
             // For now we'll just update the relative rotation value.
@@ -305,7 +336,7 @@ public final class ImageAnalysis extends UseCase {
             // Old
             // configuration lens facing should match new configuration.
             try {
-                tryUpdateRelativeRotation(getBoundCameraId());
+                tryUpdateRelativeRotation();
             } catch (Exception e) {
                 // Likely don't yet have permissions. This is expected if this method is called
                 // before
@@ -336,12 +367,55 @@ public final class ImageAnalysis extends UseCase {
      */
     public void setAnalyzer(@NonNull Executor executor, @NonNull Analyzer analyzer) {
         synchronized (mAnalysisLock) {
-            mImageAnalysisAbstractAnalyzer.setAnalyzer(executor, analyzer);
+            mImageAnalysisAbstractAnalyzer.open();
+            mImageAnalysisAbstractAnalyzer.setAnalyzer(executor, image -> {
+                if (getViewPortCropRect() != null) {
+                    image.setViewPortRect(getViewPortCropRect());
+                    image.setCropRect(getViewPortCropRect());
+                }
+                analyzer.analyze(image);
+            });
             if (mSubscribedAnalyzer == null) {
                 notifyActive();
             }
             mSubscribedAnalyzer = analyzer;
         }
+    }
+
+    /**
+     * Returns the mode with which images are acquired from the {@linkplain ImageReader image
+     * producer}.
+     *
+     * <p>
+     * The backpressure strategy is set when constructing an {@link ImageAnalysis} instance using
+     * {@link ImageAnalysis.Builder#setBackpressureStrategy(int)}. If not set, it defaults to
+     * {@link ImageAnalysis#STRATEGY_KEEP_ONLY_LATEST}.
+     * </p>
+     *
+     * @return The backpressure strategy applied to the image producer.
+     * @see ImageAnalysis.Builder#setBackpressureStrategy(int)
+     */
+    @BackpressureStrategy
+    public int getBackpressureStrategy() {
+        return ((ImageAnalysisConfig) getUseCaseConfig()).getBackpressureStrategy();
+    }
+
+    /**
+     * Returns the number of images available to the camera pipeline, including the image being
+     * analyzed, for the {@link #STRATEGY_BLOCK_PRODUCER} backpressure mode.
+     *
+     * <p>
+     * The image queue depth is set when constructing an {@link ImageAnalysis} instance using
+     * {@link ImageAnalysis.Builder#setImageQueueDepth(int)}. If not set, and this option is used
+     * by the backpressure strategy, the default will be a queue depth of 6 images.
+     * </p>
+     *
+     * @return The image queue depth for the {@link #STRATEGY_BLOCK_PRODUCER} backpressure mode.
+     * @see ImageAnalysis.Builder#setImageQueueDepth(int)
+     * @see ImageAnalysis.Builder#setBackpressureStrategy(int)
+     */
+    public int getImageQueueDepth() {
+        return ((ImageAnalysisConfig) getUseCaseConfig()).getImageQueueDepth();
     }
 
     @Override
@@ -359,7 +433,17 @@ public final class ImageAnalysis extends UseCase {
     @Override
     public void clear() {
         clearPipeline();
-        super.clear();
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @Override
+    public void onDestroy() {
+        clearAnalyzer();
     }
 
     /**
@@ -370,9 +454,9 @@ public final class ImageAnalysis extends UseCase {
     @Override
     @Nullable
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable Integer lensFacing) {
+    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable CameraInfo cameraInfo) {
         ImageAnalysisConfig defaults = CameraX.getDefaultUseCaseConfig(ImageAnalysisConfig.class,
-                lensFacing);
+                cameraInfo);
         if (defaults != null) {
             return Builder.fromConfig(defaults);
         }
@@ -388,31 +472,19 @@ public final class ImageAnalysis extends UseCase {
     @Override
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    protected Map<String, Size> onSuggestedResolutionUpdated(
-            @NonNull Map<String, Size> suggestedResolutionMap) {
+    protected Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution) {
         final ImageAnalysisConfig config = (ImageAnalysisConfig) getUseCaseConfig();
 
-        String cameraId = getBoundCameraId();
+        SessionConfig.Builder sessionConfigBuilder = createPipeline(getCameraId(), config,
+                suggestedResolution);
+        updateSessionConfig(sessionConfigBuilder.build());
 
-        Size resolution = suggestedResolutionMap.get(cameraId);
-        if (resolution == null) {
-            throw new IllegalArgumentException(
-                    "Suggested resolution map missing resolution for camera " + cameraId);
-        }
-
-        if (mImageReader != null) {
-            mImageReader.close();
-        }
-
-        SessionConfig.Builder sessionConfigBuilder = createPipeline(cameraId, config, resolution);
-        attachToCamera(cameraId, sessionConfigBuilder.build());
-
-        return suggestedResolutionMap;
+        return suggestedResolution;
     }
 
-    private void tryUpdateRelativeRotation(String cameraId) {
+    private void tryUpdateRelativeRotation() {
         ImageOutputConfig config = (ImageOutputConfig) getUseCaseConfig();
-        CameraInfoInternal cameraInfoInternal = CameraX.getCameraInfo(cameraId);
+        CameraInfoInternal cameraInfoInternal = getCamera().getCameraInfoInternal();
         mImageAnalysisAbstractAnalyzer.setRelativeRotation(
                 cameraInfoInternal.getSensorRotationDegrees(
                         config.getTargetRotation(Surface.ROTATION_0)));
@@ -477,8 +549,7 @@ public final class ImageAnalysis extends UseCase {
          * {@link androidx.camera.camera2} implementation additional detail can be found in
          * {@link android.hardware.camera2.CameraDevice} documentation.
          *
-         * @param image           The image to analyze
-
+         * @param image The image to analyze
          * @see android.media.Image#getTimestamp()
          * @see android.hardware.camera2.CaptureResult#SENSOR_TIMESTAMP
          */
@@ -517,15 +588,14 @@ public final class ImageAnalysis extends UseCase {
 
         @NonNull
         @Override
-        public ImageAnalysisConfig getConfig(@Nullable Integer lensFacing) {
+        public ImageAnalysisConfig getConfig(@Nullable CameraInfo cameraInfo) {
             return DEFAULT_CONFIG;
         }
     }
 
     /** Builder for a {@link ImageAnalysis}. */
     public static final class Builder
-            implements CameraDeviceConfig.Builder<Builder>,
-            ImageOutputConfig.Builder<Builder>,
+            implements ImageOutputConfig.Builder<Builder>,
             ThreadConfig.Builder<Builder>,
             UseCaseConfig.Builder<ImageAnalysis, ImageAnalysisConfig, Builder> {
 
@@ -698,44 +768,6 @@ public final class ImageAnalysis extends UseCase {
             return this;
         }
 
-        // Implementations of CameraDeviceConfig.Builder default methods
-
-        /**
-         * Sets the primary camera to be configured based on the direction the lens is facing.
-         *
-         * <p>If multiple cameras exist with equivalent lens facing direction, the first ("primary")
-         * camera for that direction will be chosen.
-         *
-         * @param lensFacing The direction of the camera's lens.
-         * @return the current Builder.
-         * @hide
-         */
-        @RestrictTo(Scope.LIBRARY_GROUP)
-        @Override
-        @NonNull
-        public Builder setLensFacing(@CameraSelector.LensFacing int lensFacing) {
-            getMutableConfig().insertOption(OPTION_LENS_FACING, lensFacing);
-            return this;
-        }
-
-        /**
-         * Sets a {@link CameraIdFilter} that filters out the unavailable camera id.
-         *
-         * <p>The camera id filter will be used to filter those cameras with lens facing
-         * specified in the config.
-         *
-         * @param cameraIdFilter The {@link CameraIdFilter}.
-         * @return the current Builder.
-         * @hide
-         */
-        @RestrictTo(Scope.LIBRARY_GROUP)
-        @Override
-        @NonNull
-        public Builder setCameraIdFilter(@NonNull CameraIdFilter cameraIdFilter) {
-            getMutableConfig().insertOption(OPTION_CAMERA_ID_FILTER, cameraIdFilter);
-            return this;
-        }
-
         // Implementations of ImageOutputConfig.Builder default methods
 
         /**
@@ -777,8 +809,7 @@ public final class ImageAnalysis extends UseCase {
          * <p>The aspect ratio is the ratio of width to height in the sensor orientation.
          *
          * <p>It is not allowed to set both target aspect ratio and target resolution on the same
-         * use case.  Attempting so will throw an IllegalArgumentException when building the
-         * Config.
+         * use case. Attempting so will throw an IllegalArgumentException when building the Config.
          *
          * <p>The target aspect ratio is used as a hint when determining the resulting output aspect
          * ratio which may differ from the request, possibly due to device constraints.
@@ -842,13 +873,13 @@ public final class ImageAnalysis extends UseCase {
          * higher priority before resolutions of different aspect ratios.
          *
          * <p>It is not allowed to set both target aspect ratio and target resolution on the same
-         * use case.  Attempting so will throw an IllegalArgumentException when building the
-         * Config.
+         * use case. Attempting so will throw an IllegalArgumentException when building the Config.
          *
-         * <p>The resolution {@link Size} should be expressed at the use cases's target rotation.
-         * For example, a device with portrait natural orientation in natural target rotation
-         * requesting a portrait image may specify 480x640, and the same device, rotated 90 degrees
-         * and targeting landscape orientation may specify 640x480.
+         * <p>The resolution {@link Size} should be expressed in the coordinate frame after
+         * rotating the supported sizes by the target rotation. For example, a device with
+         * portrait natural orientation in natural target rotation requesting a portrait image
+         * may specify 480x640, and the same device, rotated 90 degrees and targeting landscape
+         * orientation may specify 640x480.
          *
          * <p>The maximum available resolution that could be selected for an {@link ImageAnalysis}
          * is limited to be under 1080p. The limitation of 1080p for {@link ImageAnalysis} has
@@ -972,12 +1003,31 @@ public final class ImageAnalysis extends UseCase {
         }
 
         /** @hide */
+        @RestrictTo(Scope.LIBRARY)
+        @Override
+        @NonNull
+        public Builder setCameraSelector(@NonNull CameraSelector cameraSelector) {
+            getMutableConfig().insertOption(OPTION_CAMERA_SELECTOR, cameraSelector);
+            return this;
+        }
+
+        /** @hide */
         @RestrictTo(Scope.LIBRARY_GROUP)
         @Override
         @NonNull
         public Builder setUseCaseEventCallback(
                 @NonNull UseCase.EventCallback useCaseEventCallback) {
             getMutableConfig().insertOption(OPTION_USE_CASE_EVENT_CALLBACK, useCaseEventCallback);
+            return this;
+        }
+
+        /** @hide */
+        @NonNull
+        @RestrictTo(Scope.LIBRARY_GROUP)
+        public Builder setImageReaderProxyProvider(
+                @NonNull ImageReaderProxyProvider imageReaderProxyProvider) {
+            getMutableConfig().insertOption(OPTION_IMAGE_READER_PROXY_PROVIDER,
+                    imageReaderProxyProvider);
             return this;
         }
     }

@@ -22,11 +22,13 @@ import android.os.Bundle;
 import android.os.Parcelable;
 import android.util.Log;
 import android.util.SparseArray;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.os.CancellationSignal;
 import androidx.core.view.ViewCompat;
 import androidx.fragment.R;
 import androidx.lifecycle.Lifecycle;
@@ -45,7 +47,10 @@ class FragmentStateManager {
     @NonNull
     private final Fragment mFragment;
 
+    private boolean mMovingToState = false;
     private int mFragmentManagerState = Fragment.INITIALIZING;
+    private CancellationSignal mEnterAnimationCancellationSignal;
+    private CancellationSignal mExitAnimationCancellationSignal;
 
     /**
      * Create a FragmentStateManager from a brand new Fragment instance.
@@ -175,16 +180,37 @@ class FragmentStateManager {
                 // actually added to the layout (mInLayout).
                 maxState = Math.max(mFragmentManagerState, Fragment.CREATED);
             } else {
-                // But don't allow their state to progress upward beyond CREATED
-                // if they're not in a layout
-                maxState = Math.min(maxState, Fragment.CREATED);
+                if (mFragmentManagerState < Fragment.ACTIVITY_CREATED) {
+                    // But while they are not in the layout, don't allow their
+                    // state to progress upward until the FragmentManager state
+                    // is at least ACTIVITY_CREATED. This ensures they get the onInflate()
+                    // callback before being attached or created.
+                    maxState = Math.min(maxState, mFragment.mState);
+                } else {
+                    // Once the FragmentManager state is at least ACTIVITY_CREATED
+                    // their state can progress up to CREATED as we assume that
+                    // they are not ever going to be in layout
+                    maxState = Math.min(maxState, Fragment.CREATED);
+                }
             }
         }
         // Fragments that are not currently added will sit in the CREATED state.
         if (!mFragment.mAdded) {
             maxState = Math.min(maxState, Fragment.CREATED);
         }
-        if (mFragment.mRemoving) {
+        SpecialEffectsController.Operation.Type awaitingEffect = null;
+        if (FragmentManager.USE_STATE_MANAGER && mFragment.mContainer != null) {
+            SpecialEffectsController controller = SpecialEffectsController.getOrCreateController(
+                    mFragment.mContainer, mFragment.getParentFragmentManager());
+            awaitingEffect = controller.getAwaitingCompletionType(this);
+        }
+        if (awaitingEffect == SpecialEffectsController.Operation.Type.ADD) {
+            // Fragments awaiting their enter effects cannot proceed beyond that state
+            maxState = Math.min(maxState, Fragment.AWAITING_ENTER_EFFECTS);
+        } else if (awaitingEffect == SpecialEffectsController.Operation.Type.REMOVE) {
+            // Fragments that are in the process of being removed shouldn't go below that state
+            maxState = Math.max(maxState, Fragment.AWAITING_EXIT_EFFECTS);
+        } else if (mFragment.mRemoving) {
             if (mFragment.isInBackStack()) {
                 // Fragments on the back stack shouldn't go higher than CREATED
                 maxState = Math.min(maxState, Fragment.CREATED);
@@ -216,76 +242,111 @@ class FragmentStateManager {
     }
 
     void moveToExpectedState() {
-        int newState;
-        while ((newState = computeExpectedState()) != mFragment.mState) {
-            if (newState > mFragment.mState) {
-                // Moving upward
-                int nextStep = mFragment.mState + 1;
-                // TODO cancel exit animations
-                switch (nextStep) {
-                    case Fragment.ATTACHED:
-                        attach();
-                        break;
-                    case Fragment.CREATED:
-                        create();
-                        break;
-                    case Fragment.ACTIVITY_CREATED:
-                        ensureInflatedView();
-                        createView();
-                        activityCreated();
-                        restoreViewState();
-                        break;
-                    case Fragment.STARTED:
-                        start();
-                        break;
-                    case Fragment.RESUMED:
-                        resume();
-                        break;
-                }
-            } else {
-                // Moving downward
-                int nextStep = mFragment.mState - 1;
-                switch (nextStep) {
-                    case Fragment.STARTED:
-                        pause();
-                        break;
-                    case Fragment.ACTIVITY_CREATED:
-                        stop();
-                        break;
-                    case Fragment.CREATED:
-                        if (FragmentManager.isLoggingEnabled(Log.DEBUG)) {
-                            Log.d(TAG, "movefrom ACTIVITY_CREATED: " + mFragment);
-                        }
-                        // TODO call saveViewState()
-                        // TODO start exit animations
-                        // TODO destroy the view
-                        break;
-                    case Fragment.ATTACHED:
-                        // TODO move this into destroy()
-                        boolean beingRemoved = mFragment.mRemoving && !mFragment.isInBackStack();
-                        if (beingRemoved
-                                || mFragmentStore.getNonConfig().shouldDestroy(mFragment)) {
-                            mFragmentStore.makeInactive(this);
-                        } else {
-                            if (mFragment.mTargetWho != null) {
-                                Fragment target = mFragmentStore.findActiveFragment(
-                                        mFragment.mTargetWho);
-                                if (target != null && target.mRetainInstance) {
-                                    // Only keep references to other retained Fragments
-                                    // to avoid developers accessing Fragments that
-                                    // are never coming back
-                                    mFragment.mTarget = target;
+        if (mMovingToState) {
+            if (FragmentManager.isLoggingEnabled(Log.VERBOSE)) {
+                Log.v(FragmentManager.TAG, "Ignoring re-entrant call to "
+                        + "moveToExpectedState() for " + getFragment());
+            }
+            return;
+        }
+        try {
+            mMovingToState = true;
+
+            int newState;
+            while ((newState = computeExpectedState()) != mFragment.mState) {
+                if (newState > mFragment.mState) {
+                    // Moving upward
+                    int nextStep = mFragment.mState + 1;
+                    // Cancel any ongoing exit animations as we're moving the state upward
+                    if (mExitAnimationCancellationSignal != null) {
+                        mExitAnimationCancellationSignal.cancel();
+                    }
+                    switch (nextStep) {
+                        case Fragment.ATTACHED:
+                            attach();
+                            break;
+                        case Fragment.CREATED:
+                            create();
+                            break;
+                        case Fragment.AWAITING_EXIT_EFFECTS:
+                            ensureInflatedView();
+                            createView();
+                            activityCreated();
+                            break;
+                        case Fragment.ACTIVITY_CREATED:
+                            if (mFragment.mView != null && mFragment.mContainer != null) {
+                                SpecialEffectsController controller = SpecialEffectsController
+                                        .getOrCreateController(mFragment.mContainer,
+                                                mFragment.getParentFragmentManager());
+                                mEnterAnimationCancellationSignal = new CancellationSignal();
+                                controller.enqueueAdd(this,
+                                        mEnterAnimationCancellationSignal);
+                            }
+                            mFragment.mState = Fragment.ACTIVITY_CREATED;
+                            break;
+                        case Fragment.STARTED:
+                            start();
+                            break;
+                        case Fragment.AWAITING_ENTER_EFFECTS:
+                            mFragment.mState = Fragment.AWAITING_ENTER_EFFECTS;
+                            break;
+                        case Fragment.RESUMED:
+                            resume();
+                            break;
+                    }
+                } else {
+                    // Moving downward
+                    int nextStep = mFragment.mState - 1;
+                    // Cancel any ongoing enter animations as we're moving the state downward
+                    if (mEnterAnimationCancellationSignal != null) {
+                        mEnterAnimationCancellationSignal.cancel();
+                    }
+                    switch (nextStep) {
+                        case Fragment.AWAITING_ENTER_EFFECTS:
+                            pause();
+                            break;
+                        case Fragment.STARTED:
+                            mFragment.mState = Fragment.STARTED;
+                            break;
+                        case Fragment.ACTIVITY_CREATED:
+                            stop();
+                            break;
+                        case Fragment.AWAITING_EXIT_EFFECTS:
+                            if (FragmentManager.isLoggingEnabled(Log.DEBUG)) {
+                                Log.d(TAG, "movefrom ACTIVITY_CREATED: " + mFragment);
+                            }
+                            if (mFragment.mView != null) {
+                                // Need to save the current view state if not done already
+                                // by saveInstanceState()
+                                if (mFragment.mSavedViewState == null) {
+                                    saveViewState();
                                 }
                             }
-                        }
-                        // TODO wait for animations to complete
-                        destroy();
-                        break;
-                    case Fragment.INITIALIZING:
-                        detach();
-                        break;
+                            if (mFragment.mView != null && mFragment.mContainer != null
+                                    && mFragmentManagerState > Fragment.INITIALIZING) {
+                                SpecialEffectsController controller = SpecialEffectsController
+                                        .getOrCreateController(mFragment.mContainer,
+                                                mFragment.getParentFragmentManager());
+                                mExitAnimationCancellationSignal = new CancellationSignal();
+                                controller.enqueueRemove(this,
+                                        mExitAnimationCancellationSignal);
+                            }
+                            mFragment.mState = Fragment.AWAITING_EXIT_EFFECTS;
+                            break;
+                        case Fragment.CREATED:
+                            destroyFragmentView();
+                            break;
+                        case Fragment.ATTACHED:
+                            destroy();
+                            break;
+                        case Fragment.INITIALIZING:
+                            detach();
+                            break;
+                    }
                 }
             }
+        } finally {
+            mMovingToState = false;
         }
     }
 
@@ -298,6 +359,7 @@ class FragmentStateManager {
                     mFragment.mSavedFragmentState), null, mFragment.mSavedFragmentState);
             if (mFragment.mView != null) {
                 mFragment.mView.setSaveFromParentEnabled(false);
+                mFragment.mView.setTag(R.id.fragment_container_view_tag, mFragment);
                 if (mFragment.mHidden) mFragment.mView.setVisibility(View.GONE);
                 mFragment.onViewCreated(mFragment.mView, mFragment.mSavedFragmentState);
                 mDispatcher.dispatchOnFragmentViewCreated(
@@ -360,7 +422,10 @@ class FragmentStateManager {
             targetFragmentStateManager = null;
         }
         if (targetFragmentStateManager != null) {
-            targetFragmentStateManager.moveToExpectedState();
+            if (FragmentManager.USE_STATE_MANAGER
+                    || targetFragmentStateManager.getFragment().mState < Fragment.CREATED) {
+                targetFragmentStateManager.moveToExpectedState();
+            }
         }
         mFragment.mHost = mFragment.mFragmentManager.getHost();
         mFragment.mParentFragment = mFragment.mFragmentManager.getParent();
@@ -394,6 +459,8 @@ class FragmentStateManager {
         if (FragmentManager.isLoggingEnabled(Log.DEBUG)) {
             Log.d(TAG, "moveto CREATE_VIEW: " + mFragment);
         }
+        LayoutInflater layoutInflater = mFragment.performGetLayoutInflater(
+                mFragment.mSavedFragmentState);
         ViewGroup container = null;
         if (mFragment.mContainer != null) {
             container = mFragment.mContainer;
@@ -417,13 +484,19 @@ class FragmentStateManager {
             }
         }
         mFragment.mContainer = container;
-        mFragment.performCreateView(mFragment.performGetLayoutInflater(
-                mFragment.mSavedFragmentState), container, mFragment.mSavedFragmentState);
+        mFragment.performCreateView(layoutInflater, container, mFragment.mSavedFragmentState);
         if (mFragment.mView != null) {
             mFragment.mView.setSaveFromParentEnabled(false);
             mFragment.mView.setTag(R.id.fragment_container_view_tag, mFragment);
             if (container != null) {
-                container.addView(mFragment.mView);
+                // Ensure that our new Fragment is placed in the right index
+                // based on its relative position to Fragments already in the
+                // same container
+                int index = mFragmentStore.findFragmentIndexInContainer(mFragment);
+                container.addView(mFragment.mView, index);
+                if (FragmentManager.USE_STATE_MANAGER) {
+                    mFragment.mView.setVisibility(View.INVISIBLE);
+                }
             }
             if (mFragment.mHidden) {
                 mFragment.mView.setVisibility(View.GONE);
@@ -446,16 +519,6 @@ class FragmentStateManager {
         mFragment.performActivityCreated(mFragment.mSavedFragmentState);
         mDispatcher.dispatchOnFragmentActivityCreated(
                 mFragment, mFragment.mSavedFragmentState, false);
-    }
-
-    void restoreViewState() {
-        if (FragmentManager.isLoggingEnabled(Log.DEBUG)) {
-            Log.d(TAG, "moveto RESTORE_VIEW_STATE: " + mFragment);
-        }
-        if (mFragment.mView != null) {
-            mFragment.restoreViewState(mFragment.mSavedFragmentState);
-        }
-        mFragment.mSavedFragmentState = null;
     }
 
     void start() {
@@ -569,6 +632,18 @@ class FragmentStateManager {
         }
     }
 
+    void destroyFragmentView() {
+        mFragment.performDestroyView();
+        mDispatcher.dispatchOnFragmentViewDestroyed(mFragment, false);
+        mFragment.mContainer = null;
+        mFragment.mView = null;
+        // Set here to ensure that Observers are called after
+        // the Fragment's view is set to null
+        mFragment.mViewLifecycleOwner = null;
+        mFragment.mViewLifecycleOwnerLiveData.setValue(null);
+        mFragment.mInLayout = false;
+    }
+
     void destroy() {
         if (FragmentManager.isLoggingEnabled(Log.DEBUG)) {
             Log.d(TAG, "movefrom CREATED: " + mFragment);
@@ -592,7 +667,34 @@ class FragmentStateManager {
             }
             mFragment.performDestroy();
             mDispatcher.dispatchOnFragmentDestroyed(mFragment, false);
+            // Ensure that any Fragment that had this Fragment as its
+            // target Fragment retains a reference to the Fragment
+            for (FragmentStateManager fragmentStateManager :
+                    mFragmentStore.getActiveFragmentStateManagers()) {
+                if (fragmentStateManager != null) {
+                    Fragment fragment = fragmentStateManager.getFragment();
+                    if (mFragment.mWho.equals(fragment.mTargetWho)) {
+                        fragment.mTarget = mFragment;
+                        fragment.mTargetWho = null;
+                    }
+                }
+            }
+            if (mFragment.mTargetWho != null) {
+                // Restore the target Fragment so that it can be accessed
+                // even after the Fragment is removed.
+                mFragment.mTarget = mFragmentStore.findActiveFragment(mFragment.mTargetWho);
+            }
+            mFragmentStore.makeInactive(this);
         } else {
+            if (mFragment.mTargetWho != null) {
+                Fragment target = mFragmentStore.findActiveFragment(mFragment.mTargetWho);
+                if (target != null && target.mRetainInstance) {
+                    // Only keep references to other retained Fragments
+                    // to avoid developers accessing Fragments that
+                    // are never coming back
+                    mFragment.mTarget = target;
+                }
+            }
             mFragment.mState = Fragment.ATTACHED;
         }
     }

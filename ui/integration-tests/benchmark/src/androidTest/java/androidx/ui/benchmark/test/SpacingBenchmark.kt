@@ -31,13 +31,18 @@ import androidx.ui.benchmark.toggleStateBenchmarkDraw
 import androidx.ui.benchmark.toggleStateBenchmarkLayout
 import androidx.ui.benchmark.toggleStateBenchmarkMeasure
 import androidx.ui.benchmark.toggleStateBenchmarkRecompose
-import androidx.ui.core.Dp
-import androidx.ui.core.dp
-import androidx.ui.layout.Container
-import androidx.ui.layout.LayoutPadding
-import androidx.ui.layout.Padding
+import androidx.ui.core.Layout
+import androidx.ui.core.Modifier
+import androidx.ui.core.offset
+import androidx.ui.integration.test.ToggleableTestCase
+import androidx.ui.layout.InnerPadding
+import androidx.ui.layout.padding
 import androidx.ui.test.ComposeTestCase
-import androidx.ui.test.ToggleableTestCase
+import androidx.ui.unit.Dp
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
+import androidx.ui.unit.isFinite
+import androidx.ui.unit.min
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -169,7 +174,7 @@ private sealed class PaddingTestCase : ComposeTestCase,
         val padding = state { 5.dp }
         paddingState = padding
 
-        Container(expanded = true) {
+        FillerContainer {
             emitPaddedContainer(padding.value) {
                 emitPaddedContainer(padding.value) {
                     emitPaddedContainer(padding.value) {
@@ -183,23 +188,76 @@ private sealed class PaddingTestCase : ComposeTestCase,
     }
 
     @Composable
-    abstract fun emitPaddedContainer(padding: Dp, child: @Composable() () -> Unit)
+    abstract fun emitPaddedContainer(padding: Dp, child: @Composable () -> Unit)
+}
+
+@Composable
+fun FillerContainer(modifier: Modifier = Modifier, children: @Composable () -> Unit) {
+    Layout(children, modifier) { measurable, constraints, _ ->
+        val childConstraints = constraints.copy(minWidth = 0.ipx, minHeight = 0.ipx)
+        val placeable = measurable.firstOrNull()?.measure(childConstraints)
+        val width =
+            if (constraints.maxWidth.isFinite()) constraints.maxWidth else placeable?.width ?: 0.ipx
+        val height =
+            if (constraints.maxHeight.isFinite()) {
+                constraints.maxHeight
+            } else {
+                placeable?.height ?: 0.ipx
+            }
+        layout(width, height) {
+            placeable?.place(0.ipx, 0.ipx)
+        }
+    }
 }
 
 private class ModifierTestCase : PaddingTestCase() {
 
     @Composable
-    override fun emitPaddedContainer(padding: Dp, child: @Composable() () -> Unit) {
-        Container(expanded = true, modifier = LayoutPadding(padding), children = child)
+    override fun emitPaddedContainer(padding: Dp, child: @Composable () -> Unit) {
+        FillerContainer(Modifier.padding(padding), child)
     }
 }
 
 private class NoModifierTestCase : PaddingTestCase() {
 
     @Composable
-    override fun emitPaddedContainer(padding: Dp, child: @Composable() () -> Unit) {
-        Container(expanded = true) {
-            Padding(padding = padding, children = child)
+    override fun emitPaddedContainer(padding: Dp, child: @Composable () -> Unit) {
+        FillerContainer {
+            Padding(all = padding, children = child)
+        }
+    }
+}
+
+// The Padding composable function has been removed in favour of modifier. Keeping this private
+// implementation to benchmark it against a modifier.
+@Composable
+private fun Padding(
+    all: Dp,
+    children: @Composable () -> Unit
+) {
+    val padding = InnerPadding(all)
+    Layout(children) { measurables, constraints, _ ->
+        val measurable = measurables.firstOrNull()
+        if (measurable == null) {
+            layout(constraints.minWidth, constraints.minHeight) { }
+        } else {
+            val paddingLeft = padding.start.toIntPx()
+            val paddingTop = padding.top.toIntPx()
+            val paddingRight = padding.end.toIntPx()
+            val paddingBottom = padding.bottom.toIntPx()
+            val horizontalPadding = (paddingLeft + paddingRight)
+            val verticalPadding = (paddingTop + paddingBottom)
+
+            val newConstraints = constraints.offset(-horizontalPadding, -verticalPadding)
+            val placeable = measurable.measure(newConstraints)
+            val width =
+                min(placeable.width + horizontalPadding, constraints.maxWidth)
+            val height =
+                min(placeable.height + verticalPadding, constraints.maxHeight)
+
+            layout(width, height) {
+                placeable.place(paddingLeft, paddingTop)
+            }
         }
     }
 }

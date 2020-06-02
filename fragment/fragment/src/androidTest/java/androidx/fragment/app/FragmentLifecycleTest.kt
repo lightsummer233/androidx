@@ -350,12 +350,31 @@ class FragmentLifecycleTest {
         assertThat(fragment2.lifecycle.currentState).isEqualTo(Lifecycle.State.CREATED)
     }
 
+    @Test
+    @UiThreadTest
+    fun addChildFragmentInAttach() {
+        val viewModelStore = ViewModelStore()
+        val fc = FragmentController.createController(
+            ControllerHostCallbacks(activityRule.activity, viewModelStore)
+        )
+        fc.attachHost(null)
+
+        val fm = fc.supportFragmentManager
+
+        fm.beginTransaction()
+            .add(android.R.id.content, AddChildInOnAttachFragment())
+            .commitNow()
+
+        fc.dispatchCreate()
+    }
+
     /**
      * This test confirms that as long as a parent fragment has called super.onCreate,
      * any child fragments added, committed and with transactions executed will be brought
      * to at least the CREATED state by the time the parent fragment receives onCreateView.
      * This means the child fragment will have received onAttach/onCreate.
      */
+    @Suppress("DEPRECATION")
     @Test
     @UiThreadTest
     fun childFragmentManagerAttach() {
@@ -546,6 +565,57 @@ class FragmentLifecycleTest {
 
         assertWithMessage("ChildFragment lifecycle instance is same")
             .that(lifecycle).isNotSameInstanceAs(childFragment.lifecycle)
+    }
+
+    @Test
+    @UiThreadTest
+    fun childFragmentManagerDestroyedWhenFragmentRemoved() {
+        val viewModelStore = ViewModelStore()
+        var fc = activityRule.startupFragmentController(viewModelStore)
+        var fm = fc.supportFragmentManager
+
+        val fragment = StrictFragment()
+        fm.beginTransaction()
+            .add(fragment, "tag")
+            .commitNow()
+
+        fm.beginTransaction()
+            .remove(fragment)
+            .commitNow()
+
+        fc = fc.restart(activityRule, viewModelStore, false)
+        fm = fc.supportFragmentManager
+
+        fm.beginTransaction()
+            .add(fragment, "tag")
+            .commitNow()
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    @UiThreadTest
+    fun childFragmentManagerDestroyedWhenRetainedFragmentRemoved() {
+        val viewModelStore = ViewModelStore()
+        var fc = activityRule.startupFragmentController(viewModelStore)
+        var fm = fc.supportFragmentManager
+
+        // Not using StrictFragment here, retained fragment wont go to ATTACHED
+        val fragment = Fragment()
+        fragment.retainInstance = true
+        fm.beginTransaction()
+            .add(fragment, "tag")
+            .commitNow()
+
+        fm.beginTransaction()
+            .remove(fragment)
+            .commitNow()
+
+        fc = fc.restart(activityRule, viewModelStore, false)
+        fm = fc.supportFragmentManager
+
+        fm.beginTransaction()
+            .add(fragment, "tag")
+            .commitNow()
     }
 
     /**
@@ -1312,6 +1382,16 @@ class FragmentLifecycleTest {
         override fun onAttach(context: Context) {
             super.onAttach(context)
             string = requireArguments().getString("string", "NO VALUE")
+        }
+    }
+
+    class AddChildInOnAttachFragment : StrictFragment() {
+        override fun onAttach(context: Context) {
+            super.onAttach(context)
+
+            childFragmentManager.beginTransaction()
+                .add(Fragment(), "child")
+                .commitNow()
         }
     }
 

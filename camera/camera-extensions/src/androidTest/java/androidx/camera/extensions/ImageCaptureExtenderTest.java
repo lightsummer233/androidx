@@ -19,7 +19,9 @@ package androidx.camera.extensions;
 import static com.google.common.truth.Truth.assertThat;
 
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -44,8 +46,8 @@ import androidx.camera.camera2.impl.CameraEventCallbacks;
 import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
-import androidx.camera.core.CaptureProcessor;
 import androidx.camera.core.ImageCapture;
+import androidx.camera.core.impl.CaptureProcessor;
 import androidx.camera.extensions.ExtensionsManager.EffectMode;
 import androidx.camera.extensions.impl.CaptureStageImpl;
 import androidx.camera.extensions.impl.ImageCaptureExtenderImpl;
@@ -73,6 +75,7 @@ import java.util.concurrent.TimeoutException;
 
 @RunWith(AndroidJUnit4.class)
 public class ImageCaptureExtenderTest {
+    private static final String EXTENSION_AVAILABLE_CAMERA_ID = "0";
 
     @Rule
     public GrantPermissionRule mRuntimePermissionRule = GrantPermissionRule.grant(
@@ -87,7 +90,7 @@ public class ImageCaptureExtenderTest {
         mLifecycleOwner = new FakeLifecycleOwner();
 
         Context context = ApplicationProvider.getApplicationContext();
-        CameraX.initialize(context, Camera2Config.defaultConfig(context));
+        CameraX.initialize(context, Camera2Config.defaultConfig());
 
         assumeTrue(ExtensionsTestUtil.initExtensions());
     }
@@ -263,13 +266,36 @@ public class ImageCaptureExtenderTest {
         }
     }
 
+    @Test
+    @MediumTest
+    public void canAddCameraIdFilterToConfigBuilder() {
+        ImageCaptureExtenderImpl mockImageCaptureExtenderImpl = mock(
+                ImageCaptureExtenderImpl.class);
+        when(mockImageCaptureExtenderImpl.isExtensionAvailable(eq(EXTENSION_AVAILABLE_CAMERA_ID),
+                any())).thenReturn(true);
+        when(mockImageCaptureExtenderImpl.isExtensionAvailable(
+                not(eq(EXTENSION_AVAILABLE_CAMERA_ID)),
+                any())).thenReturn(false);
+        ImageCapture.Builder imageCaptureBuilder = new ImageCapture.Builder();
+
+        ImageCaptureExtender fakeImageCaptureExtender = new FakeImageCaptureExtender(
+                imageCaptureBuilder, mockImageCaptureExtenderImpl);
+        fakeImageCaptureExtender.enableExtension(CameraSelector.DEFAULT_BACK_CAMERA);
+
+        CameraSelector cameraSelector =
+                imageCaptureBuilder.getUseCaseConfig().getCameraSelector(null);
+        assertThat(cameraSelector).isNotNull();
+        assertThat(CameraX.getCameraWithCameraSelector(
+                cameraSelector).getCameraInfoInternal().getCameraId()).isEqualTo(
+                EXTENSION_AVAILABLE_CAMERA_ID);
+    }
+
     private List<Pair<Integer, Size[]>> generateImageCaptureSupportedResolutions(
             @CameraSelector.LensFacing int lensFacing)
             throws CameraInfoUnavailableException {
         List<Pair<Integer, Size[]>> formatResolutionsPairList = new ArrayList<>();
-        String cameraId =
-                androidx.camera.extensions.CameraUtil.getCameraIdSetWithLensFacing(
-                        lensFacing).iterator().next();
+        String cameraId = androidx.camera.extensions.CameraUtil.getCameraIdWithLensFacingUnchecked(
+                lensFacing);
 
         StreamConfigurationMap map =
                 androidx.camera.extensions.CameraUtil.getCameraCharacteristics(cameraId).get(

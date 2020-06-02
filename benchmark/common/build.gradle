@@ -29,8 +29,9 @@ plugins {
 
 dependencies {
     implementation(KOTLIN_STDLIB)
-    api("androidx.annotation:annotation:1.0.0")
-    api("androidx.annotation:annotation-experimental:1.0.0-rc01")
+    api("androidx.annotation:annotation:1.1.0")
+    api("androidx.annotation:annotation-experimental:1.0.0")
+    implementation(project(':tracing:tracing-ktx'))
     implementation(ANDROIDX_TEST_MONITOR)
 
     androidTestImplementation(ANDROIDX_TEST_RULES)
@@ -41,7 +42,6 @@ dependencies {
 androidx {
     name = "Android Benchmark Common"
     publish = Publish.SNAPSHOT_AND_RELEASE
-    mavenVersion = LibraryVersions.BENCHMARK
     mavenGroup = LibraryGroups.BENCHMARK
     inceptionYear = "2018"
     description = "Android Benchmark Common"

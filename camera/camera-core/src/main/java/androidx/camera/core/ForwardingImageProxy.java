@@ -52,10 +52,11 @@ abstract class ForwardingImageProxy implements ImageProxy {
         mImage = image;
     }
 
-    @SuppressWarnings("GuardedBy") // TODO(b/141958189): Suppressed during upgrade to AGP 3.6.
     @Override
     public void close() {
-        mImage.close();
+        synchronized (this) {
+            mImage.close();
+        }
         notifyOnImageCloseListeners();
     }
 
@@ -68,6 +69,17 @@ abstract class ForwardingImageProxy implements ImageProxy {
     @Override
     public synchronized void setCropRect(@Nullable Rect rect) {
         mImage.setCropRect(rect);
+    }
+
+    @NonNull
+    @Override
+    public synchronized Rect getViewPortRect() {
+        return mImage.getViewPortRect();
+    }
+
+    @Override
+    public synchronized void setViewPortRect(@NonNull Rect viewPortRect) {
+        mImage.setViewPortRect(viewPortRect);
     }
 
     @Override

@@ -27,7 +27,6 @@ import static androidx.media2.session.SessionResult.RESULT_ERROR_NOT_SUPPORTED;
 import static androidx.media2.session.SessionResult.RESULT_ERROR_SESSION_DISCONNECTED;
 import static androidx.media2.session.SessionResult.RESULT_SUCCESS;
 
-import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.net.Uri;
@@ -74,7 +73,6 @@ import java.util.Collections;
 import java.util.List;
 
 // TODO: Find better way to return listenable future.
-@SuppressLint("ObsoleteSdkInt") // TODO: Remove once the minSdkVersion is lowered enough.
 class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
     private static final String TAG = "MC2ImplLegacy";
     private static final int ITEM_NONE = -1;
@@ -215,7 +213,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
             }
             mConnected = false;
         }
-        mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+        mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
             @Override
             public void run(@NonNull ControllerCallback callback) {
                 callback.onDisconnected(mInstance);
@@ -328,84 +326,6 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
             }
             mControllerCompat.getTransportControls().seekTo(pos);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> playFromMediaId(@NonNull String mediaId,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().playFromMediaId(mediaId, extras);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> playFromSearch(@NonNull String query,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().playFromSearch(query, extras);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> playFromUri(@NonNull Uri uri,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().playFromUri(uri, extras);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> prepareFromMediaId(@NonNull String mediaId,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().prepareFromMediaId(mediaId, extras);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> prepareFromSearch(@NonNull String query,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().prepareFromSearch(query, extras);
-        }
-        return createFutureWithResult(RESULT_SUCCESS);
-    }
-
-    @Override
-    public ListenableFuture<SessionResult> prepareFromUri(@NonNull Uri uri,
-            @Nullable Bundle extras) {
-        synchronized (mLock) {
-            if (!mConnected) {
-                Log.w(TAG, "Session isn't active", new IllegalStateException());
-                return createFutureWithResult(RESULT_ERROR_SESSION_DISCONNECTED);
-            }
-            mControllerCompat.getTransportControls().prepareFromUri(uri, extras);
         }
         return createFutureWithResult(RESULT_SUCCESS);
     }
@@ -608,6 +528,12 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
 
     @Override
     public ListenableFuture<SessionResult> setMediaItem(@NonNull String mediaId) {
+        return createFutureWithResult(RESULT_ERROR_NOT_SUPPORTED);
+    }
+
+    @Override
+    public ListenableFuture<SessionResult> setMediaUri(@NonNull Uri uri,
+            @Nullable Bundle extras) {
         return createFutureWithResult(RESULT_ERROR_NOT_SUPPORTED);
     }
 
@@ -905,14 +831,14 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
             setCurrentMediaItemLocked(mControllerCompat.getMetadata());
             mConnected = true;
         }
-        mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+        mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
             @Override
             public void run(@NonNull ControllerCallback callback) {
                 callback.onConnected(mInstance, allowedCommands);
             }
         });
         if (!customLayout.isEmpty()) {
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyPrimaryControllerCallback(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onSetCustomLayout(mInstance, customLayout);
@@ -923,15 +849,22 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
 
     @SuppressWarnings("WeakerAccess") /* synthetic access */
     void connectToSession(MediaSessionCompat.Token sessionCompatToken) {
+        boolean isSessionReady;
         MediaControllerCompat controllerCompat = new MediaControllerCompat(mContext,
                 sessionCompatToken);
         synchronized (mLock) {
             mControllerCompat = controllerCompat;
             mControllerCompatCallback = new ControllerCompatCallback();
+            isSessionReady = mControllerCompat.isSessionReady();
             mControllerCompat.registerCallback(mControllerCompatCallback, mHandler);
         }
-        // MediaControllerCompat is available to use immediately after it's created.
-        onConnectedNotLocked();
+        if (!isSessionReady) {
+            // If the session not ready here, then call onConnectedNotLocked() immediately. The
+            // session would be higly likely framework MediaSession, so wouldn't be ready forever.
+            // Just FYI, previous attempt to make session ready (i.e. request extra binder) had been
+            // failed already in MediaController's constructor via SessionToken#createSessionToken.
+            onConnectedNotLocked();
+        }
     }
 
     private void connectToService() {
@@ -1044,7 +977,11 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
             synchronized (mLock) {
                 connected = mConnected;
             }
-            if (connected) {
+            if (!connected) {
+                onConnectedNotLocked();
+            } else {
+                // Handle rare occasion that extra binder becomes available lately.
+                // See connectToSession() for detail.
                 PlaybackStateCompat state;
                 int shuffleMode;
                 int repeatMode;
@@ -1074,7 +1011,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                     return;
                 }
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyPrimaryControllerCallback(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     // Ignore return because legacy session cannot get result back.
@@ -1123,9 +1060,8 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 currentAllowedCommands = mAllowedCommands;
             }
 
-            if (mInstance.mCallback == null) return;
             if (prevItem != currentItem) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onCurrentMediaItemChanged(mInstance, currentItem);
@@ -1135,7 +1071,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
 
             if (state == null) {
                 if (prevState != null) {
-                    mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                    mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                         @Override
                         public void run(@NonNull ControllerCallback callback) {
                             callback.onPlayerStateChanged(mInstance, PLAYER_STATE_IDLE);
@@ -1145,7 +1081,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 return;
             }
             if (prevState == null || prevState.getState() != state.getState()) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onPlayerStateChanged(
@@ -1154,7 +1090,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 });
             }
             if (prevState == null || prevState.getPlaybackSpeed() != state.getPlaybackSpeed()) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onPlaybackSpeedChanged(mInstance, state.getPlaybackSpeed());
@@ -1167,7 +1103,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 long positionDiff = Math.abs(currentPosition
                         - prevState.getCurrentPosition(mInstance.mTimeDiff));
                 if (positionDiff > POSITION_DIFF_TOLERANCE) {
-                    mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                    mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                         @Override
                         public void run(@NonNull ControllerCallback callback) {
                             callback.onSeekCompleted(mInstance, currentPosition);
@@ -1177,7 +1113,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
             }
 
             if (!prevAllowedCommands.equals(currentAllowedCommands)) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onAllowedCommandsChanged(mInstance, currentAllowedCommands);
@@ -1198,7 +1134,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 layoutChanged = true;
             }
             if (layoutChanged) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyPrimaryControllerCallback(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onSetCustomLayout(mInstance, currentLayout);
@@ -1215,7 +1151,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                     ? SessionPlayer.BUFFERING_STATE_UNKNOWN
                     : MediaUtils.toBufferingState(prevState.getState());
             if (bufferingState != prevBufferingState) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onBufferingStateChanged(mInstance, currentItem, bufferingState);
@@ -1237,7 +1173,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 currentItem = mCurrentMediaItem;
             }
             if (prevItem != currentItem) {
-                mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+                mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                     @Override
                     public void run(@NonNull ControllerCallback callback) {
                         callback.onCurrentMediaItemChanged(mInstance, currentItem);
@@ -1267,7 +1203,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 playlist = mPlaylist;
                 playlistMetadata = mPlaylistMetadata;
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onPlaylistChanged(mInstance, playlist, playlistMetadata);
@@ -1285,7 +1221,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 mPlaylistMetadata = MediaUtils.convertToMediaMetadata(title);
                 playlistMetadata = mPlaylistMetadata;
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onPlaylistMetadataChanged(mInstance, playlistMetadata);
@@ -1300,7 +1236,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                     return;
                 }
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyPrimaryControllerCallback(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onCustomCommand(mInstance, new SessionCommand(
@@ -1310,16 +1246,18 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
         }
 
         @Override
-        public void onAudioInfoChanged(final MediaControllerCompat.PlaybackInfo info) {
+        public void onAudioInfoChanged(final MediaControllerCompat.PlaybackInfo infoCompat) {
+            final PlaybackInfo info = MediaUtils.toPlaybackInfo2(infoCompat);
             synchronized (mLock) {
                 if (mClosed || !mConnected) {
                     return;
                 }
+                mPlaybackInfo = info;
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
-                    callback.onPlaybackInfoChanged(mInstance, MediaUtils.toPlaybackInfo2(info));
+                    callback.onPlaybackInfoChanged(mInstance, info);
                 }
             });
         }
@@ -1331,7 +1269,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                     return;
                 }
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyPrimaryControllerCallback(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     Bundle args = new Bundle();
@@ -1350,7 +1288,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 }
                 mRepeatMode = repeatMode;
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onRepeatModeChanged(mInstance, repeatMode);
@@ -1366,7 +1304,7 @@ class MediaControllerImplLegacy implements MediaController.MediaControllerImpl {
                 }
                 mShuffleMode = shuffleMode;
             }
-            mInstance.notifyControllerCallback(new ControllerCallbackRunnable() {
+            mInstance.notifyAllControllerCallbacks(new ControllerCallbackRunnable() {
                 @Override
                 public void run(@NonNull ControllerCallback callback) {
                     callback.onShuffleModeChanged(mInstance, shuffleMode);

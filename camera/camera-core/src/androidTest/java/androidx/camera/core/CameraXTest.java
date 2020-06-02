@@ -29,8 +29,13 @@ import android.content.Context;
 import android.util.Size;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.camera.core.impl.CameraControlInternal;
+import androidx.camera.core.impl.CameraFactory;
+import androidx.camera.core.impl.CameraInfoInternal;
+import androidx.camera.core.impl.CameraInternal;
+import androidx.camera.core.impl.ExtendableUseCaseConfigFactory;
+import androidx.camera.core.impl.SessionConfig;
+import androidx.camera.core.impl.UseCaseConfigFactory;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.testing.fakes.FakeCamera;
 import androidx.camera.testing.fakes.FakeCameraDeviceSurfaceManager;
@@ -39,6 +44,7 @@ import androidx.camera.testing.fakes.FakeCameraInfoInternal;
 import androidx.camera.testing.fakes.FakeLifecycleOwner;
 import androidx.camera.testing.fakes.FakeUseCase;
 import androidx.camera.testing.fakes.FakeUseCaseConfig;
+import androidx.core.util.Preconditions;
 import androidx.test.annotation.UiThreadTest;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -52,7 +58,6 @@ import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
 import java.util.Collection;
-import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -71,42 +76,32 @@ public final class CameraXTest {
 
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
     private Context mContext;
-    private String mCameraId;
     private CameraInternal mCameraInternal;
     private FakeLifecycleOwner mLifecycle;
     private CameraXConfig.Builder mConfigBuilder;
     private FakeCameraFactory mFakeCameraFactory;
-    private CameraDeviceSurfaceManager mFakeSurfaceManager;
     private UseCaseConfigFactory mUseCaseConfigFactory;
 
     @Before
     public void setUp() {
         mContext = ApplicationProvider.getApplicationContext();
 
-        mFakeSurfaceManager = new FakeCameraDeviceSurfaceManager();
         ExtendableUseCaseConfigFactory defaultConfigFactory = new ExtendableUseCaseConfigFactory();
         defaultConfigFactory.installDefaultProvider(FakeUseCaseConfig.class,
-                new ConfigProvider<FakeUseCaseConfig>() {
-                    @Override
-                    public FakeUseCaseConfig getConfig(@Nullable Integer lensFacing) {
-                        return new FakeUseCaseConfig.Builder().getUseCaseConfig();
-                    }
-                });
+                cameraInfo -> new FakeUseCaseConfig.Builder().getUseCaseConfig());
         mUseCaseConfigFactory = defaultConfigFactory;
         mFakeCameraFactory = new FakeCameraFactory();
         mCameraInternal = new FakeCamera(mock(CameraControlInternal.class),
                 new FakeCameraInfoInternal(0, CAMERA_LENS_FACING));
         mFakeCameraFactory.insertCamera(CAMERA_LENS_FACING, CAMERA_ID, () -> mCameraInternal);
-        mFakeCameraFactory.setDefaultCameraIdForLensFacing(CAMERA_LENS_FACING, CAMERA_ID);
         mConfigBuilder =
                 new CameraXConfig.Builder()
-                        .setCameraFactory(mFakeCameraFactory)
-                        .setDeviceSurfaceManager(mFakeSurfaceManager)
-                        .setUseCaseConfigFactory(mUseCaseConfigFactory);
+                        .setCameraFactoryProvider((ignored0, ignored1) -> mFakeCameraFactory)
+                        .setDeviceSurfaceManagerProvider(ignored ->
+                                new FakeCameraDeviceSurfaceManager())
+                        .setUseCaseConfigFactoryProvider(ignored -> mUseCaseConfigFactory);
 
         mLifecycle = new FakeLifecycleOwner();
-
-        mCameraId = mFakeCameraFactory.cameraIdForLensFacing(CAMERA_LENS_FACING);
     }
 
     @After
@@ -117,6 +112,7 @@ public final class CameraXTest {
 
         CameraX.shutdown().get();
     }
+
 
     @Test
     public void initDeinit_success() throws ExecutionException, InterruptedException {
@@ -198,17 +194,19 @@ public final class CameraXTest {
 
     @Test
     public void init_withDifferentCameraXConfig() {
-        FakeCameraFactory cameraFactory0 = new FakeCameraFactory();
-        FakeCameraFactory cameraFactory1 = new FakeCameraFactory();
+        CameraFactory cameraFactory0 = new FakeCameraFactory();
+        CameraFactory.Provider cameraFactoryProvider0 = (ignored0, ignored1) -> cameraFactory0;
+        CameraFactory cameraFactory1 = new FakeCameraFactory();
+        CameraFactory.Provider cameraFactoryProvider1 = (ignored0, ignored1) -> cameraFactory1;
 
-        mConfigBuilder.setCameraFactory(cameraFactory0);
+        mConfigBuilder.setCameraFactoryProvider(cameraFactoryProvider0);
         CameraX.initialize(mContext, mConfigBuilder.build());
 
         assertThat(CameraX.getCameraFactory()).isEqualTo(cameraFactory0);
 
         CameraX.shutdown();
 
-        mConfigBuilder.setCameraFactory(cameraFactory1);
+        mConfigBuilder.setCameraFactoryProvider(cameraFactoryProvider1);
         CameraX.initialize(mContext, mConfigBuilder.build());
 
         assertThat(CameraX.getCameraFactory()).isEqualTo(cameraFactory1);
@@ -216,10 +214,10 @@ public final class CameraXTest {
 
     @Test
     @UiThreadTest
-    public void bind_createsNewUseCaseGroup() {
+    public void bind_createsNewUseCaseMediator() {
         initCameraX();
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR, new FakeUseCase());
-        // One observer is the use case group. The other observer removes the use case upon the
+        // One observer is the use case mediator. The other observer removes the use case upon the
         // lifecycle's destruction.
         assertThat(mLifecycle.getObserverCount()).isEqualTo(2);
     }
@@ -251,7 +249,7 @@ public final class CameraXTest {
 
     @Test
     @UiThreadTest
-    public void bind_createsDifferentUseCaseGroups_forDifferentLifecycles() {
+    public void bind_createsDifferentUseCaseMediators_forDifferentLifecycles() {
         initCameraX();
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR,
                 new FakeUseCaseConfig.Builder().setTargetName("config0").build());
@@ -260,7 +258,7 @@ public final class CameraXTest {
         CameraX.bindToLifecycle(anotherLifecycle, CAMERA_SELECTOR,
                 new FakeUseCaseConfig.Builder().setTargetName("config1").build());
 
-        // One observer is the use case group. The other observer removes the use case upon the
+        // One observer is the use case mediator. The other observer removes the use case upon the
         // lifecycle's destruction.
         assertThat(mLifecycle.getObserverCount()).isEqualTo(2);
         assertThat(anotherLifecycle.getObserverCount()).isEqualTo(2);
@@ -300,9 +298,10 @@ public final class CameraXTest {
                 () -> cameraInternalFront);
         CameraXConfig.Builder appConfigBuilder =
                 new CameraXConfig.Builder()
-                        .setCameraFactory(mFakeCameraFactory)
-                        .setDeviceSurfaceManager(mFakeSurfaceManager)
-                        .setUseCaseConfigFactory(mUseCaseConfigFactory);
+                        .setCameraFactoryProvider((ignored0, ignored1) -> mFakeCameraFactory)
+                        .setDeviceSurfaceManagerProvider(ignored ->
+                                new FakeCameraDeviceSurfaceManager())
+                        .setUseCaseConfigFactoryProvider(ignored -> mUseCaseConfigFactory);
 
         CameraX.initialize(mContext, appConfigBuilder.build());
 
@@ -325,6 +324,7 @@ public final class CameraXTest {
         assertFalse(hasException);
     }
 
+    @Test
     @UiThreadTest
     public void bindUseCases_successReturnCamera() {
         initCameraX();
@@ -338,22 +338,32 @@ public final class CameraXTest {
     @UiThreadTest
     public void bindUseCases_withNotExistedLensFacingCamera() {
         initCameraX();
-        CameraSelector frontSelector = new CameraSelector.Builder().requireLensFacing(
-                CameraSelector.LENS_FACING_FRONT).build();
         FakeUseCaseConfig config0 = new FakeUseCaseConfig.Builder().getUseCaseConfig();
         FakeUseCase fakeUseCase = new FakeUseCase(config0);
 
         // The front camera is not defined, we should get the IllegalArgumentException when it
         // tries to get the camera.
-        CameraX.bindToLifecycle(mLifecycle, frontSelector, fakeUseCase);
+        CameraX.bindToLifecycle(mLifecycle, CameraSelector.DEFAULT_FRONT_CAMERA, fakeUseCase);
+    }
+
+    @Test
+    @UiThreadTest
+    public void bindUseCases_canUpdateUseCase() {
+        initCameraX();
+        FakeUseCaseConfig config0 = new FakeUseCaseConfig.Builder().getUseCaseConfig();
+        FakeUseCase fakeUseCase = new FakeUseCase(config0);
+
+        Camera camera = CameraX.bindToLifecycle(mLifecycle, CameraSelector.DEFAULT_BACK_CAMERA,
+                fakeUseCase);
+
+        assertThat(fakeUseCase.getCamera()).isEqualTo(camera);
     }
 
     @Test
     public void requestingDefaultConfiguration_returnsDefaultConfiguration() {
         initCameraX();
         // Requesting a default configuration will throw if CameraX is not initialized.
-        FakeUseCaseConfig config = CameraX.getDefaultUseCaseConfig(
-                FakeUseCaseConfig.class, CAMERA_LENS_FACING);
+        FakeUseCaseConfig config = CameraX.getDefaultUseCaseConfig(FakeUseCaseConfig.class, null);
         assertThat(config).isNotNull();
         assertThat(config.getTargetClass(null)).isEqualTo(FakeUseCase.class);
     }
@@ -368,7 +378,7 @@ public final class CameraXTest {
 
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR, fakeUseCase);
 
-        assertThat(fakeUseCase.getCameraControl(mCameraId)).isEqualTo(
+        assertThat(fakeUseCase.getCameraControl()).isEqualTo(
                 mCameraInternal.getCameraControlInternal());
     }
 
@@ -382,7 +392,7 @@ public final class CameraXTest {
 
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR, fakeUseCase);
 
-        Mockito.verify(fakeUseCase).onCameraControlReady(mCameraId);
+        Mockito.verify(fakeUseCase).onCameraControlReady();
     }
 
     @Test
@@ -397,10 +407,10 @@ public final class CameraXTest {
         CameraX.unbind(fakeUseCase);
 
         // after unbind, Camera's CameraControlInternal should be detached from Usecase
-        assertThat(fakeUseCase.getCameraControl(mCameraId)).isNotEqualTo(
+        assertThat(fakeUseCase.getCameraControl()).isNotEqualTo(
                 mCameraInternal.getCameraControlInternal());
         // UseCase still gets a non-null default CameraControlInternal that does nothing.
-        assertThat(fakeUseCase.getCameraControl(mCameraId)).isEqualTo(
+        assertThat(fakeUseCase.getCameraControl()).isEqualTo(
                 CameraControlInternal.DEFAULT_EMPTY_INSTANCE);
     }
 
@@ -416,17 +426,16 @@ public final class CameraXTest {
                 fakeConfigBuilder.getUseCaseConfig());
 
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR, fakeUseCase);
-        Mockito.verify(eventCallback).onBind(mCameraId);
+        Mockito.verify(eventCallback).onBind(CAMERA_ID);
 
         CameraX.unbind(fakeUseCase);
         Mockito.verify(eventCallback).onUnbind();
     }
 
     @Test
-    public void canRetrieveCameraInfo() throws CameraInfoUnavailableException {
+    public void canRetrieveCameraInfo() {
         initCameraX();
-        String cameraId = CameraX.getCameraWithLensFacing(CAMERA_LENS_FACING);
-        CameraInfoInternal cameraInfoInternal = CameraX.getCameraInfo(cameraId);
+        CameraInfoInternal cameraInfoInternal = CameraX.getCameraInfo(CAMERA_ID);
         assertThat(cameraInfoInternal).isNotNull();
         assertThat(cameraInfoInternal.getLensFacing()).isEqualTo(CAMERA_LENS_FACING);
     }
@@ -449,7 +458,7 @@ public final class CameraXTest {
         CameraX.bindToLifecycle(mLifecycle, CAMERA_SELECTOR, fakeUseCase, fakeOtherUseCase);
         mLifecycle.startAndResume();
 
-        Collection<UseCase> useCases = CameraX.getActiveUseCases();
+        Collection<UseCase> useCases = Preconditions.checkNotNull(CameraX.getActiveUseCases());
 
         assertThat(useCases.contains(fakeUseCase)).isTrue();
         assertThat(useCases.contains(fakeOtherUseCase)).isTrue();
@@ -486,20 +495,17 @@ public final class CameraXTest {
     /** FakeUseCase that will call attachToCamera */
     public static class AttachCameraFakeCase extends FakeUseCase {
 
-        public AttachCameraFakeCase(FakeUseCaseConfig config) {
+        AttachCameraFakeCase(FakeUseCaseConfig config) {
             super(config);
         }
 
         @Override
         @NonNull
-        protected Map<String, Size> onSuggestedResolutionUpdated(
-                @NonNull Map<String, Size> suggestedResolutionMap) {
-
+        protected Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution) {
             SessionConfig.Builder builder = new SessionConfig.Builder();
 
-            String cameraId = getBoundCameraId();
-            attachToCamera(cameraId, builder.build());
-            return suggestedResolutionMap;
+            updateSessionConfig(builder.build());
+            return suggestedResolution;
         }
     }
 }

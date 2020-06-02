@@ -23,23 +23,29 @@ import androidx.compose.Composable
 import androidx.compose.remember
 import androidx.ui.animation.ColorPropKey
 import androidx.ui.animation.Transition
-import androidx.ui.core.Draw
 import androidx.ui.core.Modifier
-import androidx.ui.core.dp
-import androidx.ui.engine.geometry.Offset
-import androidx.ui.engine.geometry.RRect
-import androidx.ui.engine.geometry.Radius
-import androidx.ui.engine.geometry.shrink
-import androidx.ui.engine.geometry.withRadius
+import androidx.ui.core.semantics.semantics
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.Canvas
+import androidx.ui.foundation.ContentGravity
 import androidx.ui.foundation.selection.ToggleableState
-import androidx.ui.foundation.selection.TriStateToggleable
+import androidx.ui.foundation.selection.triStateToggleable
+import androidx.ui.geometry.Offset
+import androidx.ui.geometry.RRect
+import androidx.ui.geometry.Radius
+import androidx.ui.geometry.Size
+import androidx.ui.geometry.outerRect
+import androidx.ui.geometry.shrink
+import androidx.ui.graphics.ClipOp
 import androidx.ui.graphics.Color
-import androidx.ui.layout.Container
-import androidx.ui.layout.Padding
-import androidx.ui.material.ripple.Ripple
-import androidx.ui.graphics.Paint
-import androidx.ui.graphics.PaintingStyle
 import androidx.ui.graphics.StrokeCap
+import androidx.ui.graphics.drawscope.DrawScope
+import androidx.ui.graphics.drawscope.Stroke
+import androidx.ui.graphics.drawscope.clipRect
+import androidx.ui.layout.padding
+import androidx.ui.layout.preferredSize
+import androidx.ui.material.ripple.RippleIndication
+import androidx.ui.unit.dp
 
 /**
  * A component that represents two states (checked / unchecked).
@@ -51,20 +57,23 @@ import androidx.ui.graphics.StrokeCap
  * @param checked whether Checkbox is checked or unchecked
  * @param onCheckedChange callback to be invoked when checkbox is being clicked,
  * therefore the change of checked state in requested.
- * If `null`, Checkbox will appears in the [checked] state and remains disabled
+ * @param enabled enabled whether or not this [Checkbox] will handle input events and appear
+ * enabled for semantics purposes
  * @param modifier Modifier to be applied to the layout of the checkbox
  * @param color custom color for checkbox
  */
 @Composable
 fun Checkbox(
     checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    modifier: Modifier = Modifier.None,
-    color: Color = MaterialTheme.colors().secondary
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colors.secondary
 ) {
     TriStateCheckbox(
-        value = ToggleableState(checked),
-        onClick = onCheckedChange?.let { { it(!checked) } },
+        state = ToggleableState(checked),
+        onClick = { onCheckedChange(!checked) },
+        enabled = enabled,
         color = color,
         modifier = modifier
     )
@@ -81,125 +90,164 @@ fun Checkbox(
  *
  * @see [Checkbox] if you want a simple component that represents Boolean state
  *
- * @param value whether TriStateCheckbox is checked, unchecked or in indeterminate state
+ * @param state whether TriStateCheckbox is checked, unchecked or in indeterminate state
  * @param onClick callback to be invoked when checkbox is being clicked,
  * therefore the change of ToggleableState state is requested.
- * If `null`, TriStateCheckbox appears in the [value] state and remains disabled
+ * @param enabled enabled whether or not this [TriStateCheckbox] will handle input events and
+ * appear enabled for semantics purposes
  * @param modifier Modifier to be applied to the layout of the checkbox
  * @param color custom color for checkbox
  */
 @Composable
 fun TriStateCheckbox(
-    value: ToggleableState,
-    onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier.None,
-    color: Color = MaterialTheme.colors().secondary
+    state: ToggleableState,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colors.secondary
 ) {
-    Container(modifier) {
-        Ripple(bounded = false) {
-            TriStateToggleable(value = value, onToggle = onClick) {
-                Padding(padding = CheckboxDefaultPadding) {
-                    Container(width = CheckboxSize, height = CheckboxSize) {
-                        DrawCheckbox(value = value, activeColor = color)
-                    }
-                }
-            }
-        }
+    Box(
+        modifier = modifier
+            .semantics(mergeAllDescendants = true)
+            .triStateToggleable(
+                state = state,
+                onClick = onClick,
+                enabled = enabled,
+                indication = RippleIndication(bounded = false)
+            ),
+        gravity = ContentGravity.Center
+    ) {
+        DrawCheckbox(
+            value = state,
+            activeColor = color,
+            modifier = CheckboxDefaultPadding
+        )
     }
 }
 
 @Composable
-private fun DrawCheckbox(value: ToggleableState, activeColor: Color) {
-    val unselectedColor = MaterialTheme.colors().onSurface.copy(alpha = UncheckedBoxOpacity)
+private fun DrawCheckbox(value: ToggleableState, activeColor: Color, modifier: Modifier) {
+    val unselectedColor = MaterialTheme.colors.onSurface.copy(alpha = UncheckedBoxOpacity)
     val definition = remember(activeColor, unselectedColor) {
         generateTransitionDefinition(activeColor, unselectedColor)
     }
     Transition(definition = definition, toState = value) { state ->
-        DrawBox(
-            color = state[BoxColorProp],
-            innerRadiusFraction = state[InnerRadiusFractionProp]
-        )
-        DrawCheck(
-            checkFraction = state[CheckFractionProp],
-            crossCenterGravitation = state[CenterGravitationForCheck]
-        )
+        Canvas(modifier.preferredSize(CheckboxSize)) {
+            val strokeWidthPx = StrokeWidth.toPx()
+            drawBox(
+                color = state[BoxColorProp],
+                innerRadiusFraction = state[InnerRadiusFractionProp],
+                radius = RadiusSize.toPx(),
+                strokeWidth = strokeWidthPx
+            )
+            drawCheck(
+                checkFraction = state[CheckFractionProp],
+                crossCenterGravitation = state[CenterGravitationForCheck],
+                strokeWidthPx = strokeWidthPx
+            )
+        }
     }
 }
 
-@Composable
-private fun DrawBox(color: Color, innerRadiusFraction: Float) {
-    Draw { canvas, parentSize ->
-        val paint = Paint()
-        paint.strokeWidth = StrokeWidth.toPx().value
-        paint.isAntiAlias = true
-        paint.color = color
-
-        val checkboxSize = parentSize.width.value
-
-        val outer = RRect(
-            0f,
-            0f,
-            checkboxSize,
-            checkboxSize,
-            Radius.circular(RadiusSize.toPx().value)
-        )
-
-        val shrinkTo = calcMiddleValue(
-            paint.strokeWidth,
-            outer.width / 2,
-            innerRadiusFraction
-        )
-        val innerSquared = outer.shrink(shrinkTo)
-        val squareMultiplier = innerRadiusFraction * innerRadiusFraction
-
-        // TODO(malkov): this radius formula is not in material spec
-        val inner = innerSquared
-            .withRadius(Radius.circular(innerSquared.width * squareMultiplier))
-        canvas.drawDoubleRoundRect(outer, inner, paint)
-    }
-}
-
-@Composable
-private fun DrawCheck(
-    checkFraction: Float,
-    crossCenterGravitation: Float
+private fun DrawScope.drawBox(
+    color: Color,
+    innerRadiusFraction: Float,
+    radius: Float,
+    strokeWidth: Float
 ) {
-    Draw { canvas, parentSize ->
-        val paint = Paint()
-        paint.isAntiAlias = true
-        paint.style = PaintingStyle.stroke
-        paint.strokeCap = StrokeCap.square
-        paint.strokeWidth = StrokeWidth.toPx().value
-        paint.color = CheckStrokeDefaultColor
+    val halfStrokeWidth = strokeWidth / 2.0f
+    val stroke = Stroke(strokeWidth)
+    val checkboxSize = size.width
 
-        val width = parentSize.width.value
+    val outer = RRect(
+        halfStrokeWidth,
+        halfStrokeWidth,
+        checkboxSize - halfStrokeWidth,
+        checkboxSize - halfStrokeWidth,
+        Radius.circular(radius)
+    )
 
-        val checkCrossX = 0.4f
-        val checkCrossY = 0.7f
-        val leftX = 0.2f
-        val leftY = 0.5f
-        val rightX = 0.8f
-        val rightY = 0.3f
+    // Determine whether or not we need to offset the inset by a pixel
+    // to ensure that there is no gap between the outer stroked round rect
+    // and the inner rect.
+    val offset = (halfStrokeWidth - halfStrokeWidth.toInt()) + 0.5f
 
-        val gravitatedCrossX = calcMiddleValue(checkCrossX, 0.5f, crossCenterGravitation)
-        val gravitatedCrossY = calcMiddleValue(checkCrossY, 0.5f, crossCenterGravitation)
+    // TODO(malkov): this radius formula is not in material spec
 
-        // gravitate only Y for end to achieve center line
-        val gravitatedLeftY = calcMiddleValue(leftY, 0.5f, crossCenterGravitation)
-        val gravitatedRightY = calcMiddleValue(rightY, 0.5f, crossCenterGravitation)
+    // If the inner region is to be filled such that it is larger than the outer stroke size
+    // then create a difference clip to draw the stroke outside of the rectangular region
+    // to be drawn within the interior rectangle. This is done to ensure that pixels do
+    // not overlap which might cause unexpected blending if the target color has some
+    // opacity. If the inner region is not to be drawn or will occupy a smaller width than
+    // the outer stroke then just draw the outer stroke
+    val innerStrokeWidth = innerRadiusFraction * checkboxSize / 2
+    if (innerStrokeWidth > strokeWidth) {
+        val clipRect = outer.shrink(strokeWidth / 2 - offset).outerRect()
+        clipRect(clipRect.left, clipRect.top, clipRect.right, clipRect.bottom, ClipOp.difference) {
+            drawRoundRect(
+                color,
+                Offset(outer.left, outer.top),
+                Size(outer.width, outer.height),
+                radius,
+                radius,
+                style = stroke
+            )
+        }
 
-        val crossPoint = Offset(width * gravitatedCrossX, width * gravitatedCrossY)
-        val rightBranch = Offset(
-            width * calcMiddleValue(gravitatedCrossX, rightX, checkFraction),
-            width * calcMiddleValue(gravitatedCrossY, gravitatedRightY, checkFraction)
+        clipRect(clipRect.left, clipRect.top, clipRect.right, clipRect.bottom) {
+            val innerHalfStrokeWidth = innerStrokeWidth / 2
+            val rect = outer.shrink(innerHalfStrokeWidth - offset).outerRect()
+            drawRect(
+                color = color,
+                topLeft = Offset(rect.left, rect.top),
+                size = Size(rect.width, rect.height),
+                style = Stroke(innerStrokeWidth)
+            )
+        }
+    } else {
+        drawRoundRect(
+            color,
+            topLeft = Offset(outer.left, outer.top),
+            size = Size(outer.width, outer.height),
+            radiusX = radius,
+            radiusY = radius,
+            style = stroke
         )
-        val leftBranch = Offset(
-            width * calcMiddleValue(gravitatedCrossX, leftX, checkFraction),
-            width * calcMiddleValue(gravitatedCrossY, gravitatedLeftY, checkFraction)
-        )
-        canvas.drawLine(crossPoint, leftBranch, paint)
-        canvas.drawLine(crossPoint, rightBranch, paint)
     }
+}
+
+private fun DrawScope.drawCheck(
+    checkFraction: Float,
+    crossCenterGravitation: Float,
+    strokeWidthPx: Float
+) {
+    val stroke = Stroke(width = strokeWidthPx, cap = StrokeCap.square)
+    val width = size.width
+    val checkCrossX = 0.4f
+    val checkCrossY = 0.7f
+    val leftX = 0.2f
+    val leftY = 0.5f
+    val rightX = 0.8f
+    val rightY = 0.3f
+
+    val gravitatedCrossX = calcMiddleValue(checkCrossX, 0.5f, crossCenterGravitation)
+    val gravitatedCrossY = calcMiddleValue(checkCrossY, 0.5f, crossCenterGravitation)
+
+    // gravitate only Y for end to achieve center line
+    val gravitatedLeftY = calcMiddleValue(leftY, 0.5f, crossCenterGravitation)
+    val gravitatedRightY = calcMiddleValue(rightY, 0.5f, crossCenterGravitation)
+
+    val crossPoint = Offset(width * gravitatedCrossX, width * gravitatedCrossY)
+    val rightBranch = Offset(
+        width * calcMiddleValue(gravitatedCrossX, rightX, checkFraction),
+        width * calcMiddleValue(gravitatedCrossY, gravitatedRightY, checkFraction)
+    )
+    val leftBranch = Offset(
+        width * calcMiddleValue(gravitatedCrossX, leftX, checkFraction),
+        width * calcMiddleValue(gravitatedCrossY, gravitatedLeftY, checkFraction)
+    )
+    drawLine(CheckStrokeDefaultColor, crossPoint, leftBranch, stroke)
+    drawLine(CheckStrokeDefaultColor, crossPoint, rightBranch, stroke)
 }
 
 private fun calcMiddleValue(start: Float, finish: Float, fraction: Float): Float {
@@ -245,8 +293,10 @@ private fun generateTransitionDefinition(color: Color, unselectedColor: Color) =
                 duration = CheckStrokeAnimationDuration
             }
         }
-        transition(ToggleableState.On to ToggleableState.Indeterminate,
-            ToggleableState.Indeterminate to ToggleableState.On) {
+        transition(
+            ToggleableState.On to ToggleableState.Indeterminate,
+            ToggleableState.Indeterminate to ToggleableState.On
+        ) {
             CenterGravitationForCheck using tween {
                 duration = CheckStrokeAnimationDuration
             }
@@ -281,7 +331,7 @@ private fun TransitionSpec<ToggleableState>.boxTransitionToUnchecked() {
     }
 }
 
-private val CheckboxDefaultPadding = 2.dp
+private val CheckboxDefaultPadding = Modifier.padding(2.dp)
 private val CheckboxSize = 20.dp
 private val StrokeWidth = 2.dp
 private val RadiusSize = 2.dp

@@ -17,50 +17,28 @@
 package androidx.ui.test.android
 
 import android.graphics.Bitmap
-import android.os.Build
-import android.os.Handler
-import android.view.PixelCopy
-import android.view.Window
-import androidx.annotation.RequiresApi
-import androidx.ui.engine.geometry.Rect
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import androidx.ui.geometry.Rect
 import kotlin.math.roundToInt
 
-@RequiresApi(Build.VERSION_CODES.O)
 internal fun captureRegionToBitmap(
-    globalRect: Rect,
-    handler: Handler,
-    window: Window
+    captureRect: Rect
 ): Bitmap {
-    val destBitmap = Bitmap.createBitmap(
-        globalRect.width.roundToInt(),
-        globalRect.height.roundToInt(),
-        Bitmap.Config.ARGB_8888)
-
     // TODO: This could go to some Android specific extensions.
     val srcRect = android.graphics.Rect(
-        globalRect.left.roundToInt(),
-        globalRect.top.roundToInt(),
-        globalRect.right.roundToInt(),
-        globalRect.bottom.roundToInt())
+        captureRect.left.roundToInt(),
+        captureRect.top.roundToInt(),
+        captureRect.right.roundToInt(),
+        captureRect.bottom.roundToInt()
+    )
 
-    val latch = CountDownLatch(1)
-    var copyResult = 0
-    val onCopyFinished = object : PixelCopy.OnPixelCopyFinishedListener {
-        override fun onPixelCopyFinished(result: Int) {
-            copyResult = result
-            latch.countDown()
-        }
-    }
+    val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    device.waitForIdle()
 
-    PixelCopy.request(window, srcRect, destBitmap, onCopyFinished, handler)
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    val srcBitmap = automation.takeScreenshot()
 
-    if (!latch.await(1, TimeUnit.SECONDS)) {
-        throw AssertionError("Failed waiting for PixelCopy!")
-    }
-    if (copyResult != PixelCopy.SUCCESS) {
-        throw AssertionError("PixelCopy failed!")
-    }
-    return destBitmap
+    return Bitmap.createBitmap(srcBitmap, captureRect.left.roundToInt(),
+        captureRect.top.roundToInt(), srcRect.width(), srcRect.height())
 }

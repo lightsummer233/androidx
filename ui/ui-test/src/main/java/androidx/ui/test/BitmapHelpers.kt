@@ -17,32 +17,54 @@
 package androidx.ui.test
 
 import android.graphics.Bitmap
-import android.os.Build
-import androidx.annotation.RequiresApi
-import androidx.ui.core.Density
-import androidx.ui.core.IntPxPosition
-import androidx.ui.core.IntPxSize
-import androidx.ui.core.PxSize
-import androidx.ui.core.ipx
-import androidx.ui.core.px
-import androidx.ui.engine.geometry.Offset
-import androidx.ui.engine.geometry.Shape
-import androidx.ui.engine.geometry.addOutline
+import android.view.View
+import androidx.ui.geometry.Offset
+import androidx.ui.geometry.Rect
+import androidx.ui.geometry.Size
+import androidx.ui.graphics.Canvas
 import androidx.ui.graphics.Color
 import androidx.ui.graphics.Path
+import androidx.ui.graphics.RectangleShape
+import androidx.ui.graphics.Shape
+import androidx.ui.graphics.addOutline
+import androidx.ui.graphics.asAndroidPath
+import androidx.ui.test.android.captureRegionToBitmap
+import androidx.ui.unit.Density
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPxPosition
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.ipx
+import androidx.ui.unit.toRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlin.math.roundToInt
 
 /**
- * Captures the underlying component's surface into bitmap.
+ * Captures the screen region occupied by this component into a bitmap.
  *
- * This has currently several limitations. Currently we assume that the component is hosted in
+ * In case there is anything else (for example a popup) on top of this component, it will be also
+ * captured as part of this operation.
+ */
+fun SemanticsNodeInteraction.captureToBitmap(): Bitmap {
+    val node = fetchSemanticsNode("Failed to capture a node to bitmap.")
+    // TODO(pavlis): Consider doing assertIsDisplayed here. Will need to move things around.
+    return captureRegionToBitmap(node.globalBounds.toRect())
+}
+
+/**
+ * Captures the underlying view's surface into bitmap.
+ *
+ * This has currently several limitations. Currently we assume that the view is hosted in
  * Activity's window. Also if there is another window covering part of the component if won't occur
  * in the bitmap as this is taken from the component's window surface.
  */
-@RequiresApi(Build.VERSION_CODES.O)
-fun SemanticsNodeInteraction.captureToBitmap(): Bitmap {
-    return semanticsTreeInteraction.captureNodeToBitmap(semanticsTreeNode)
+fun View.captureToBitmap(): Bitmap {
+    val locationOnScreen = intArrayOf(0, 0)
+    getLocationOnScreen(locationOnScreen)
+    val x = locationOnScreen[0].toFloat()
+    val y = locationOnScreen[1].toFloat()
+    val bounds = Rect(x, y, x + width, y + height)
+    return captureRegionToBitmap(bounds)
 }
 
 /**
@@ -60,22 +82,19 @@ fun Bitmap.assertPixels(
 ) {
     if (expectedSize != null) {
         if (width != expectedSize.width.value || height != expectedSize.height.value) {
-            throw AssertionError("Bitmap size is wrong! Expected '$expectedSize' but got " +
-                    "'$width x $height'")
+            throw AssertionError(
+                "Bitmap size is wrong! Expected '$expectedSize' but got " +
+                        "'$width x $height'"
+            )
         }
     }
-
-    val pixels = IntArray(width * height)
-    getPixels(pixels, 0, width, 0, 0, width, height)
 
     for (x in 0 until width) {
         for (y in 0 until height) {
             val pxPos = IntPxPosition(x.ipx, y.ipx)
-            val color = Color(pixels[width * y + x])
             val expectedClr = expectedColorProvider(pxPos)
-            if (expectedClr != null && expectedClr != color) {
-                throw AssertionError("Comparison failed for $pxPos: expected $expectedClr $ " +
-                        "but received $color")
+            if (expectedClr != null) {
+                assertPixelColor(expectedClr, x, y)
             }
         }
     }
@@ -92,10 +111,34 @@ fun Bitmap.assertPixelColor(
 ) {
     val color = Color(getPixel(x, y))
     val errorString = error(color)
-    assertEquals(errorString, expected.red, color.red, 0.01f)
-    assertEquals(errorString, expected.green, color.green, 0.01f)
-    assertEquals(errorString, expected.blue, color.blue, 0.01f)
-    assertEquals(errorString, expected.alpha, color.alpha, 0.01f)
+    assertEquals(errorString, expected.red, color.red, 0.02f)
+    assertEquals(errorString, expected.green, color.green, 0.02f)
+    assertEquals(errorString, expected.blue, color.blue, 0.02f)
+    assertEquals(errorString, expected.alpha, color.alpha, 0.02f)
+}
+
+/**
+ * Tests to see if the given point is within the path. (That is, whether the
+ * point would be in the visible portion of the path if the path was used
+ * with [Canvas.clipPath].)
+ *
+ * The `point` argument is interpreted as an offset from the origin.
+ *
+ * Returns true if the point is in the path, and false otherwise.
+ */
+fun Path.contains(offset: Offset): Boolean {
+    val path = android.graphics.Path()
+    path.addRect(
+        offset.dx - 0.01f,
+        offset.dy - 0.01f,
+        offset.dx + 0.01f,
+        offset.dy + 0.01f,
+        android.graphics.Path.Direction.CW
+    )
+    if (path.op(asAndroidPath(), android.graphics.Path.Op.INTERSECT)) {
+        return !path.isEmpty
+    }
+    return false
 }
 
 /**
@@ -104,33 +147,81 @@ fun Bitmap.assertPixelColor(
  * The bitmap area examined is [sizeX] x [sizeY], centered at ([centerX], [centerY]) and everything
  * outside the shape is expected to be color [backgroundColor].
  *
- * The border area of 1 pixel from the shape outline is left untested as it is likely anti-aliased.
+ * @param density current [Density] or the screen
+ * @param shape defines the [Shape]
+ * @param shapeColor the color of the shape
+ * @param backgroundColor the color of the background
+ * @param backgroundShape defines the [Shape] of the background
+ * @param sizeX width of the area filled with the [backgroundShape]
+ * @param sizeY height of the area filled with the [backgroundShape]
+ * @param shapeSizeX width of the area filled with the [shape]
+ * @param shapeSizeY height of the area filled with the [shape]
+ * @param centerX the X position of the center of the [shape] inside the [sizeX]
+ * @param centerY the Y position of the center of the [shape] inside the [sizeY]
+ * @param shapeOverlapPixelCount The size of the border area from the shape outline to leave it
+ * untested as it is likely anti-aliased. The default is 1 pixel
  */
+// TODO (mount, malkov) : to investigate why it flakes when shape is not rect
 fun Bitmap.assertShape(
-    backgroundColor: Color,
-    sizeX: Int = width,
-    sizeY: Int = height,
+    density: Density,
     shape: Shape,
     shapeColor: Color,
-    shapeSizeX: Int = sizeX,
-    shapeSizeY: Int = sizeY,
-    centerX: Int = width / 2,
-    centerY: Int = height / 2
+    backgroundColor: Color,
+    backgroundShape: Shape = RectangleShape,
+    sizeX: Float = width.toFloat(),
+    sizeY: Float = height.toFloat(),
+    shapeSizeX: Float = sizeX,
+    shapeSizeY: Float = sizeY,
+    centerX: Float = width / 2f,
+    centerY: Float = height / 2f,
+    shapeOverlapPixelCount: Float = 1.0f
 ) {
+    val width = width
+    val height = height
     assertTrue(centerX + sizeX / 2 <= width)
-    assertTrue(centerX - sizeX / 2 >= 0)
+    assertTrue(centerX - sizeX / 2 >= 0.0f)
     assertTrue(centerY + sizeY / 2 <= height)
-    assertTrue(centerY - sizeY / 2 >= 0)
-    val outline = shape.createOutline(PxSize(shapeSizeX.px, shapeSizeY.px), Density(1f))
+    assertTrue(centerY - sizeY / 2 >= 0.0f)
+    val outline = shape.createOutline(Size(shapeSizeX, shapeSizeY), density)
     val path = Path()
     path.addOutline(outline)
-    val shapeOffset = Offset(centerX.toFloat() - shapeSizeX.toFloat() / 2f,
-        centerY.toFloat() - shapeSizeY.toFloat() / 2f)
+    val shapeOffset = Offset(
+        (centerX - shapeSizeX / 2f),
+        (centerY - shapeSizeY / 2f)
+    )
+    val backgroundPath = Path()
+    backgroundPath.addOutline(backgroundShape.createOutline(Size(sizeX, sizeY), density))
     for (x in centerX - sizeX / 2 until centerX + sizeX / 2) {
         for (y in centerY - sizeY / 2 until centerY + sizeY / 2) {
-            val offset = Offset(x.toFloat(), y.toFloat()) - shapeOffset
-            val isInside = path.contains(pixelFartherFromCenter(offset, shapeSizeX, shapeSizeY))
-            val isOutside = !path.contains(pixelCloserToCenter(offset, shapeSizeX, shapeSizeY))
+            val point = Offset(x.toFloat(), y.toFloat())
+            if (!backgroundPath.contains(
+                    pixelFartherFromCenter(
+                        point,
+                        sizeX,
+                        sizeY,
+                        shapeOverlapPixelCount
+                    )
+                )
+            ) {
+                continue
+            }
+            val offset = point - shapeOffset
+            val isInside = path.contains(
+                pixelFartherFromCenter(
+                    offset,
+                    shapeSizeX,
+                    shapeSizeY,
+                    shapeOverlapPixelCount
+                )
+            )
+            val isOutside = !path.contains(
+                pixelCloserToCenter(
+                    offset,
+                    shapeSizeX,
+                    shapeSizeY,
+                    shapeOverlapPixelCount
+                )
+            )
             if (isInside) {
                 assertPixelColor(shapeColor, x, y)
             } else if (isOutside) {
@@ -140,33 +231,85 @@ fun Bitmap.assertShape(
     }
 }
 
-private fun pixelCloserToCenter(offset: Offset, shapeSizeX: Int, shapeSizeY: Int): Offset {
-    val centerX = shapeSizeX.toFloat() / 2f
-    val centerY = shapeSizeY.toFloat() / 2f
+/**
+ * Asserts that the bitmap is fully occupied by the given [shape] with the color [shapeColor]
+ * without [horizontalPadding] and [verticalPadding] from the sides. The padded area is expected
+ * to have [backgroundColor].
+ *
+ * @param density current [Density] or the screen
+ * @param horizontalPadding the symmetrical padding to be applied from both left and right sides
+ * @param verticalPadding the symmetrical padding to be applied from both top and bottom sides
+ * @param backgroundColor the color of the background
+ * @param shapeColor the color of the shape
+ * @param shape defines the [Shape]
+ * @param shapeOverlapPixelCount The size of the border area from the shape outline to leave it
+ * untested as it is likely anti-aliased. The default is 1 pixel
+ */
+fun Bitmap.assertShape(
+    density: Density,
+    horizontalPadding: Dp,
+    verticalPadding: Dp,
+    backgroundColor: Color,
+    shapeColor: Color,
+    shape: Shape = RectangleShape,
+    shapeOverlapPixelCount: Float = 1.0f
+) {
+    val fullHorizontalPadding = with(density) { horizontalPadding.toPx() * 2 }
+    val fullVerticalPadding = with(density) { verticalPadding.toPx() * 2 }
+    return assertShape(
+        density = density,
+        shape = shape,
+        shapeColor = shapeColor,
+        backgroundColor = backgroundColor,
+        backgroundShape = RectangleShape,
+        shapeSizeX = width.toFloat() - fullHorizontalPadding,
+        shapeSizeY = height.toFloat() - fullVerticalPadding,
+        shapeOverlapPixelCount = shapeOverlapPixelCount
+    )
+}
+
+private infix fun Float.until(until: Float): IntRange {
+    val from = this.roundToInt()
+    val to = until.roundToInt()
+    if (from <= Int.MIN_VALUE) return IntRange.EMPTY
+    return from..(to - 1)
+}
+
+private fun pixelCloserToCenter(offset: Offset, shapeSizeX: Float, shapeSizeY: Float, delta: Float):
+        Offset {
+    val centerX = shapeSizeX / 2f
+    val centerY = shapeSizeY / 2f
+    val d = delta
     val x = when {
-        offset.dx > centerX -> offset.dx - 1
-        offset.dx < centerX -> offset.dx + 1
+        offset.dx > centerX -> offset.dx - d
+        offset.dx < centerX -> offset.dx + d
         else -> offset.dx
     }
     val y = when {
-        offset.dy > centerY -> offset.dy - 1
-        offset.dy < centerY -> offset.dy + 1
+        offset.dy > centerY -> offset.dy - d
+        offset.dy < centerY -> offset.dy + d
         else -> offset.dy
     }
     return Offset(x, y)
 }
 
-private fun pixelFartherFromCenter(offset: Offset, shapeSizeX: Int, shapeSizeY: Int): Offset {
-    val centerX = shapeSizeX.toFloat() / 2f
-    val centerY = shapeSizeY.toFloat() / 2f
+private fun pixelFartherFromCenter(
+    offset: Offset,
+    shapeSizeX: Float,
+    shapeSizeY: Float,
+    delta: Float
+): Offset {
+    val centerX = shapeSizeX / 2f
+    val centerY = shapeSizeY / 2f
+    val d = delta
     val x = when {
-        offset.dx > centerX -> offset.dx + 1
-        offset.dx < centerX -> offset.dx - 1
+        offset.dx > centerX -> offset.dx + d
+        offset.dx < centerX -> offset.dx - d
         else -> offset.dx
     }
     val y = when {
-        offset.dy > centerY -> offset.dy + 1
-        offset.dy < centerY -> offset.dy - 1
+        offset.dy > centerY -> offset.dy + d
+        offset.dy < centerY -> offset.dy - d
         else -> offset.dy
     }
     return Offset(x, y)

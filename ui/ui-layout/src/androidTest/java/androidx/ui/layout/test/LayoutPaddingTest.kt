@@ -16,28 +16,40 @@
 
 package androidx.ui.layout.test
 
-import androidx.test.filters.SmallTest
-import androidx.ui.core.Dp
-import androidx.ui.core.IntPx
-import androidx.ui.core.OnPositioned
-import androidx.ui.core.PxPosition
-import androidx.ui.core.PxSize
-import androidx.ui.core.dp
-import androidx.ui.core.ipx
-import androidx.ui.core.px
-import androidx.ui.core.toPx
-import androidx.ui.core.withDensity
-import androidx.ui.layout.Center
-import androidx.ui.layout.ConstrainedBox
-import androidx.ui.layout.Container
-import androidx.ui.layout.DpConstraints
 import androidx.compose.Composable
+import androidx.test.filters.SmallTest
+import androidx.ui.core.Alignment
 import androidx.ui.core.Layout
+import androidx.ui.core.LayoutCoordinates
 import androidx.ui.core.Modifier
-import androidx.ui.core.min
-import androidx.ui.layout.LayoutAspectRatio
-import androidx.ui.layout.LayoutPadding
+import androidx.ui.core.Ref
+import androidx.ui.core.onChildPositioned
+import androidx.ui.core.onPositioned
+import androidx.ui.core.positionInRoot
+import androidx.ui.layout.Column
+import androidx.ui.layout.DpConstraints
+import androidx.ui.layout.InnerPadding
+import androidx.ui.layout.Row
+import androidx.ui.layout.Stack
+import androidx.ui.layout.absolutePadding
+import androidx.ui.layout.aspectRatio
+import androidx.ui.layout.fillMaxSize
+import androidx.ui.layout.ltr
+import androidx.ui.layout.padding
+import androidx.ui.layout.preferredSize
+import androidx.ui.layout.rtl
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.PxPosition
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
+import androidx.ui.unit.min
+import androidx.ui.unit.toPx
+import androidx.ui.unit.toPxSize
 import org.junit.Assert
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -49,31 +61,89 @@ import java.util.concurrent.TimeUnit
 class LayoutPaddingTest : LayoutTest() {
 
     /**
-     * Tests that the [LayoutPadding]-all and [LayoutPadding] factories return equivalent modifiers.
+     * Tests that negative start padding is not allowed.
+     */
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeStartPadding_throws() {
+        Modifier.padding(start = -1f.dp)
+    }
+
+    /**
+     * Tests that negative top padding is not allowed.
+     */
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeTopPadding_throws() {
+        Modifier.padding(top = -1f.dp)
+    }
+
+    /**
+     * Tests that negative end padding is not allowed.
+     */
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeEndPadding_throws() {
+        Modifier.padding(end = -1f.dp)
+    }
+
+    /**
+     * Tests that negative bottom padding is not allowed.
+     */
+    @Test(expected = IllegalArgumentException::class)
+    fun negativeBottomPadding_throws() {
+        Modifier.padding(bottom = -1f.dp)
+    }
+
+    /**
+     * Tests that the [padding]-all and [padding] factories return equivalent modifiers.
      */
     @Test
     fun allEqualToAbsoluteWithExplicitSides() {
         Assert.assertEquals(
-            LayoutPadding(10.dp, 10.dp, 10.dp, 10.dp),
-            LayoutPadding(10.dp)
+            Modifier.padding(10.dp, 10.dp, 10.dp, 10.dp),
+            Modifier.padding(10.dp)
         )
     }
 
     /**
-     * Tests the top-level [LayoutPadding] modifier factory with a single "all sides" argument,
+     * Tests that the symmetrical-[padding] and [padding] factories return equivalent modifiers.
+     */
+    @Test
+    fun symmetricEqualToAbsoluteWithExplicitSides() {
+        Assert.assertEquals(
+            Modifier.padding(10.dp, 20.dp, 10.dp, 20.dp),
+            Modifier.padding(10.dp, 20.dp)
+        )
+    }
+
+    /**
+     * Tests the top-level [padding] modifier factory with a single "all sides" argument,
      * checking that a uniform padding of all sides is applied to a child when plenty of space is
      * available for both content and padding.
      */
     @Test
-    fun paddingAllAppliedToChild() = withDensity(density) {
+    fun paddingAllAppliedToChild() = with(density) {
         val padding = 10.dp
-        testPaddingIsAppliedImplementation(padding) { child: @Composable() () -> Unit ->
-            TestBox(modifier = LayoutPadding(padding), body = child)
+        testPaddingIsAppliedImplementation(padding) { child: @Composable () -> Unit ->
+            TestBox(modifier = Modifier.padding(padding), body = child)
         }
     }
 
     /**
-     * Tests the top-level [LayoutPadding] modifier factory with different values for left, top,
+     * Tests the top-level [padding] modifier factory with a single [androidx.ui.layout
+     * .InnerPadding] argument, checking that padding is applied to a child when plenty of space
+     * is available for both content and padding.
+     */
+    @Test
+    fun paddingInnerPaddingAppliedToChild() = with(density) {
+        val padding = InnerPadding(start = 1.dp, top = 3.dp, end = 6.dp, bottom = 10.dp)
+        testPaddingWithDifferentInsetsImplementation(
+            padding.start, padding.top, padding.end, padding.bottom
+        ) { child: @Composable () -> Unit ->
+            TestBox(modifier = Modifier.padding(padding), body = child)
+        }
+    }
+
+    /**
+     * Tests the top-level [absolutePadding] modifier factory with different values for left, top,
      * right and bottom paddings, checking that this padding is applied as expected when plenty of
      * space is available for both the content and padding.
      */
@@ -83,41 +153,41 @@ class LayoutPaddingTest : LayoutTest() {
         val paddingTop = 15.dp
         val paddingRight = 20.dp
         val paddingBottom = 30.dp
-        val padding = LayoutPadding(paddingLeft, paddingTop, paddingRight, paddingBottom)
+        val padding = Modifier.absolutePadding(paddingLeft, paddingTop, paddingRight, paddingBottom)
         testPaddingWithDifferentInsetsImplementation(
             paddingLeft,
             paddingTop,
             paddingRight,
             paddingBottom
-        ) { child: @Composable() () -> Unit ->
+        ) { child: @Composable () -> Unit ->
             TestBox(modifier = padding, body = child)
         }
     }
 
     /**
-     * Tests the result of the [LayoutPadding] modifier factory when not enough space is
+     * Tests the result of the [padding] modifier factory when not enough space is
      * available to accommodate both the padding and the content. In this case, the padding
      * should still be applied, modifying the final position of the content by its left and top
      * paddings even if it would result in constraints that the child content is unable or
      * unwilling to satisfy.
      */
     @Test
-    fun insufficientSpaceAvailable() = withDensity(density) {
+    fun insufficientSpaceAvailable() = with(density) {
         val padding = 30.dp
-        testPaddingWithInsufficientSpaceImplementation(padding) { child: @Composable() () -> Unit ->
-            TestBox(modifier = LayoutPadding(padding), body = child)
+        testPaddingWithInsufficientSpaceImplementation(padding) { child: @Composable () -> Unit ->
+            TestBox(modifier = Modifier.padding(padding), body = child)
         }
     }
 
     @Test
-    fun intrinsicMeasurements() = withDensity(density) {
+    fun intrinsicMeasurements() = with(density) {
         val padding = 100.ipx.toDp()
 
         val latch = CountDownLatch(1)
         var error: Throwable? = null
         testIntrinsics(@Composable {
-            TestBox(modifier = LayoutPadding(padding)) {
-                Container(LayoutAspectRatio(2f)) { }
+            TestBox(modifier = Modifier.padding(padding)) {
+                Container(Modifier.aspectRatio(2f)) { }
             }
         }) { minIntrinsicWidth, minIntrinsicHeight, maxIntrinsicWidth, maxIntrinsicHeight ->
             // Spacing is applied on both sides of an axis
@@ -162,51 +232,169 @@ class LayoutPaddingTest : LayoutTest() {
             }
         }
 
-        latch.await(1, TimeUnit.SECONDS)
+        assertTrue(latch.await(1, TimeUnit.SECONDS))
         error?.let { throw it }
 
         Unit
     }
 
+    @Test
+    fun testRtlSupport() = with(density) {
+        val sizeDp = 100.ipx.toDp()
+        val size = sizeDp.toIntPx()
+        val padding1Dp = 5.dp
+        val padding2Dp = 10.dp
+        val padding3Dp = 15.dp
+        val padding1 = padding1Dp.toIntPx()
+        val padding2 = padding2Dp.toIntPx()
+        val padding3 = padding3Dp.toIntPx()
+
+        val drawLatch = CountDownLatch(3)
+        val childSize = Array(3) { IntPxSize(0.ipx, 0.ipx) }
+        val childPosition = Array(3) { PxPosition(0f, 0f) }
+
+        // ltr: P1 S P2 | S P3 | P1 S
+        // rtl:    S P1 | P3 S | P2 S P1
+        show {
+            Row(Modifier.fillMaxSize().rtl) {
+                Stack(
+                    Modifier.padding(start = padding1Dp, end = padding2Dp)
+                        .preferredSize(sizeDp, sizeDp)
+                        .onPositioned { coordinates: LayoutCoordinates ->
+                            childSize[0] = coordinates.size
+                            childPosition[0] = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }
+                ) {
+                }
+
+                Stack(
+                    Modifier.padding(end = padding3Dp)
+                        .preferredSize(sizeDp, sizeDp)
+                        .onPositioned { coordinates: LayoutCoordinates ->
+                            childSize[1] = coordinates.size
+                            childPosition[1] = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }
+                ) {
+                }
+
+                Stack(
+                    Modifier.padding(start = padding1Dp)
+                        .preferredSize(sizeDp, sizeDp)
+                        .onPositioned { coordinates: LayoutCoordinates ->
+                            childSize[2] = coordinates.size
+                            childPosition[2] = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }
+                ) {
+                }
+            }
+        }
+        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
+        val root = findOwnerView()
+        waitForDraw(root)
+
+        val rootWidth = root.width.ipx
+//        S P1 | P3 S | P2 S P1
+        assertEquals(PxPosition(rootWidth - padding1 - size, 0.ipx), childPosition[0])
+        assertEquals(IntPxSize(size, size), childSize[0])
+
+        assertEquals(
+            PxPosition(rootWidth - padding1 - padding2 - size * 2, 0.ipx),
+            childPosition[1]
+        )
+        assertEquals(IntPxSize(size, size), childSize[1])
+
+        assertEquals(
+            PxPosition(rootWidth - size * 3 - padding1 * 2 - padding2 - padding3, 0.ipx),
+            childPosition[2]
+        )
+        assertEquals(IntPxSize(size, size), childSize[2])
+    }
+
+    @Test
+    fun testPaddingRtl_whenBetweenLayoutDirectionModifiers() = with(density) {
+        val padding = 50.ipx
+        val size = 300.ipx
+        val paddingDp = padding.toDp()
+        val latch = CountDownLatch(1)
+        val resultPosition = Ref<PxPosition>()
+        val resultSize = Ref<IntPxSize>()
+
+        show {
+            Column(Modifier.fillMaxSize().rtl) {
+                Stack(Modifier
+                    .preferredSize(size.toDp())
+                    .ltr
+                    .padding(start = paddingDp)
+                    .rtl
+                    .onChildPositioned {
+                        resultPosition.value = it.positionInRoot
+                        resultSize.value = it.size
+                        latch.countDown()
+                    }
+                ) {
+                    Stack(Modifier.fillMaxSize()) {}
+                }
+            }
+        }
+
+        assertTrue(latch.await(1, TimeUnit.SECONDS))
+        val root = findOwnerView()
+        waitForDraw(root)
+        val rootWidth = root.width.ipx
+
+        assertEquals(
+            IntPxSize(size - padding, size).toPxSize(),
+            resultSize.value?.toPxSize()
+        )
+        assertEquals(
+            PxPosition(rootWidth - size + padding, 0.ipx),
+            resultPosition.value
+        )
+    }
+
     private fun testPaddingIsAppliedImplementation(
         padding: Dp,
-        paddingContainer: @Composable() (@Composable() () -> Unit) -> Unit
-    ) = withDensity(density) {
+        paddingContainer: @Composable (@Composable () -> Unit) -> Unit
+    ) = with(density) {
         val sizeDp = 50.dp
         val size = sizeDp.toIntPx()
         val paddingPx = padding.toIntPx()
 
         val drawLatch = CountDownLatch(1)
-        var childSize = PxSize(-1.px, -1.px)
-        var childPosition = PxPosition(-1.px, -1.px)
+        var childSize = IntPxSize(-1.ipx, -1.ipx)
+        var childPosition = PxPosition(-1f, -1f)
         show {
-            Center {
-                ConstrainedBox(constraints = DpConstraints.tightConstraints(sizeDp, sizeDp)) {
+            Stack(Modifier.fillMaxSize()) {
+                ConstrainedBox(
+                    constraints = DpConstraints.fixed(sizeDp, sizeDp),
+                    modifier = Modifier.gravity(Alignment.Center)
+                ) {
                     val children = @Composable {
-                        Container {
-                            OnPositioned(onPositioned = { coordinates ->
-                                childSize = coordinates.size
-                                childPosition =
-                                    coordinates.localToGlobal(PxPosition(0.px, 0.px))
-                                drawLatch.countDown()
-                            })
+                        Container(Modifier.onPositioned { coordinates: LayoutCoordinates ->
+                            childSize = coordinates.size
+                            childPosition = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }) {
                         }
                     }
                     paddingContainer(children)
                 }
             }
         }
-        drawLatch.await(1, TimeUnit.SECONDS)
+        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
 
-        val root = findAndroidComposeView()
+        val root = findOwnerView()
         waitForDraw(root)
 
         val innerSize = (size - paddingPx * 2)
-        assertEquals(PxSize(innerSize, innerSize), childSize)
+        assertEquals(IntPxSize(innerSize, innerSize), childSize)
         val left = ((root.width.ipx - size) / 2) + paddingPx
         val top = ((root.height.ipx - size) / 2) + paddingPx
         assertEquals(
-            PxPosition(left.toPx(), top.toPx()),
+            PxPosition(left.toPx().value, top.toPx().value),
             childPosition
         )
     }
@@ -216,34 +404,35 @@ class LayoutPaddingTest : LayoutTest() {
         top: Dp,
         right: Dp,
         bottom: Dp,
-        paddingContainer: @Composable() ((@Composable() () -> Unit) -> Unit)
-    ) = withDensity(density) {
+        paddingContainer: @Composable ((@Composable () -> Unit) -> Unit)
+    ) = with(density) {
         val sizeDp = 50.dp
         val size = sizeDp.toIntPx()
 
         val drawLatch = CountDownLatch(1)
-        var childSize = PxSize(-1.px, -1.px)
-        var childPosition = PxPosition(-1.px, -1.px)
+        var childSize = IntPxSize(-1.ipx, -1.ipx)
+        var childPosition = PxPosition(-1f, -1f)
         show {
-            Center {
-                ConstrainedBox(constraints = DpConstraints.tightConstraints(sizeDp, sizeDp)) {
+            Stack(Modifier.fillMaxSize()) {
+                ConstrainedBox(
+                    constraints = DpConstraints.fixed(sizeDp, sizeDp),
+                    modifier = Modifier.gravity(Alignment.Center)
+                ) {
                     val children = @Composable {
-                        Container {
-                            OnPositioned(onPositioned = { coordinates ->
-                                childSize = coordinates.size
-                                childPosition =
-                                    coordinates.localToGlobal(PxPosition(0.px, 0.px))
-                                drawLatch.countDown()
-                            })
+                        Container(Modifier.onPositioned { coordinates: LayoutCoordinates ->
+                            childSize = coordinates.size
+                            childPosition = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }) {
                         }
                     }
                     paddingContainer(children)
                 }
             }
         }
-        drawLatch.await(1, TimeUnit.SECONDS)
+        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
 
-        val root = findAndroidComposeView()
+        val root = findOwnerView()
         waitForDraw(root)
 
         val paddingLeft = left.toIntPx()
@@ -251,7 +440,7 @@ class LayoutPaddingTest : LayoutTest() {
         val paddingTop = top.toIntPx()
         val paddingBottom = bottom.toIntPx()
         assertEquals(
-            PxSize(
+            IntPxSize(
                 size - paddingLeft - paddingRight,
                 size - paddingTop - paddingBottom
             ),
@@ -260,46 +449,48 @@ class LayoutPaddingTest : LayoutTest() {
         val viewLeft = ((root.width.ipx - size) / 2) + paddingLeft
         val viewTop = ((root.height.ipx - size) / 2) + paddingTop
         assertEquals(
-            PxPosition(viewLeft.toPx(), viewTop.toPx()),
+            PxPosition(viewLeft.toPx().value, viewTop.toPx().value),
             childPosition
         )
     }
 
     private fun testPaddingWithInsufficientSpaceImplementation(
         padding: Dp,
-        paddingContainer: @Composable() (@Composable() () -> Unit) -> Unit
-    ) = withDensity(density) {
+        paddingContainer: @Composable (@Composable () -> Unit) -> Unit
+    ) = with(density) {
         val sizeDp = 50.dp
         val size = sizeDp.toIntPx()
         val paddingPx = padding.toIntPx()
 
         val drawLatch = CountDownLatch(1)
-        var childSize = PxSize(-1.px, -1.px)
-        var childPosition = PxPosition(-1.px, -1.px)
+        var childSize = IntPxSize(-1.ipx, -1.ipx)
+        var childPosition = PxPosition(-1f, -1f)
         show {
-            Center {
-                ConstrainedBox(constraints = DpConstraints.tightConstraints(sizeDp, sizeDp)) {
+            Stack(Modifier.fillMaxSize()) {
+                ConstrainedBox(
+                    constraints = DpConstraints.fixed(sizeDp, sizeDp),
+                    modifier = Modifier.gravity(Alignment.Center)
+                ) {
                     paddingContainer {
-                        Container {
-                            OnPositioned(onPositioned = { coordinates ->
-                                childSize = coordinates.size
-                                childPosition = coordinates.localToGlobal(PxPosition(0.px, 0.px))
-                                drawLatch.countDown()
-                            })
+                        Container(Modifier.onPositioned { coordinates: LayoutCoordinates ->
+                            childSize = coordinates.size
+                            childPosition = coordinates.localToGlobal(PxPosition(0f, 0f))
+                            drawLatch.countDown()
+                        }) {
                         }
                     }
                 }
             }
         }
-        drawLatch.await(1, TimeUnit.SECONDS)
+        assertTrue(drawLatch.await(1, TimeUnit.SECONDS))
 
-        val root = findAndroidComposeView()
+        val root = findOwnerView()
         waitForDraw(root)
 
-        assertEquals(PxSize(0.px, 0.px), childSize)
+        assertEquals(IntPxSize(0.ipx, 0.ipx), childSize)
         val left = ((root.width.ipx - size) / 2) + paddingPx
         val top = ((root.height.ipx - size) / 2) + paddingPx
-        assertEquals(PxPosition(left.toPx(), top.toPx()), childPosition)
+        assertEquals(PxPosition(left.toPx().value, top.toPx().value), childPosition)
     }
 
     /**
@@ -307,8 +498,8 @@ class LayoutPaddingTest : LayoutTest() {
      * with the same constraints it received.
      */
     @Composable
-    private fun TestBox(modifier: Modifier = Modifier.None, body: @Composable() () -> Unit) {
-        Layout(children = body, modifier = modifier) { measurables, constraints ->
+    private fun TestBox(modifier: Modifier = Modifier, body: @Composable () -> Unit) {
+        Layout(children = body, modifier = modifier) { measurables, constraints, _ ->
             require(measurables.size == 1) {
                 "TestBox received ${measurables.size} children; must have exactly 1"
             }

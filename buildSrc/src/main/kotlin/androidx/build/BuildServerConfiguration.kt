@@ -20,8 +20,6 @@ import androidx.build.gradle.isRoot
 import org.gradle.api.Project
 import java.io.File
 
-fun isRunningOnBuildServer() = System.getenv("DIST_DIR") != null
-
 /**
  * @return build id string for current build
  *
@@ -45,7 +43,7 @@ fun Project.getDistributionDirectory(): File {
         File(System.getenv("DIST_DIR"))
     } else {
         val subdir = System.getenv("DIST_SUBDIR") ?: ""
-        File(getRootDirectory(this), "../../out/dist$subdir")
+        File(getRootOutDirectory(), "dist$subdir")
     }
 }
 
@@ -79,11 +77,6 @@ fun Project.getHostTestResultDirectory(): File =
  */
 fun Project.getHostTestCoverageDirectory(): File =
     File(getDistributionDirectory(), "host-test-coverage")
-
-private fun getRootDirectory(project: Project): File {
-    val actualRootProject = if (project.isRoot) project else project.rootProject
-    return actualRootProject.extensions.extraProperties.get("supportRootFolder") as File
-}
 
 /**
  * Whether the build should force all versions to be snapshots.

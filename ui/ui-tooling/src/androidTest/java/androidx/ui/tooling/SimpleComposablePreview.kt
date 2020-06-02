@@ -17,9 +17,9 @@
 package androidx.ui.tooling
 
 import androidx.compose.Composable
-import androidx.ui.core.Text
+import androidx.ui.foundation.Text
 import androidx.ui.graphics.Color
-import androidx.ui.material.surface.Surface
+import androidx.ui.material.Surface
 import androidx.ui.tooling.preview.Preview
 
 @Preview
@@ -36,6 +36,32 @@ private fun PrivateSimpleComposablePreview() {
     Surface(color = Color.Red) {
         Text("Private Hello world")
     }
+}
+
+data class Data(val name: String = "123")
+
+@Preview
+@Composable
+fun DefaultParametersPreview1(a: Data = Data()) {
+    if (a.name != "123") throw IllegalArgumentException("Unexpected default value")
+    Text("Default parameter  ${a.name}")
+}
+
+@Preview
+@Composable
+fun DefaultParametersPreview2(a: Int = 3, b: Data = Data()) {
+    if (a != 3) throw IllegalArgumentException("Unexpected default value")
+    if (b.name != "123") throw IllegalArgumentException("Unexpected default value")
+    Text("Default parameter  $a ${b.name}")
+}
+
+@Preview
+@Composable
+fun DefaultParametersPreview3(a: () -> Int = { 4 }, b: Int = 3, c: Data = Data()) {
+    if (a() != 4) throw IllegalArgumentException("Unexpected default value")
+    if (b != 3) throw IllegalArgumentException("Unexpected default value")
+    if (c.name != "123") throw IllegalArgumentException("Unexpected default value")
+    Text("Default parameter  ${a()} $b ${c.name}")
 }
 
 class TestGroup {

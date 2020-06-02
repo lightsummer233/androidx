@@ -17,20 +17,20 @@
 package androidx.ui.graphics.vector
 
 import android.graphics.Matrix
-import androidx.ui.core.Px
-import androidx.ui.engine.geometry.Offset
+import androidx.ui.geometry.Offset
 import androidx.ui.graphics.BlendMode
 import androidx.ui.graphics.Brush
 import androidx.ui.graphics.Canvas
 import androidx.ui.graphics.Color
 import androidx.ui.graphics.ColorFilter
-import androidx.ui.graphics.Image
+import androidx.ui.graphics.ImageAsset
 import androidx.ui.graphics.Paint
 import androidx.ui.graphics.PaintingStyle
 import androidx.ui.graphics.Path
 import androidx.ui.graphics.StrokeCap
 import androidx.ui.graphics.StrokeJoin
 import androidx.ui.graphics.withSave
+import androidx.ui.util.fastForEach
 import kotlin.math.ceil
 
 const val DefaultGroupName = ""
@@ -91,18 +91,18 @@ sealed class VNode {
 }
 
 class VectorComponent(
-    val name: String = "",
     var viewportWidth: Float,
     var viewportHeight: Float,
-    var defaultWidth: Px,
-    var defaultHeight: Px
+    var defaultWidth: Float,
+    var defaultHeight: Float,
+    val name: String = ""
 ) : VNode() {
 
     val root = GroupComponent(this@VectorComponent.name).apply {
         pivotX = 0.0f
         pivotY = 0.0f
-        scaleX = defaultWidth.value / viewportWidth
-        scaleY = defaultHeight.value / viewportHeight
+        scaleX = defaultWidth / viewportWidth
+        scaleY = defaultHeight / viewportHeight
         invalidateListener = {
             isDirty = true
         }
@@ -110,28 +110,24 @@ class VectorComponent(
 
     private var isDirty: Boolean = true
 
-    private var tintPaint: Paint? = null
+    private var vectorPaint: Paint? = null
 
     /**
      * Cached Image of the Vector Graphic to be re-used across draw calls
      * if the Vector graphic is not dirty
      */
     // TODO (njawad) add invalidation logic to re-draw into the offscreen Image
-    private var cachedImage: Image? = null
+    private var cachedImage: ImageAsset? = null
 
     val size: Int
         get() = root.size
 
-    fun draw(
-        canvas: Canvas,
-        tintColor: Color = DefaultTintColor,
-        blendMode: BlendMode = DefaultTintBlendMode
-    ) {
+    fun draw(canvas: Canvas, alpha: Float, colorFilter: ColorFilter?) {
         var targetImage = cachedImage
         if (targetImage == null) {
-            targetImage = Image(
-                ceil(defaultWidth.value).toInt(),
-                ceil(defaultHeight.value).toInt()
+            targetImage = ImageAsset(
+                ceil(defaultWidth).toInt(),
+                ceil(defaultHeight).toInt()
             )
             cachedImage = targetImage
         }
@@ -139,11 +135,11 @@ class VectorComponent(
             root.draw(Canvas(targetImage))
             isDirty = false
         }
-        canvas.drawImage(targetImage, Offset.zero, obtainTintPaint(tintColor, blendMode))
+        canvas.drawImage(targetImage, Offset.zero, obtainVectorPaint(alpha, colorFilter))
     }
 
     override fun draw(canvas: Canvas) {
-        draw(canvas, DefaultTintColor, DefaultTintBlendMode)
+        draw(canvas, DefaultAlpha, null)
     }
 
     override fun toString(): String {
@@ -157,31 +153,31 @@ class VectorComponent(
         }
     }
 
-    private fun obtainTintPaint(
-        tintColor: Color,
-        blendMode: BlendMode = DefaultTintBlendMode
-    ): Paint {
-        return if (tintColor.alpha == 0.0f) {
+    private fun obtainVectorPaint(alpha: Float, colorFilter: ColorFilter?): Paint {
+        return if (colorFilter == null && alpha == DefaultAlpha) {
             EmptyPaint
         } else {
-            val targetPaint = tintPaint ?: Paint().also { tintPaint = it }
-            val colorFilter = targetPaint.colorFilter
-            if (colorFilter?.color != tintColor || colorFilter.blendMode != blendMode) {
-                targetPaint.colorFilter = ColorFilter(tintColor, blendMode)
+            val targetPaint = vectorPaint ?: Paint().also { vectorPaint = it }
+            val currentColorFilter = targetPaint.colorFilter
+            if (currentColorFilter != colorFilter) {
+                targetPaint.colorFilter = colorFilter
+            }
+            if (targetPaint.alpha != alpha) {
+                targetPaint.alpha = alpha
             }
             targetPaint
         }
     }
 }
 
-class PathComponent(val name: String) : VNode() {
+data class PathComponent(val name: String) : VNode() {
 
     var fill: Brush? = null
         set(value) {
             if (field != value) {
                 field = value
                 updateFillPaint {
-                    field?.applyTo(this)
+                    field?.applyTo(this, fillAlpha)
                 }
                 invalidate()
             }
@@ -234,7 +230,7 @@ class PathComponent(val name: String) : VNode() {
             if (field != value) {
                 field = value
                 updateStrokePaint {
-                    field?.applyTo(this)
+                    field?.applyTo(this, strokeAlpha)
                 }
                 invalidate()
             }
@@ -293,12 +289,11 @@ class PathComponent(val name: String) : VNode() {
     private fun createStrokePaint(): Paint = Paint().apply {
         isAntiAlias = true
         style = PaintingStyle.stroke
-        alpha = strokeAlpha
         strokeWidth = strokeLineWidth
         strokeCap = strokeLineCap
         strokeJoin = strokeLineJoin
         strokeMiterLimit = strokeLineMiter
-        stroke?.applyTo(this)
+        stroke?.applyTo(this, strokeAlpha)
     }
 
     private fun updateFillPaint(fillPaintUpdater: Paint.() -> Unit) {
@@ -311,9 +306,8 @@ class PathComponent(val name: String) : VNode() {
 
     private fun createFillPaint(): Paint = Paint().apply {
         isAntiAlias = true
-        alpha = fillAlpha
         style = PaintingStyle.fill
-        fill?.applyTo(this)
+        fill?.applyTo(this, fillAlpha)
     }
 
     private fun updatePath() {
@@ -354,7 +348,7 @@ class PathComponent(val name: String) : VNode() {
     }
 }
 
-class GroupComponent(val name: String = DefaultGroupName) : VNode() {
+data class GroupComponent(val name: String = DefaultGroupName) : VNode() {
 
     private var groupMatrix: Matrix? = null
 
@@ -380,7 +374,7 @@ class GroupComponent(val name: String = DefaultGroupName) : VNode() {
     override var invalidateListener: (() -> Unit)? = null
         set(value) {
             field = value
-            for (child in children) {
+            children.fastForEach { child ->
                 child.invalidateListener = value
             }
         }
@@ -551,7 +545,7 @@ class GroupComponent(val name: String = DefaultGroupName) : VNode() {
                 canvas.nativeCanvas.concat(matrix)
             }
 
-            for (node in children) {
+            children.fastForEach { node ->
                 node.draw(canvas)
             }
         }
@@ -562,7 +556,7 @@ class GroupComponent(val name: String = DefaultGroupName) : VNode() {
 
     override fun toString(): String {
         val sb = StringBuilder().append("VGroup: ").append(name)
-        for (node in children) {
+        children.fastForEach { node ->
             sb.append("\t").append(node.toString()).append("\n")
         }
         return sb.toString()

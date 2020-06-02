@@ -34,10 +34,11 @@ apply from: "../../buildSrc/kotlin-dsl-dependency.gradle"
 dependencies {
     implementation findGradleKotlinDsl()
     implementation gradleApi()
-    implementation("com.android.tools.build:gradle:3.6.0-beta05")
+    implementation("com.android.tools.build:gradle:4.0.0-beta04")
     implementation(KOTLIN_STDLIB)
 
     testImplementation gradleTestKit()
+    testImplementation(project(":internal-testutils-gradle-plugin"))
     testImplementation(ANDROIDX_TEST_RUNNER)
     testImplementation(JUNIT)
     testImplementation(KOTLIN_TEST)
@@ -69,7 +70,6 @@ androidx {
     name = "Android Benchmark Gradle Plugin"
     publish = Publish.SNAPSHOT_AND_RELEASE
     toolingProject = true
-    mavenVersion = LibraryVersions.BENCHMARK
     mavenGroup = LibraryGroups.BENCHMARK
     inceptionYear = "2019"
     description = "Android Benchmark Gradle Plugin"

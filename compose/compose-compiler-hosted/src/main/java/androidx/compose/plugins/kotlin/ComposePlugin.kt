@@ -22,16 +22,12 @@ import org.jetbrains.kotlin.compiler.plugin.CliOption
 import org.jetbrains.kotlin.compiler.plugin.CliOptionProcessingException
 import org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor
 import org.jetbrains.kotlin.compiler.plugin.ComponentRegistrar
-import org.jetbrains.kotlin.backend.jvm.extensions.IrLoweringExtension
 import org.jetbrains.kotlin.compiler.plugin.AbstractCliOption
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.extensions.StorageComponentContainerContributor
-import org.jetbrains.kotlin.psi2ir.extensions.SyntheticIrExtension
-import androidx.compose.plugins.kotlin.frames.analysis.FrameModelChecker
-import androidx.compose.plugins.kotlin.frames.analysis.FramePackageAnalysisHandlerExtension
+import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.extensions.internal.CandidateInterceptor
 import org.jetbrains.kotlin.extensions.internal.TypeResolutionInterceptor
-import org.jetbrains.kotlin.resolve.jvm.extensions.AnalysisHandlerExtension
 
 class ComposeCommandLineProcessor : CommandLineProcessor {
 
@@ -42,14 +38,6 @@ class ComposeCommandLineProcessor : CommandLineProcessor {
     override val pluginId =
         PLUGIN_ID
     override val pluginOptions = emptyList<CliOption>()
-
-    @Suppress("OverridingDeprecatedMember")
-    override fun processOption(
-        option: CliOption,
-        value: String,
-        configuration: CompilerConfiguration
-    ) =
-        throw CliOptionProcessingException("Unknown option: ${option.optionName}")
 
     override fun processOption(
         option: AbstractCliOption,
@@ -96,22 +84,12 @@ class ComposeComponentRegistrar : ComponentRegistrar {
                 project,
                 ComposeTypeResolutionInterceptorExtension()
             )
-            SyntheticIrExtension.registerExtension(project,
-                ComposeSyntheticIrExtension()
-            )
-            IrLoweringExtension.registerExtension(project,
-                ComposeIrLoweringExtension()
+            IrGenerationExtension.registerExtension(project,
+                ComposeIrGenerationExtension()
             )
             CandidateInterceptor.registerExtension(
                 project,
                 ComposeCallResolutionInterceptorExtension()
-            )
-            StorageComponentContainerContributor.registerExtension(project,
-                FrameModelChecker()
-            )
-            AnalysisHandlerExtension.registerExtension(
-                project,
-                FramePackageAnalysisHandlerExtension()
             )
         }
     }

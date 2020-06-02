@@ -16,40 +16,66 @@
 
 package androidx.ui.test.android
 
-import android.app.Activity
-import android.graphics.Bitmap
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
-import android.view.View
+import android.util.SparseArray
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import androidx.annotation.RequiresApi
+import androidx.activity.ComponentActivity
 import androidx.compose.Composable
-import androidx.compose.Compose
+import androidx.compose.Recomposer
 import androidx.test.rule.ActivityTestRule
 import androidx.ui.animation.transitionsEnabled
-import androidx.ui.core.AndroidComposeView
-import androidx.ui.core.Density
 import androidx.ui.core.setContent
-import androidx.ui.engine.geometry.Rect
+import androidx.ui.input.textInputServiceFactory
+import androidx.ui.test.AnimationClockTestRule
 import androidx.ui.test.ComposeTestCase
 import androidx.ui.test.ComposeTestCaseSetup
 import androidx.ui.test.ComposeTestRule
+import androidx.ui.test.TextInputServiceForTests
+import androidx.ui.test.isOnUiThread
+import androidx.ui.test.runOnUiThread
+import androidx.ui.test.waitForIdle
+import androidx.ui.unit.Density
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+
+/**
+ * Factory method to provide implementation of [AndroidComposeTestRule].
+ *
+ * This method is useful for tests that require a custom Activity. This is usually the case for
+ * app tests. Make sure that you add the provided activity into your app's manifest file (usually
+ * in main/AndroidManifest.xml).
+ *
+ * If you don't care about specific activity and just want to test composables in general, see
+ * [AndroidComposeTestRule].
+ */
+inline fun <reified T : ComponentActivity> AndroidComposeTestRule(
+    recomposer: Recomposer? = null,
+    disableTransitions: Boolean = false
+): AndroidComposeTestRule<T> {
+    // TODO(b/138993381): By launching custom activities we are losing control over what content is
+    // already there. This is issue in case the user already set some compose content and decides
+    // to set it again via our API. In such case we won't be able to dispose the old composition.
+    // Other option would be to provide a smaller interface that does not expose these methods.
+    return AndroidComposeTestRule(ActivityTestRule(T::class.java), recomposer, disableTransitions)
+}
 
 /**
  * Android specific implementation of [ComposeTestRule].
+ *
+ * If [recomposer] is `null` the thread-specific [Recomposer.current] will be used when
+ * [setContent] is called.
  */
-class AndroidComposeTestRule(
+class AndroidComposeTestRule<T : ComponentActivity>(
+    // TODO(b/153623653): Remove activityTestRule from arguments when AndroidComposeTestRule can
+    //  work with any kind of Activity launcher.
+    val activityTestRule: ActivityTestRule<T>,
+    val recomposer: Recomposer? = null,
     private val disableTransitions: Boolean = false
 ) : ComposeTestRule {
 
-    val activityTestRule = ActivityTestRule<Activity>(Activity::class.java)
+    override val clockTestRule = AnimationClockTestRule()
 
     private val handler: Handler = Handler(Looper.getMainLooper())
     private var disposeContentHook: (() -> Unit)? = null
@@ -60,137 +86,104 @@ class AndroidComposeTestRule(
         activityTestRule.activity.resources.displayMetrics
 
     override fun apply(base: Statement, description: Description?): Statement {
-        return activityTestRule.apply(AndroidComposeStatement(base), description)
-    }
-
-    override fun runOnUiThread(action: () -> Unit) {
-        // Workaround for lambda bug in IR
-        activityTestRule.runOnUiThread(object : Runnable {
-            override fun run() {
-                action.invoke()
-            }
-        })
-    }
-
-    override fun runOnIdleCompose(action: () -> Unit) {
-        // Method below make sure that compose is idle.
-        SynchronizedTreeCollector.waitForIdle()
-        // Execute the action on ui thread in a blocking way.
-        runOnUiThread(action)
+        val activityTestRuleStatement = activityTestRule.apply(base, description)
+        val composeTestRuleStatement = AndroidComposeStatement(activityTestRuleStatement)
+        return clockTestRule.apply(composeTestRuleStatement, description)
     }
 
     /**
      * @throws IllegalStateException if called more than once per test.
      */
     @SuppressWarnings("SyntheticAccessor")
-    override fun setContent(composable: @Composable() () -> Unit) {
-        if (disposeContentHook != null) {
-            // TODO(pavlis): Throw here once we fix all tests to not set content twice
-            // throw IllegalStateException("Cannot call setContent twice per test!")
+    override fun setContent(composable: @Composable () -> Unit) {
+        check(disposeContentHook == null) {
+            "Cannot call setContent twice per test!"
         }
 
-        val drawLatch = CountDownLatch(1)
-        val listener = object : ViewTreeObserver.OnGlobalLayoutListener {
-            override fun onGlobalLayout() {
-                drawLatch.countDown()
-                val contentViewGroup =
-                    activityTestRule.activity.findViewById<ViewGroup>(android.R.id.content)
-                contentViewGroup.viewTreeObserver.removeOnGlobalLayoutListener(this)
+        runOnUiThread {
+            val composition = activityTestRule.activity.setContent(
+                recomposer ?: Recomposer.current(),
+                composable
+            )
+            val contentViewGroup =
+                activityTestRule.activity.findViewById<ViewGroup>(android.R.id.content)
+            // AndroidComposeView is postponing the composition till the saved state is restored.
+            // We will emulate the restoration of the empty state to trigger the real composition.
+            contentViewGroup.getChildAt(0).restoreHierarchyState(SparseArray())
+            disposeContentHook = {
+                composition.dispose()
             }
         }
-        val runnable: Runnable = object : Runnable {
-            override fun run() {
-                activityTestRule.activity.setContent(composable)
-                val contentViewGroup =
-                    activityTestRule.activity.findViewById<ViewGroup>(android.R.id.content)
-                contentViewGroup.viewTreeObserver.addOnGlobalLayoutListener(listener)
-                val view = findComposeView(activityTestRule.activity)
-                disposeContentHook = {
-                    Compose.disposeComposition((view as AndroidComposeView).root,
-                        activityTestRule.activity, null)
-                }
-            }
+
+        if (!isOnUiThread()) {
+            // Only wait for idleness if not on the UI thread. If we are on the UI thread, the
+            // caller clearly wants to keep tight control over execution order, so don't go
+            // executing future tasks on the main thread.
+            waitForIdle()
         }
-        activityTestRule.runOnUiThread(runnable)
-        drawLatch.await(1, TimeUnit.SECONDS)
     }
 
-    override fun forGivenContent(composable: @Composable() () -> Unit): ComposeTestCaseSetup {
-        val testCase = object : ComposeTestCase {
+    override fun forGivenContent(composable: @Composable () -> Unit): ComposeTestCaseSetup {
+        return forGivenTestCase(object : ComposeTestCase {
             @Composable
             override fun emitContent() {
                 composable()
             }
-        }
-        return AndroidComposeTestCaseSetup(
-            this,
-            testCase,
-            activityTestRule.activity
-        )
+        })
     }
 
     override fun forGivenTestCase(testCase: ComposeTestCase): ComposeTestCaseSetup {
         return AndroidComposeTestCaseSetup(
-            this,
             testCase,
             activityTestRule.activity
         )
-    }
-
-    @RequiresApi(Build.VERSION_CODES.O)
-    override fun captureScreenOnIdle(): Bitmap {
-        SynchronizedTreeCollector.waitForIdle()
-        val contentView = activityTestRule.activity.findViewById<ViewGroup>(android.R.id.content)
-
-        val screenRect = Rect.fromLTWH(
-            0f,
-            0f,
-            contentView.width.toFloat(),
-            contentView.height.toFloat()
-        )
-        return captureRegionToBitmap(screenRect, handler, activityTestRule.activity.window)
     }
 
     inner class AndroidComposeStatement(
         private val base: Statement
     ) : Statement() {
         override fun evaluate() {
-            transitionsEnabled = !disableTransitions
-            ComposeIdlingResource.registerSelfIntoEspresso()
+            val oldTextInputFactory = textInputServiceFactory
+            beforeEvaluate()
             try {
                 base.evaluate()
             } finally {
-                transitionsEnabled = true
-                // Dispose the content
-                if (disposeContentHook != null) {
-                    runOnUiThread {
+                afterEvaluate()
+                textInputServiceFactory = oldTextInputFactory
+            }
+        }
+
+        private fun beforeEvaluate() {
+            transitionsEnabled = !disableTransitions
+            AndroidOwnerRegistry.setupRegistry()
+            FirstDrawRegistry.setupRegistry()
+            registerComposeWithEspresso()
+            textInputServiceFactory = {
+                TextInputServiceForTests(it)
+            }
+        }
+
+        private fun afterEvaluate() {
+            transitionsEnabled = true
+            AndroidOwnerRegistry.tearDownRegistry()
+            FirstDrawRegistry.tearDownRegistry()
+            // Dispose the content
+            if (disposeContentHook != null) {
+                runOnUiThread {
+                    // NOTE: currently, calling dispose after an exception that happened during
+                    // composition is not a safe call. Compose runtime should fix this, and then
+                    // this call will be okay. At the moment, however, calling this could
+                    // itself produce an exception which will then obscure the original
+                    // exception. To fix this, we will just wrap this call in a try/catch of
+                    // its own
+                    try {
                         disposeContentHook!!()
-                        disposeContentHook = null
+                    } catch (e: Exception) {
+                        // ignore
                     }
+                    disposeContentHook = null
                 }
             }
         }
-    }
-
-    // TODO(pavlis): These methods are only needed because we don't have an API to purge all
-    //  compositions from the app. Remove them once we have the option.
-    private fun findComposeView(activity: Activity): AndroidComposeView? {
-        return findComposeView(activity.findViewById(android.R.id.content) as ViewGroup)
-    }
-
-    private fun findComposeView(view: View): AndroidComposeView? {
-        if (view is AndroidComposeView) {
-            return view
-        }
-
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                val composeView = findComposeView(view.getChildAt(i))
-                if (composeView != null) {
-                    return composeView
-                }
-            }
-        }
-        return null
     }
 }

@@ -38,7 +38,7 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.webkit.JsReplyProxy;
+import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebMessagePortCompat;
 import androidx.webkit.WebViewAssetLoader;
@@ -46,6 +46,7 @@ import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Arrays;
+import java.util.HashSet;
 
 /**
  * An {@link Activity} to exercise WebMessageListener related functionality.
@@ -85,7 +86,7 @@ public class WebMessageListenerActivity extends AppCompatActivity {
     }
 
     private static class ReplyMessageListener implements WebViewCompat.WebMessageListener {
-        private JsReplyProxy mReplyProxy;
+        private JavaScriptReplyProxy mReplyProxy;
 
         ReplyMessageListener(Button button) {
             button.setOnClickListener((View v) -> {
@@ -96,7 +97,7 @@ public class WebMessageListenerActivity extends AppCompatActivity {
 
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             if (message.getData().equals("initialization")) {
                 mReplyProxy = replyProxy;
             }
@@ -115,7 +116,7 @@ public class WebMessageListenerActivity extends AppCompatActivity {
 
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             if (message.getData().equals("send port")) {
                 mPort = message.getPorts()[0];
             }
@@ -131,7 +132,7 @@ public class WebMessageListenerActivity extends AppCompatActivity {
 
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             Toast.makeText(mContext, "Toast: " + message.getData(), Toast.LENGTH_SHORT).show();
         }
     }
@@ -146,7 +147,7 @@ public class WebMessageListenerActivity extends AppCompatActivity {
 
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             replyProxy.postMessage(message.getData());
             mCounter++;
             if (mCounter % 100 == 0) {
@@ -163,6 +164,12 @@ public class WebMessageListenerActivity extends AppCompatActivity {
         setContentView(R.layout.activity_web_message_listener);
         setTitle(R.string.web_message_listener_activity_title);
         WebkitHelpers.appendWebViewVersionToTitle(this);
+
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebkitHelpers.showMessageInActivity(
+                    WebMessageListenerActivity.this, R.string.webkit_api_not_available);
+            return;
+        }
 
         // Use WebViewAssetLoader to load html page from app's assets.
         WebViewAssetLoader assetLoader =
@@ -181,20 +188,16 @@ public class WebMessageListenerActivity extends AppCompatActivity {
         webView.setWebViewClient(new MyWebViewClient(assetLoader));
         webView.getSettings().setJavaScriptEnabled(true);
 
+        HashSet allowedOriginRules = new HashSet(Arrays.asList("https://example.com"));
         // Add WebMessageListeners.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(webView, "replyObject",
-                    Arrays.asList("https://example.com"),
-                    new ReplyMessageListener(mReplyProxyButton));
-            WebViewCompat.addWebMessageListener(webView, "replyWithMessagePortObject",
-                    Arrays.asList("https://example.com"),
-                    new MessagePortMessageListener(mPortButton));
-            WebViewCompat.addWebMessageListener(webView, "toastObject",
-                    Arrays.asList("https://example.com"), new ToastMessageListener(this));
-            WebViewCompat.addWebMessageListener(webView, "multipleMessagesObject",
-                    Arrays.asList("https://example.com"),
-                    new MultipleMessagesListener(mTextView));
-        }
+        WebViewCompat.addWebMessageListener(webView, "replyObject", allowedOriginRules,
+                new ReplyMessageListener(mReplyProxyButton));
+        WebViewCompat.addWebMessageListener(webView, "replyWithMessagePortObject",
+                allowedOriginRules, new MessagePortMessageListener(mPortButton));
+        WebViewCompat.addWebMessageListener(
+                webView, "toastObject", allowedOriginRules, new ToastMessageListener(this));
+        WebViewCompat.addWebMessageListener(webView, "multipleMessagesObject", allowedOriginRules,
+                new MultipleMessagesListener(mTextView));
 
         webView.loadUrl(
                 Uri.withAppendedPath(mExampleUri, "www/web_message_listener.html").toString());

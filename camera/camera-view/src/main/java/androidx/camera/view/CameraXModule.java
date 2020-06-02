@@ -21,39 +21,33 @@ import static androidx.camera.core.ImageCapture.FLASH_MODE_OFF;
 import android.Manifest.permission;
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Matrix;
-import android.graphics.SurfaceTexture;
-import android.os.Looper;
 import android.util.Log;
 import android.util.Rational;
 import android.util.Size;
-import android.view.Surface;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresPermission;
-import androidx.annotation.UiThread;
 import androidx.camera.core.AspectRatio;
 import androidx.camera.core.Camera;
-import androidx.camera.core.CameraOrientationUtil;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCapture.OnImageCapturedCallback;
 import androidx.camera.core.ImageCapture.OnImageSavedCallback;
-import androidx.camera.core.LensFacingConverter;
 import androidx.camera.core.Preview;
 import androidx.camera.core.TorchState;
 import androidx.camera.core.UseCase;
 import androidx.camera.core.VideoCapture;
 import androidx.camera.core.VideoCapture.OnVideoSavedCallback;
-import androidx.camera.core.VideoCaptureConfig;
+import androidx.camera.core.impl.LensFacingConverter;
+import androidx.camera.core.impl.VideoCaptureConfig;
+import androidx.camera.core.impl.utils.CameraOrientationUtil;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.Futures;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.CameraView.CaptureMode;
-import androidx.concurrent.futures.CallbackToFutureAdapter;
 import androidx.core.util.Preconditions;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleObserver;
@@ -97,9 +91,6 @@ final class CameraXModule {
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     Camera mCamera;
     @Nullable
-    @SuppressWarnings("WeakerAccess") /* synthetic accessor */
-    CallbackToFutureAdapter.Completer<Size> mResolutionUpdateCompleter;
-    @Nullable
     private ImageCapture mImageCapture;
     @Nullable
     private VideoCapture mVideoCapture;
@@ -115,7 +106,7 @@ final class CameraXModule {
                 public void onDestroy(LifecycleOwner owner) {
                     if (owner == mCurrentLifecycle) {
                         clearCurrentLifecycle();
-                        mPreview.setPreviewSurfaceProvider(null);
+                        mPreview.setSurfaceProvider(null);
                     }
                 }
             };
@@ -186,12 +177,6 @@ final class CameraXModule {
             return;
         }
 
-        ListenableFuture<Size> resolutionUpdateFuture = CallbackToFutureAdapter.getFuture(
-                completer -> {
-                    mResolutionUpdateCompleter = completer;
-                    return "PreviewResolutionUpdate";
-                });
-
         Set<Integer> available = getAvailableCameraLensFacing();
 
         if (available.isEmpty()) {
@@ -225,10 +210,10 @@ final class CameraXModule {
 
         Rational targetAspectRatio;
         if (getCaptureMode() == CaptureMode.IMAGE) {
-            mImageCaptureBuilder.setTargetAspectRatio(AspectRatio.RATIO_4_3);
             targetAspectRatio = isDisplayPortrait ? ASPECT_RATIO_3_4 : ASPECT_RATIO_4_3;
         } else {
             mImageCaptureBuilder.setTargetAspectRatio(AspectRatio.RATIO_16_9);
+            mVideoCaptureConfigBuilder.setTargetAspectRatio(AspectRatio.RATIO_16_9);
             targetAspectRatio = isDisplayPortrait ? ASPECT_RATIO_9_16 : ASPECT_RATIO_16_9;
         }
 
@@ -243,24 +228,7 @@ final class CameraXModule {
         mPreviewBuilder.setTargetResolution(new Size(getMeasuredWidth(), height));
 
         mPreview = mPreviewBuilder.build();
-        mPreview.setPreviewSurfaceProvider((resolution, safeToCancelFuture) -> {
-            // The PreviewSurfaceProvider#createSurfaceFuture() might come asynchronously.
-            // It cannot guarantee the callback time, so we store the resolution result in
-            // the listenableFuture.
-            mResolutionUpdateCompleter.set(resolution);
-            // Create SurfaceTexture and Surface.
-            SurfaceTexture surfaceTexture = new SurfaceTexture(0);
-            surfaceTexture.setDefaultBufferSize(resolution.getWidth(),
-                    resolution.getHeight());
-            surfaceTexture.detachFromGLContext();
-            CameraXModule.this.setSurfaceTexture(surfaceTexture);
-            Surface surface = new Surface(surfaceTexture);
-            safeToCancelFuture.addListener(() -> {
-                surface.release();
-                surfaceTexture.release();
-            }, CameraXExecutors.directExecutor());
-            return Futures.immediateFuture(surface);
-        });
+        mPreview.setSurfaceProvider(mCameraView.getPreviewView().createSurfaceProvider());
 
         CameraSelector cameraSelector =
                 new CameraSelector.Builder().requireLensFacing(mCameraLensFacing).build();
@@ -277,31 +245,6 @@ final class CameraXModule {
                     mImageCapture,
                     mVideoCapture, mPreview);
         }
-
-        // Register the listener on the resolutionUpdateFuture, and we can get the resolution
-        // result immediately if it has been set or it will callback once the resolution result
-        // is ready.
-        Futures.addCallback(resolutionUpdateFuture, new FutureCallback<Size>() {
-            @Override
-            public void onSuccess(@Nullable Size result) {
-                if (result == null) {
-                    Log.w(TAG, "PreviewSourceDimensUpdate fail");
-                    return;
-                }
-
-                int cameraOrientation =
-                        mCamera != null ? mCamera.getCameraInfo().getSensorRotationDegrees() : 0;
-                boolean needReverse = cameraOrientation != 0 && cameraOrientation != 180;
-                int textureWidth = needReverse ? result.getHeight() : result.getWidth();
-                int textureHeight = needReverse ? result.getWidth() : result.getHeight();
-                onPreviewSourceDimensUpdated(textureWidth, textureHeight);
-            }
-
-            @Override
-            public void onFailure(Throwable t) {
-                Log.d(TAG, "PreviewSourceDimensUpdate fail", t);
-            }
-        }, CameraXExecutors.mainThreadExecutor());
 
         setZoomRatio(UNITY_ZOOM_SCALE);
         mCurrentLifecycle.getLifecycle().addObserver(mCurrentLifecycleObserver);
@@ -335,7 +278,8 @@ final class CameraXModule {
         mImageCapture.takePicture(executor, callback);
     }
 
-    public void takePicture(File saveLocation, Executor executor, OnImageSavedCallback callback) {
+    public void takePicture(@NonNull ImageCapture.OutputFileOptions outputFileOptions,
+            @NonNull Executor executor, OnImageSavedCallback callback) {
         if (mImageCapture == null) {
             return;
         }
@@ -351,7 +295,7 @@ final class CameraXModule {
         ImageCapture.Metadata metadata = new ImageCapture.Metadata();
         metadata.setReversedHorizontal(
                 mCameraLensFacing != null && mCameraLensFacing == CameraSelector.LENS_FACING_FRONT);
-        mImageCapture.takePicture(saveLocation, metadata, executor, callback);
+        mImageCapture.takePicture(outputFileOptions, executor, callback);
     }
 
     public void startRecording(File file, Executor executor, final OnVideoSavedCallback callback) {
@@ -420,14 +364,8 @@ final class CameraXModule {
 
     @RequiresPermission(permission.CAMERA)
     public boolean hasCameraWithLensFacing(@CameraSelector.LensFacing int lensFacing) {
-        String cameraId;
-        try {
-            cameraId = CameraX.getCameraWithLensFacing(lensFacing);
-        } catch (Exception e) {
-            throw new IllegalStateException("Unable to query lens facing.", e);
-        }
-
-        return cameraId != null;
+        return CameraX.hasCamera(
+                new CameraSelector.Builder().requireLensFacing(lensFacing).build());
     }
 
     @Nullable
@@ -464,7 +402,7 @@ final class CameraXModule {
 
     public float getZoomRatio() {
         if (mCamera != null) {
-            return mCamera.getCameraInfo().getZoomRatio().getValue();
+            return mCamera.getCameraInfo().getZoomState().getValue().getZoomRatio();
         } else {
             return UNITY_ZOOM_SCALE;
         }
@@ -472,7 +410,19 @@ final class CameraXModule {
 
     public void setZoomRatio(float zoomRatio) {
         if (mCamera != null) {
-            mCamera.getCameraControl().setZoomRatio(zoomRatio);
+            ListenableFuture<Void> future = mCamera.getCameraControl().setZoomRatio(
+                    zoomRatio);
+            Futures.addCallback(future, new FutureCallback<Void>() {
+                @Override
+                public void onSuccess(@Nullable Void result) {
+                }
+
+                @Override
+                public void onFailure(Throwable t) {
+                    // Throw the unexpected error.
+                    throw new RuntimeException(t);
+                }
+            }, CameraXExecutors.directExecutor());
         } else {
             Log.e(TAG, "Failed to set zoom ratio");
         }
@@ -480,7 +430,7 @@ final class CameraXModule {
 
     public float getMinZoomRatio() {
         if (mCamera != null) {
-            return mCamera.getCameraInfo().getMinZoomRatio().getValue();
+            return mCamera.getCameraInfo().getZoomState().getValue().getMinZoomRatio();
         } else {
             return UNITY_ZOOM_SCALE;
         }
@@ -488,7 +438,7 @@ final class CameraXModule {
 
     public float getMaxZoomRatio() {
         if (mCamera != null) {
-            return mCamera.getCameraInfo().getMaxZoomRatio().getValue();
+            return mCamera.getCameraInfo().getZoomState().getValue().getMaxZoomRatio();
         } else {
             return ZOOM_NOT_SUPPORTED;
         }
@@ -506,6 +456,10 @@ final class CameraXModule {
         }
     }
 
+    boolean isBoundToLifecycle() {
+        return mCamera != null;
+    }
+
     int getRelativeCameraOrientation(boolean compensateForMirroring) {
         int rotationDegrees = 0;
         if (mCamera != null) {
@@ -520,7 +474,6 @@ final class CameraXModule {
     }
 
     public void invalidateView() {
-        transformPreview();
         updateViewInfo();
     }
 
@@ -546,37 +499,10 @@ final class CameraXModule {
         mCurrentLifecycle = null;
     }
 
-    @UiThread
-    private void transformPreview() {
-        int previewWidth = getPreviewWidth();
-        int previewHeight = getPreviewHeight();
-        int displayOrientation = getDisplayRotationDegrees();
-
-        Matrix matrix = new Matrix();
-
-        // Apply rotation of the display
-        int rotation = -displayOrientation;
-
-        int px = (int) Math.round(previewWidth / 2d);
-        int py = (int) Math.round(previewHeight / 2d);
-
-        matrix.postRotate(rotation, px, py);
-
-        if (displayOrientation == 90 || displayOrientation == 270) {
-            // Swap width and height
-            float xScale = previewWidth / (float) previewHeight;
-            float yScale = previewHeight / (float) previewWidth;
-
-            matrix.postScale(xScale, yScale, px, py);
-        }
-
-        setTransform(matrix);
-    }
-
     // Update view related information used in use cases
     private void updateViewInfo() {
         if (mImageCapture != null) {
-            mImageCapture.setTargetAspectRatioCustom(new Rational(getWidth(), getHeight()));
+            mImageCapture.setCropAspectRatio(new Rational(getWidth(), getHeight()));
             mImageCapture.setTargetRotation(getDisplaySurfaceRotation());
         }
 
@@ -624,7 +550,18 @@ final class CameraXModule {
         if (mCamera == null) {
             return;
         }
-        mCamera.getCameraControl().enableTorch(torch);
+        ListenableFuture<Void> future = mCamera.getCameraControl().enableTorch(torch);
+        Futures.addCallback(future, new FutureCallback<Void>() {
+            @Override
+            public void onSuccess(@Nullable Void result) {
+            }
+
+            @Override
+            public void onFailure(Throwable t) {
+                // Throw the unexpected error.
+                throw new RuntimeException(t);
+            }
+        }, CameraXExecutors.directExecutor());
     }
 
     public boolean isTorchOn() {
@@ -654,50 +591,12 @@ final class CameraXModule {
         return mCameraView.getDisplaySurfaceRotation();
     }
 
-    public void setSurfaceTexture(SurfaceTexture st) {
-        mCameraView.setSurfaceTexture(st);
-    }
-
-    private int getPreviewWidth() {
-        return mCameraView.getPreviewWidth();
-    }
-
-    private int getPreviewHeight() {
-        return mCameraView.getPreviewHeight();
-    }
-
     private int getMeasuredWidth() {
         return mCameraView.getMeasuredWidth();
     }
 
     private int getMeasuredHeight() {
         return mCameraView.getMeasuredHeight();
-    }
-
-    void setTransform(final Matrix matrix) {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            mCameraView.post(
-                    new Runnable() {
-                        @Override
-                        public void run() {
-                            setTransform(matrix);
-                        }
-                    });
-        } else {
-            mCameraView.setTransform(matrix);
-        }
-    }
-
-    /**
-     * Notify the view that the source dimensions have changed.
-     *
-     * <p>This will allow the view to layout the preview to display the correct aspect ratio.
-     *
-     * @param width  width of camera source buffers.
-     * @param height height of camera source buffers.
-     */
-    void onPreviewSourceDimensUpdated(int width, int height) {
-        mCameraView.onPreviewSourceDimensUpdated(width, height);
     }
 
     @Nullable

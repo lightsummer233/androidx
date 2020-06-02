@@ -4,22 +4,35 @@ package androidx.ui.foundation {
   public final class BackgroundKt {
     method public static androidx.ui.core.DrawModifier background(androidx.ui.graphics.Color color);
     method public static androidx.ui.core.DrawModifier background(androidx.ui.graphics.Brush brush);
-    method public static androidx.ui.core.DrawModifier background(androidx.ui.engine.geometry.Shape shape, androidx.ui.graphics.Color color);
-    method public static androidx.ui.core.DrawModifier background(androidx.ui.engine.geometry.Shape shape, androidx.ui.graphics.Brush brush);
+    method public static androidx.ui.core.DrawModifier background(androidx.ui.graphics.Shape shape, androidx.ui.graphics.Color color);
+    method public static androidx.ui.core.DrawModifier background(androidx.ui.graphics.Shape shape, androidx.ui.graphics.Brush brush);
+  }
+
+  public final class Border implements androidx.ui.core.DrawModifier {
+    method public void draw(androidx.ui.unit.Density density, kotlin.jvm.functions.Function0<kotlin.Unit> drawContent, androidx.ui.graphics.Canvas canvas, androidx.ui.unit.PxSize size);
+  }
+
+  public final class BorderKt {
+    method @androidx.compose.Composable public static androidx.ui.foundation.Border Border(androidx.ui.graphics.Shape shape, androidx.ui.unit.Dp width, androidx.ui.graphics.Color color);
+    method @androidx.compose.Composable public static androidx.ui.foundation.Border Border(androidx.ui.graphics.Shape shape, androidx.ui.unit.Dp width, androidx.ui.graphics.Brush brush);
+  }
+
+  public final class BoxKt {
+    method @androidx.compose.Composable public static void Box(androidx.ui.core.Modifier modifier = Modifier.None, androidx.ui.layout.EdgeInsets padding = null(0.dp), androidx.ui.core.Alignment gravity = ContentGravity.TopLeft, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class ClickableKt {
-    method public static void Clickable(kotlin.jvm.functions.Function0<kotlin.Unit>? onClick = null, boolean consumeDownOnStart = false, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void Clickable(kotlin.jvm.functions.Function0<kotlin.Unit>? onClick = null, String? onClickLabel = null, boolean consumeDownOnStart = false, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class ColoredRectKt {
-    method public static void ColoredRect(androidx.ui.graphics.Brush brush, androidx.ui.core.Modifier modifier = Modifier.None, androidx.ui.core.Dp? width = null, androidx.ui.core.Dp? height = null);
-    method public static void ColoredRect(androidx.ui.graphics.Color color, androidx.ui.core.Modifier modifier = Modifier.None, androidx.ui.core.Dp? width = null, androidx.ui.core.Dp? height = null);
+    method @androidx.compose.Composable public static void ColoredRect(androidx.ui.graphics.Brush brush, androidx.ui.core.Modifier modifier = Modifier.None, androidx.ui.unit.Dp? width = null, androidx.ui.unit.Dp? height = null);
+    method @androidx.compose.Composable public static void ColoredRect(androidx.ui.graphics.Color color, androidx.ui.core.Modifier modifier = Modifier.None, androidx.ui.unit.Dp? width = null, androidx.ui.unit.Dp? height = null);
   }
 
   public final class ContentColorKt {
-    method public static void ProvideContentColor(androidx.ui.graphics.Color color, kotlin.jvm.functions.Function0<kotlin.Unit> children);
-    method public static androidx.ui.graphics.Color contentColor();
+    method @androidx.compose.Composable public static void ProvideContentColor(androidx.ui.graphics.Color color, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static androidx.ui.graphics.Color contentColor();
   }
 
   public final class DarkThemeKt {
@@ -27,54 +40,51 @@ package androidx.ui.foundation {
   }
 
   public final class DeterminateProgressIndicatorKt {
-    method public static void DeterminateProgressIndicator(@FloatRange(from=0.0, to=1.0) float progress, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void DeterminateProgressIndicator(@FloatRange(from=0.0, to=1.0) float progress, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class DialogKt {
-    method public static void Dialog(kotlin.jvm.functions.Function0<kotlin.Unit> onCloseRequest, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void Dialog(kotlin.jvm.functions.Function0<kotlin.Unit> onCloseRequest, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class DrawBordersReceiver {
-    method public void all(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void allHorizontal(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void allVertical(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void bottom(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void horizontal(int row, kotlin.ranges.IntRange columns = 0 <other> columnCount, androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void left(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void outer(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void right(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void top(androidx.ui.foundation.shape.border.Border border = defaultBorder);
-    method public void vertical(int column, kotlin.ranges.IntRange rows = 0 <other> rowCount, androidx.ui.foundation.shape.border.Border border = defaultBorder);
+    method public void all(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void allHorizontal(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void allVertical(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void bottom(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void horizontal(int row, kotlin.ranges.IntRange columns = 0 <other> columnCount, androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void left(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void outer(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void right(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void top(androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
+    method public void vertical(int column, kotlin.ranges.IntRange rows = 0 <other> rowCount, androidx.ui.unit.Dp borderWidth = defaultBorderWidth, androidx.ui.graphics.Brush borderBrush = defaultBorderBrush);
   }
 
   public final class ImageKt {
-    method public static void DrawImage(androidx.ui.graphics.Image image, androidx.ui.graphics.Color? tint = null);
-    method public static void SimpleImage(androidx.ui.graphics.Image image, androidx.ui.graphics.Color? tint = null);
+    method @androidx.compose.Composable public static void DrawImage(androidx.ui.graphics.Image image, androidx.ui.graphics.Color? tint = null);
+    method @androidx.compose.Composable public static void SimpleImage(androidx.ui.graphics.Image image, androidx.ui.graphics.Color? tint = null);
   }
 
   public final class ScrollerKt {
-    method public static void HorizontalScroller(androidx.ui.foundation.ScrollerPosition scrollerPosition = remember({ 
-    <init>()
-}), androidx.ui.core.Modifier modifier = Modifier.None, boolean isScrollable = true, kotlin.jvm.functions.Function0<kotlin.Unit> child);
-    method public static void VerticalScroller(androidx.ui.foundation.ScrollerPosition scrollerPosition = remember({ 
-    <init>()
-}), androidx.ui.core.Modifier modifier = Modifier.None, boolean isScrollable = true, kotlin.jvm.functions.Function0<kotlin.Unit> child);
+    method @androidx.compose.Composable public static void HorizontalScroller(androidx.ui.foundation.ScrollerPosition scrollerPosition = ScrollerPosition(), androidx.ui.core.Modifier modifier = Modifier.None, boolean isScrollable = true, kotlin.jvm.functions.Function0<kotlin.Unit> child);
+    method @androidx.compose.Composable public static androidx.ui.foundation.ScrollerPosition ScrollerPosition(float initial = 0f);
+    method @androidx.compose.Composable public static void VerticalScroller(androidx.ui.foundation.ScrollerPosition scrollerPosition = ScrollerPosition(), androidx.ui.core.Modifier modifier = Modifier.None, boolean isScrollable = true, kotlin.jvm.functions.Function0<kotlin.Unit> child);
   }
 
-  public final class ScrollerPosition {
-    ctor public ScrollerPosition(float initial);
-    ctor public ScrollerPosition();
+  @androidx.compose.Model public final class ScrollerPosition {
+    ctor public ScrollerPosition(androidx.ui.foundation.animation.FlingConfig flingConfig, float initial);
+    method public void fling(float startVelocity);
     method public androidx.ui.foundation.animation.FlingConfig getFlingConfig();
-    method public androidx.ui.core.Px getMaxPosition();
-    method public androidx.ui.core.Px getValue();
-    method public void scrollBy(androidx.ui.core.Px value);
-    method public void scrollTo(androidx.ui.core.Px value);
-    method public void setFlingConfig(androidx.ui.foundation.animation.FlingConfig p);
-    method public void smoothScrollBy(androidx.ui.core.Px value, kotlin.jvm.functions.Function2<? super androidx.animation.AnimationEndReason,? super java.lang.Float,kotlin.Unit> onEnd = { _, _ ->  });
-    method public void smoothScrollTo(androidx.ui.core.Px value, kotlin.jvm.functions.Function2<? super androidx.animation.AnimationEndReason,? super java.lang.Float,kotlin.Unit> onEnd = { _, _ ->  });
-    property public final androidx.ui.foundation.animation.FlingConfig flingConfig;
-    property public final androidx.ui.core.Px maxPosition;
-    property public final androidx.ui.core.Px value;
+    method public androidx.ui.unit.Px getMaxPosition();
+    method public androidx.ui.unit.Px getValue();
+    method public boolean isAnimating();
+    method public void scrollBy(androidx.ui.unit.Px value);
+    method public void scrollTo(androidx.ui.unit.Px value);
+    method public void smoothScrollBy(androidx.ui.unit.Px value, kotlin.jvm.functions.Function2<? super androidx.animation.AnimationEndReason,? super java.lang.Float,kotlin.Unit> onEnd = { _, _ ->  });
+    method public void smoothScrollTo(androidx.ui.unit.Px value, kotlin.jvm.functions.Function2<? super androidx.animation.AnimationEndReason,? super java.lang.Float,kotlin.Unit> onEnd = { _, _ ->  });
+    property public final boolean isAnimating;
+    property public final androidx.ui.unit.Px maxPosition;
+    property public final androidx.ui.unit.Px value;
   }
 
   public final class Strings {
@@ -92,7 +102,7 @@ package androidx.ui.foundation {
   }
 
   public final class TableBordersKt {
-    method public static void drawBorders(androidx.ui.layout.TableChildren, androidx.ui.foundation.shape.border.Border defaultBorder = Border(Color.Black, Dp.Hairline), kotlin.jvm.functions.Function1<? super androidx.ui.foundation.DrawBordersReceiver,kotlin.Unit> block);
+    method public static void drawBorders(androidx.ui.layout.TableChildren, androidx.ui.unit.Dp defaultBorderWidth = Dp.Hairline, androidx.ui.graphics.Brush defaultBorderBrush = androidx.ui.graphics.SolidColor(Color.Black), kotlin.jvm.functions.Function1<? super androidx.ui.foundation.DrawBordersReceiver,kotlin.Unit> block);
   }
 
   public interface ValueHolder<T> {
@@ -104,7 +114,61 @@ package androidx.ui.foundation {
 
 package androidx.ui.foundation.animation {
 
-  public final class AnimatedValueHolder implements androidx.ui.foundation.ValueHolder<java.lang.Float> {
+  public final class AndroidFlingCalculator {
+    ctor public AndroidFlingCalculator(androidx.ui.unit.Density density);
+    method public float flingDistance(float velocity);
+    method public long flingDuration(float velocity);
+    method public androidx.ui.foundation.animation.AndroidFlingCalculator.FlingInfo flingInfo(float velocity);
+    method public androidx.ui.unit.Density getDensity();
+  }
+
+  public static final class AndroidFlingCalculator.FlingInfo {
+    ctor public AndroidFlingCalculator.FlingInfo(float initialVelocity, float distance, long duration);
+    method public float component1();
+    method public float component2();
+    method public long component3();
+    method public androidx.ui.foundation.animation.AndroidFlingCalculator.FlingInfo copy(float initialVelocity, float distance, long duration);
+    method public float getDistance();
+    method public long getDuration();
+    method public float getInitialVelocity();
+    method public float position(long time);
+    method public float velocity(long time);
+  }
+
+  public final class AndroidFlingCalculatorKt {
+  }
+
+  public final class AndroidFlingDecayAnimation implements androidx.animation.DecayAnimation {
+    ctor public AndroidFlingDecayAnimation(androidx.ui.foundation.animation.AndroidFlingCalculator flingCalculator);
+    method public float getAbsVelocityThreshold();
+    method public androidx.ui.foundation.animation.AndroidFlingCalculator getFlingCalculator();
+    method public float getTarget(float start, float startVelocity);
+    method public float getValue(long playTime, float start, float startVelocity);
+    method public float getVelocity(long playTime, float start, float startVelocity);
+    method public boolean isFinished(long playTime, float start, float startVelocity);
+    property public float absVelocityThreshold;
+    property public final androidx.ui.foundation.animation.AndroidFlingCalculator flingCalculator;
+  }
+
+  public final class AndroidFlingSpline {
+    method public double deceleration(float velocity, float friction);
+    method public androidx.ui.foundation.animation.AndroidFlingSpline.FlingResult flingPosition(float time);
+    field public static final androidx.ui.foundation.animation.AndroidFlingSpline! INSTANCE;
+  }
+
+  public static final class AndroidFlingSpline.FlingResult {
+    ctor public AndroidFlingSpline.FlingResult(float distanceCoefficient, float velocityCoefficient);
+    method public float component1();
+    method public float component2();
+    method public androidx.ui.foundation.animation.AndroidFlingSpline.FlingResult copy(float distanceCoefficient, float velocityCoefficient);
+    method public float getDistanceCoefficient();
+    method public float getVelocityCoefficient();
+  }
+
+  public final class AndroidFlingSplineKt {
+  }
+
+  @androidx.compose.Model public final class AnimatedValueHolder implements androidx.ui.foundation.ValueHolder<java.lang.Float> {
     ctor public AnimatedValueHolder(float initial);
     method public void fling(androidx.ui.foundation.animation.FlingConfig config, float startVelocity);
     method public androidx.animation.AnimatedFloat getAnimatedFloat();
@@ -115,12 +179,11 @@ package androidx.ui.foundation.animation {
   }
 
   public final class AnimatedValueHolderKt {
-    method public static androidx.ui.foundation.animation.AnimatedValueHolder animatedDragValue(float initial, float minBound, float maxBound);
+    method @androidx.compose.Composable public static androidx.ui.foundation.animation.AnimatedValueHolder animatedDragValue(float initial, float minBound, float maxBound);
   }
 
   public final class FlingConfig {
     ctor public FlingConfig(androidx.animation.DecayAnimation decayAnimation, kotlin.jvm.functions.Function3<? super androidx.animation.AnimationEndReason,? super java.lang.Float,? super java.lang.Float,kotlin.Unit>? onAnimationEnd, kotlin.jvm.functions.Function1<? super java.lang.Float,androidx.animation.TargetAnimation> adjustTarget);
-    ctor public FlingConfig();
     method public androidx.animation.DecayAnimation component1();
     method public kotlin.jvm.functions.Function3<androidx.animation.AnimationEndReason,java.lang.Float,java.lang.Float,kotlin.Unit>? component2();
     method public kotlin.jvm.functions.Function1<java.lang.Float,androidx.animation.TargetAnimation> component3();
@@ -132,6 +195,7 @@ package androidx.ui.foundation.animation {
 
   public final class FlingConfigKt {
     method public static androidx.ui.foundation.animation.FlingConfig AnchorsFlingConfig(java.util.List<java.lang.Float> anchors, androidx.animation.AnimationBuilder<java.lang.Float> animationBuilder = androidx.animation.PhysicsBuilder(), kotlin.jvm.functions.Function3<? super androidx.animation.AnimationEndReason,? super java.lang.Float,? super java.lang.Float,kotlin.Unit>? onAnimationEnd = null, androidx.animation.DecayAnimation decayAnimation = androidx.animation.ExponentialDecay());
+    method @androidx.compose.Composable public static androidx.ui.foundation.animation.FlingConfig FlingConfig(kotlin.jvm.functions.Function3<? super androidx.animation.AnimationEndReason,? super java.lang.Float,? super java.lang.Float,kotlin.Unit>? onAnimationEnd = null, kotlin.jvm.functions.Function1<? super java.lang.Float,androidx.animation.TargetAnimation> adjustTarget = { return null });
     method public static void fling(androidx.animation.AnimatedFloat, androidx.ui.foundation.animation.FlingConfig config, float startVelocity);
   }
 
@@ -159,7 +223,7 @@ package androidx.ui.foundation.gestures {
   }
 
   public final class DraggableKt {
-    method public static void Draggable(androidx.ui.foundation.gestures.DragDirection dragDirection, androidx.ui.foundation.ValueHolder<java.lang.Float> dragValue, kotlin.jvm.functions.Function1<? super java.lang.Float,kotlin.Unit> onDragValueChangeRequested, kotlin.jvm.functions.Function1<? super androidx.ui.core.PxPosition,kotlin.Unit> onDragStarted = {}, kotlin.jvm.functions.Function1<? super java.lang.Float,kotlin.Unit> onDragStopped = {}, boolean enabled = true, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void Draggable(androidx.ui.foundation.gestures.DragDirection dragDirection, androidx.ui.foundation.ValueHolder<java.lang.Float> dragValue, kotlin.jvm.functions.Function1<? super java.lang.Float,kotlin.Unit> onDragValueChangeRequested, kotlin.jvm.functions.Function1<? super androidx.ui.unit.PxPosition,kotlin.Unit> onDragStarted = {}, kotlin.jvm.functions.Function1<? super java.lang.Float,kotlin.Unit> onDragStopped = {}, boolean enabled = true, boolean isValueAnimating = false, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class FloatDragValueController implements androidx.ui.foundation.gestures.DragValueController {
@@ -176,13 +240,13 @@ package androidx.ui.foundation.gestures {
 package androidx.ui.foundation.selection {
 
   public final class MutuallyExclusiveSetItemKt {
-    method public static void MutuallyExclusiveSetItem(boolean selected, kotlin.jvm.functions.Function0<kotlin.Unit> onClick, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void MutuallyExclusiveSetItem(boolean selected, kotlin.jvm.functions.Function0<kotlin.Unit> onClick, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public final class ToggleableKt {
-    method public static void Toggleable(boolean value, kotlin.jvm.functions.Function1<? super java.lang.Boolean,kotlin.Unit>? onValueChange = null, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void Toggleable(boolean value, kotlin.jvm.functions.Function1<? super java.lang.Boolean,kotlin.Unit>? onValueChange = null, kotlin.jvm.functions.Function0<kotlin.Unit> children);
     method public static androidx.ui.foundation.selection.ToggleableState ToggleableState(boolean value);
-    method public static void TriStateToggleable(androidx.ui.foundation.selection.ToggleableState value = androidx.ui.foundation.selection.ToggleableState.On, kotlin.jvm.functions.Function0<kotlin.Unit>? onToggle = null, kotlin.jvm.functions.Function0<kotlin.Unit> children);
+    method @androidx.compose.Composable public static void TriStateToggleable(androidx.ui.foundation.selection.ToggleableState value = androidx.ui.foundation.selection.ToggleableState.On, kotlin.jvm.functions.Function0<kotlin.Unit>? onToggle = null, kotlin.jvm.functions.Function0<kotlin.Unit> children);
   }
 
   public enum ToggleableState {
@@ -219,58 +283,37 @@ package androidx.ui.foundation.semantics {
 package androidx.ui.foundation.shape {
 
   public final class DrawShapeKt {
-    method public static void DrawShape(androidx.ui.engine.geometry.Shape shape, androidx.ui.graphics.Color color);
-    method public static void DrawShape(androidx.ui.engine.geometry.Shape shape, androidx.ui.graphics.Brush brush);
+    method @androidx.compose.Composable public static void DrawShape(androidx.ui.graphics.Shape shape, androidx.ui.graphics.Color color);
+    method @androidx.compose.Composable public static void DrawShape(androidx.ui.graphics.Shape shape, androidx.ui.graphics.Brush brush);
   }
 
-  public final class GenericShape implements androidx.ui.engine.geometry.Shape {
-    ctor public GenericShape(kotlin.jvm.functions.Function2<? super androidx.ui.graphics.Path,? super androidx.ui.core.PxSize,kotlin.Unit> builder);
-    method public androidx.ui.foundation.shape.GenericShape copy(kotlin.jvm.functions.Function2<? super androidx.ui.graphics.Path,? super androidx.ui.core.PxSize,kotlin.Unit> builder);
-    method public androidx.ui.engine.geometry.Outline createOutline(androidx.ui.core.PxSize size, androidx.ui.core.Density density);
+  public final class GenericShape implements androidx.ui.graphics.Shape {
+    ctor public GenericShape(kotlin.jvm.functions.Function2<? super androidx.ui.graphics.Path,? super androidx.ui.unit.PxSize,kotlin.Unit> builder);
+    method public androidx.ui.foundation.shape.GenericShape copy(kotlin.jvm.functions.Function2<? super androidx.ui.graphics.Path,? super androidx.ui.unit.PxSize,kotlin.Unit> builder);
+    method public androidx.ui.graphics.Outline createOutline(androidx.ui.unit.PxSize size, androidx.ui.unit.Density density);
   }
 
   public final class RectangleShapeKt {
-    method public static androidx.ui.engine.geometry.Shape getRectangleShape();
-  }
-
-}
-
-package androidx.ui.foundation.shape.border {
-
-  public final class Border {
-    ctor public Border(androidx.ui.graphics.Brush brush, androidx.ui.core.Dp width);
-    method public androidx.ui.graphics.Brush component1();
-    method public androidx.ui.core.Dp component2();
-    method public androidx.ui.foundation.shape.border.Border copy(androidx.ui.graphics.Brush brush, androidx.ui.core.Dp width);
-    method public androidx.ui.graphics.Brush getBrush();
-    method public androidx.ui.core.Dp getWidth();
-  }
-
-  public final class BorderKt {
-    method public static androidx.ui.foundation.shape.border.Border Border(androidx.ui.graphics.Color color, androidx.ui.core.Dp width);
-  }
-
-  public final class DrawBorderKt {
-    method public static void DrawBorder(androidx.ui.engine.geometry.Shape shape, androidx.ui.foundation.shape.border.Border border);
+    method public static androidx.ui.graphics.Shape getRectangleShape();
   }
 
 }
 
 package androidx.ui.foundation.shape.corner {
 
-  public abstract class CornerBasedShape implements androidx.ui.engine.geometry.Shape {
+  public abstract class CornerBasedShape implements androidx.ui.graphics.Shape {
     ctor public CornerBasedShape(androidx.ui.foundation.shape.corner.CornerSize topLeft, androidx.ui.foundation.shape.corner.CornerSize topRight, androidx.ui.foundation.shape.corner.CornerSize bottomRight, androidx.ui.foundation.shape.corner.CornerSize bottomLeft);
-    method public final androidx.ui.engine.geometry.Outline createOutline(androidx.ui.core.PxSize size, androidx.ui.core.Density density);
-    method public abstract androidx.ui.engine.geometry.Outline createOutline(androidx.ui.core.PxSize size, androidx.ui.core.Px topLeft, androidx.ui.core.Px topRight, androidx.ui.core.Px bottomRight, androidx.ui.core.Px bottomLeft);
+    method public final androidx.ui.graphics.Outline createOutline(androidx.ui.unit.PxSize size, androidx.ui.unit.Density density);
+    method public abstract androidx.ui.graphics.Outline createOutline(androidx.ui.unit.PxSize size, androidx.ui.unit.Px topLeft, androidx.ui.unit.Px topRight, androidx.ui.unit.Px bottomRight, androidx.ui.unit.Px bottomLeft);
   }
 
   public interface CornerSize {
-    method public androidx.ui.core.Px toPx(androidx.ui.core.PxSize shapeSize, androidx.ui.core.Density density);
+    method public androidx.ui.unit.Px toPx(androidx.ui.unit.PxSize shapeSize, androidx.ui.unit.Density density);
   }
 
   public final class CornerSizeKt {
-    method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(androidx.ui.core.Dp size);
-    method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(androidx.ui.core.Px size);
+    method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(androidx.ui.unit.Dp size);
+    method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(androidx.ui.unit.Px size);
     method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(@IntRange(from=0, to=50) int percent);
     method public static androidx.ui.foundation.shape.corner.CornerSize CornerSize(@FloatRange(from=0.0, to=50.0) float percent);
     method public static androidx.ui.foundation.shape.corner.CornerSize getZeroCornerSize();
@@ -283,7 +326,7 @@ package androidx.ui.foundation.shape.corner {
     method public androidx.ui.foundation.shape.corner.CornerSize component3();
     method public androidx.ui.foundation.shape.corner.CornerSize component4();
     method public androidx.ui.foundation.shape.corner.CutCornerShape copy(androidx.ui.foundation.shape.corner.CornerSize topLeft, androidx.ui.foundation.shape.corner.CornerSize topRight, androidx.ui.foundation.shape.corner.CornerSize bottomRight, androidx.ui.foundation.shape.corner.CornerSize bottomLeft);
-    method public androidx.ui.engine.geometry.Outline.Generic createOutline(androidx.ui.core.PxSize size, androidx.ui.core.Px topLeft, androidx.ui.core.Px topRight, androidx.ui.core.Px bottomRight, androidx.ui.core.Px bottomLeft);
+    method public androidx.ui.graphics.Outline.Generic createOutline(androidx.ui.unit.PxSize size, androidx.ui.unit.Px topLeft, androidx.ui.unit.Px topRight, androidx.ui.unit.Px bottomRight, androidx.ui.unit.Px bottomLeft);
     method public androidx.ui.foundation.shape.corner.CornerSize getBottomLeft();
     method public androidx.ui.foundation.shape.corner.CornerSize getBottomRight();
     method public androidx.ui.foundation.shape.corner.CornerSize getTopLeft();
@@ -292,11 +335,11 @@ package androidx.ui.foundation.shape.corner {
 
   public final class CutCornerShapeKt {
     method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.foundation.shape.corner.CornerSize corner);
-    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.core.Dp size);
-    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.core.Px size);
+    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.unit.Dp size);
+    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.unit.Px size);
     method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(int percent);
-    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.core.Dp topLeft = 0.dp, androidx.ui.core.Dp topRight = 0.dp, androidx.ui.core.Dp bottomRight = 0.dp, androidx.ui.core.Dp bottomLeft = 0.dp);
-    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.core.Px topLeft = 0.px, androidx.ui.core.Px topRight = 0.px, androidx.ui.core.Px bottomRight = 0.px, androidx.ui.core.Px bottomLeft = 0.px);
+    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.unit.Dp topLeft = 0.dp, androidx.ui.unit.Dp topRight = 0.dp, androidx.ui.unit.Dp bottomRight = 0.dp, androidx.ui.unit.Dp bottomLeft = 0.dp);
+    method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(androidx.ui.unit.Px topLeft = 0.px, androidx.ui.unit.Px topRight = 0.px, androidx.ui.unit.Px bottomRight = 0.px, androidx.ui.unit.Px bottomLeft = 0.px);
     method public static androidx.ui.foundation.shape.corner.CutCornerShape CutCornerShape(@IntRange(from=0, to=50) int topLeftPercent = 0, @IntRange(from=0, to=50) int topRightPercent = 0, @IntRange(from=0, to=50) int bottomRightPercent = 0, @IntRange(from=0, to=50) int bottomLeftPercent = 0);
   }
 
@@ -307,7 +350,7 @@ package androidx.ui.foundation.shape.corner {
     method public androidx.ui.foundation.shape.corner.CornerSize component3();
     method public androidx.ui.foundation.shape.corner.CornerSize component4();
     method public androidx.ui.foundation.shape.corner.RoundedCornerShape copy(androidx.ui.foundation.shape.corner.CornerSize topLeft, androidx.ui.foundation.shape.corner.CornerSize topRight, androidx.ui.foundation.shape.corner.CornerSize bottomRight, androidx.ui.foundation.shape.corner.CornerSize bottomLeft);
-    method public androidx.ui.engine.geometry.Outline.Rounded createOutline(androidx.ui.core.PxSize size, androidx.ui.core.Px topLeft, androidx.ui.core.Px topRight, androidx.ui.core.Px bottomRight, androidx.ui.core.Px bottomLeft);
+    method public androidx.ui.graphics.Outline.Rounded createOutline(androidx.ui.unit.PxSize size, androidx.ui.unit.Px topLeft, androidx.ui.unit.Px topRight, androidx.ui.unit.Px bottomRight, androidx.ui.unit.Px bottomLeft);
     method public androidx.ui.foundation.shape.corner.CornerSize getBottomLeft();
     method public androidx.ui.foundation.shape.corner.CornerSize getBottomRight();
     method public androidx.ui.foundation.shape.corner.CornerSize getTopLeft();
@@ -316,11 +359,11 @@ package androidx.ui.foundation.shape.corner {
 
   public final class RoundedCornerShapeKt {
     method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.foundation.shape.corner.CornerSize corner);
-    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.core.Dp size);
-    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.core.Px size);
+    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.unit.Dp size);
+    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.unit.Px size);
     method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(int percent);
-    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.core.Dp topLeft = 0.dp, androidx.ui.core.Dp topRight = 0.dp, androidx.ui.core.Dp bottomRight = 0.dp, androidx.ui.core.Dp bottomLeft = 0.dp);
-    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.core.Px topLeft = 0.px, androidx.ui.core.Px topRight = 0.px, androidx.ui.core.Px bottomRight = 0.px, androidx.ui.core.Px bottomLeft = 0.px);
+    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.unit.Dp topLeft = 0.dp, androidx.ui.unit.Dp topRight = 0.dp, androidx.ui.unit.Dp bottomRight = 0.dp, androidx.ui.unit.Dp bottomLeft = 0.dp);
+    method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(androidx.ui.unit.Px topLeft = 0.px, androidx.ui.unit.Px topRight = 0.px, androidx.ui.unit.Px bottomRight = 0.px, androidx.ui.unit.Px bottomLeft = 0.px);
     method public static androidx.ui.foundation.shape.corner.RoundedCornerShape RoundedCornerShape(@IntRange(from=0, to=50) int topLeftPercent = 0, @IntRange(from=0, to=50) int topRightPercent = 0, @IntRange(from=0, to=50) int bottomRightPercent = 0, @IntRange(from=0, to=50) int bottomLeftPercent = 0);
     method public static androidx.ui.foundation.shape.corner.RoundedCornerShape getCircleShape();
   }

@@ -28,9 +28,11 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.graphics.SurfaceTexture;
 import android.util.Size;
+import android.view.Display;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.camera.camera2.Camera2Config;
@@ -49,7 +51,6 @@ import androidx.camera.testing.fakes.FakeLifecycleOwner;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
-import androidx.test.filters.Suppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.rule.ActivityTestRule;
 import androidx.test.rule.GrantPermissionRule;
@@ -66,7 +67,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 @LargeTest
-@Suppress // "Suppress these tests until they can be fixed, see b/143453238"
 @RunWith(AndroidJUnit4.class)
 public class TextureViewMeteringPointFactoryTest {
     public static final float TOLERANCE = 0.000001f;
@@ -92,11 +92,11 @@ public class TextureViewMeteringPointFactoryTest {
         });
     }
 
-    private static final int WAIT_FRAMECOUNT = 1;
+    private static final int WAIT_FRAMECOUNT = 3;
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
     private FakeLifecycleOwner mLifecycle;
     private CountDownLatch mLatchForFrameReady;
-    private Context mContext;
+    private Display mDisplay;
     private TextureView mTextureView;
     private int mWidth;
     private int mHeight;
@@ -106,12 +106,15 @@ public class TextureViewMeteringPointFactoryTest {
         assumeTrue(CameraUtil.deviceHasCamera());
         CoreAppTestUtil.assumeCompatibleDevice();
 
-        mContext = ApplicationProvider.getApplicationContext();
-        CameraXConfig config = Camera2Config.defaultConfig(mContext);
-        CameraX.initialize(mContext, config);
+        Context context = ApplicationProvider.getApplicationContext();
+        WindowManager windowManager =
+                ((WindowManager) context.getSystemService(Context.WINDOW_SERVICE));
+        mDisplay = windowManager.getDefaultDisplay();
+        CameraXConfig config = Camera2Config.defaultConfig();
+        CameraX.initialize(context, config);
         mLifecycle = new FakeLifecycleOwner();
         mLatchForFrameReady = new CountDownLatch(1);
-        mTextureView = new TextureView(mContext);
+        mTextureView = new TextureView(context);
         setContentView(mTextureView);
     }
 
@@ -133,7 +136,7 @@ public class TextureViewMeteringPointFactoryTest {
 
         // Creates the DisplayOrientedMeteringPointFactory with same width / height as TextureView
         DisplayOrientedMeteringPointFactory displayFactory =
-                new DisplayOrientedMeteringPointFactory(mContext, BACK_CAM,
+                new DisplayOrientedMeteringPointFactory(mDisplay, BACK_CAM,
                         mTextureView.getWidth(), mTextureView.getHeight());
 
         // Uses DisplayOrientedMeteringPointFactory to verify if coordinates are correct.
@@ -152,7 +155,7 @@ public class TextureViewMeteringPointFactoryTest {
 
         // Creates the DisplayOrientedMeteringPointFactory with same width / height as TextureView
         DisplayOrientedMeteringPointFactory displayFactory =
-                new DisplayOrientedMeteringPointFactory(mContext, FRONT_CAM,
+                new DisplayOrientedMeteringPointFactory(mDisplay, FRONT_CAM,
                         mWidth, mHeight);
 
         // Uses DisplayOrientedMeteringPointFactory to verify if coordinates are correct.
@@ -204,7 +207,7 @@ public class TextureViewMeteringPointFactoryTest {
             throws InterruptedException {
         Preview preview = new Preview.Builder().build();
         mInstrumentation.runOnMainSync(() -> {
-            preview.setPreviewSurfaceProvider(createSurfaceTextureProvider(
+            preview.setSurfaceProvider(createSurfaceTextureProvider(
                     new SurfaceTextureProvider.SurfaceTextureCallback() {
                         @Override
                         public void onSurfaceTextureReady(@NonNull SurfaceTexture surfaceTexture,
@@ -213,20 +216,6 @@ public class TextureViewMeteringPointFactoryTest {
                             viewGroup.removeView(mTextureView);
                             viewGroup.addView(mTextureView);
                             mTextureView.setSurfaceTexture(surfaceTexture);
-
-                            surfaceTexture.setOnFrameAvailableListener(
-                                    new SurfaceTexture.OnFrameAvailableListener() {
-                                        int mFrameCount = 0;
-
-                                        @Override
-                                        public void onFrameAvailable(
-                                                SurfaceTexture surfaceTexture) {
-                                            mFrameCount++;
-                                            if (mFrameCount == WAIT_FRAMECOUNT) {
-                                                mLatchForFrameReady.countDown();
-                                            }
-                                        }
-                                    });
                         }
 
                         @Override
@@ -235,6 +224,33 @@ public class TextureViewMeteringPointFactoryTest {
                         }
                     }));
 
+            mTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                int mFrameCount = 0;
+                @Override
+                public void onSurfaceTextureAvailable(SurfaceTexture surface, int width,
+                        int height) {
+
+                }
+
+                @Override
+                public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width,
+                        int height) {
+
+                }
+
+                @Override
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+                    return true;
+                }
+
+                @Override
+                public void onSurfaceTextureUpdated(SurfaceTexture surface) {
+                    mFrameCount++;
+                    if (mFrameCount == WAIT_FRAMECOUNT) {
+                        mLatchForFrameReady.countDown();
+                    }
+                }
+            });
             CameraSelector cameraSelector =
                     new CameraSelector.Builder().requireLensFacing(lensFacing).build();
 

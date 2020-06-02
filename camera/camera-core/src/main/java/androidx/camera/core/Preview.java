@@ -16,26 +16,26 @@
 
 package androidx.camera.core;
 
-import static androidx.camera.core.PreviewConfig.IMAGE_INFO_PROCESSOR;
-import static androidx.camera.core.PreviewConfig.OPTION_BACKGROUND_EXECUTOR;
-import static androidx.camera.core.PreviewConfig.OPTION_CAMERA_ID_FILTER;
-import static androidx.camera.core.PreviewConfig.OPTION_CAPTURE_CONFIG_UNPACKER;
-import static androidx.camera.core.PreviewConfig.OPTION_DEFAULT_CAPTURE_CONFIG;
-import static androidx.camera.core.PreviewConfig.OPTION_DEFAULT_RESOLUTION;
-import static androidx.camera.core.PreviewConfig.OPTION_DEFAULT_SESSION_CONFIG;
-import static androidx.camera.core.PreviewConfig.OPTION_LENS_FACING;
-import static androidx.camera.core.PreviewConfig.OPTION_MAX_RESOLUTION;
-import static androidx.camera.core.PreviewConfig.OPTION_PREVIEW_CAPTURE_PROCESSOR;
-import static androidx.camera.core.PreviewConfig.OPTION_SESSION_CONFIG_UNPACKER;
-import static androidx.camera.core.PreviewConfig.OPTION_SUPPORTED_RESOLUTIONS;
-import static androidx.camera.core.PreviewConfig.OPTION_SURFACE_OCCUPANCY_PRIORITY;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_ASPECT_RATIO;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_CLASS;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_NAME;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_RESOLUTION;
-import static androidx.camera.core.PreviewConfig.OPTION_TARGET_ROTATION;
-import static androidx.camera.core.PreviewConfig.OPTION_USE_CASE_EVENT_CALLBACK;
+import static androidx.camera.core.impl.ImageInputConfig.OPTION_INPUT_FORMAT;
+import static androidx.camera.core.impl.PreviewConfig.IMAGE_INFO_PROCESSOR;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_BACKGROUND_EXECUTOR;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_CAPTURE_CONFIG_UNPACKER;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_DEFAULT_CAPTURE_CONFIG;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_DEFAULT_RESOLUTION;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_DEFAULT_SESSION_CONFIG;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_MAX_RESOLUTION;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_PREVIEW_CAPTURE_PROCESSOR;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_SESSION_CONFIG_UNPACKER;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_SUPPORTED_RESOLUTIONS;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_SURFACE_OCCUPANCY_PRIORITY;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_ASPECT_RATIO;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_ASPECT_RATIO_CUSTOM;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_CLASS;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_NAME;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_RESOLUTION;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_TARGET_ROTATION;
+import static androidx.camera.core.impl.PreviewConfig.OPTION_USE_CASE_EVENT_CALLBACK;
+import static androidx.camera.core.impl.UseCaseConfig.OPTION_CAMERA_SELECTOR;
 
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
@@ -57,14 +57,36 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
 import androidx.annotation.UiThread;
+import androidx.camera.core.impl.CameraCaptureCallback;
+import androidx.camera.core.impl.CameraCaptureResult;
+import androidx.camera.core.impl.CameraInternal;
+import androidx.camera.core.impl.CaptureConfig;
+import androidx.camera.core.impl.CaptureProcessor;
+import androidx.camera.core.impl.CaptureStage;
+import androidx.camera.core.impl.ConfigProvider;
+import androidx.camera.core.impl.DeferrableSurface;
+import androidx.camera.core.impl.ImageFormatConstants;
+import androidx.camera.core.impl.ImageInfoProcessor;
+import androidx.camera.core.impl.ImageOutputConfig;
+import androidx.camera.core.impl.MutableConfig;
+import androidx.camera.core.impl.MutableOptionsBundle;
+import androidx.camera.core.impl.OptionsBundle;
+import androidx.camera.core.impl.PreviewConfig;
+import androidx.camera.core.impl.SessionConfig;
+import androidx.camera.core.impl.UseCaseConfig;
 import androidx.camera.core.impl.utils.Threads;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
-import androidx.core.util.Preconditions;
+import androidx.camera.core.impl.utils.futures.FutureCallback;
+import androidx.camera.core.impl.utils.futures.Futures;
+import androidx.camera.core.internal.CameraCaptureResultImageInfo;
+import androidx.camera.core.internal.TargetConfig;
+import androidx.camera.core.internal.ThreadConfig;
+import androidx.concurrent.futures.CallbackToFutureAdapter;
+import androidx.core.util.Consumer;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 
@@ -72,7 +94,7 @@ import java.util.concurrent.Executor;
  * A use case that provides a camera preview stream for displaying on-screen.
  *
  * <p>The preview stream is connected to the {@link Surface} provided via
- * {@link PreviewSurfaceProvider}. The application decides how the {@link Surface} is shown,
+ * {@link SurfaceProvider}. The application decides how the {@link Surface} is shown,
  * and is responsible for managing the {@link Surface} lifecycle after providing it.
  *
  * <p> To display the preview with the correct orientation, app needs to take different actions
@@ -111,7 +133,7 @@ import java.util.concurrent.Executor;
  *     </code>
  * </pre>
  */
-public class Preview extends UseCase {
+public final class Preview extends UseCase {
     /**
      * Provides a static configuration with implementation-agnostic options.
      *
@@ -120,6 +142,9 @@ public class Preview extends UseCase {
     @RestrictTo(Scope.LIBRARY_GROUP)
     public static final Defaults DEFAULT_CONFIG = new Defaults();
     private static final String TAG = "Preview";
+    private static final Executor DEFAULT_SURFACE_PROVIDER_EXECUTOR =
+            CameraXExecutors.mainThreadExecutor();
+
     @Nullable
     private HandlerThread mProcessingPreviewThread;
     @Nullable
@@ -127,17 +152,17 @@ public class Preview extends UseCase {
 
     @SuppressWarnings("WeakerAccess") /* synthetic accessor */
     @Nullable
-    PreviewSurfaceProvider mPreviewSurfaceProvider;
+    SurfaceProvider mSurfaceProvider;
     @SuppressWarnings("WeakerAccess") /* Synthetic Accessor */
+    @NonNull
+    Executor mSurfaceProviderExecutor = DEFAULT_SURFACE_PROVIDER_EXECUTOR;
     @Nullable
-    Executor mPreviewSurfaceProviderExecutor;
-    // Cached latest resolution for creating the pipeline as soon as it's ready.
+    private CallbackToFutureAdapter.Completer<Pair<SurfaceProvider, Executor>>
+            mSurfaceProviderCompleter;
     @Nullable
     private Size mLatestResolution;
 
-    // Synthetic Accessor
-    @SuppressWarnings("WeakerAccess")
-    SurfaceHolder mSurfaceHolder;
+    private DeferrableSurface mSessionDeferrableSurface;
 
     /**
      * Creates a new preview use case from the given configuration.
@@ -154,38 +179,42 @@ public class Preview extends UseCase {
     SessionConfig.Builder createPipeline(@NonNull String cameraId, @NonNull PreviewConfig config,
             @NonNull Size resolution) {
         Threads.checkMainThread();
-        Preconditions.checkState(isPreviewSurfaceProviderSet());
         SessionConfig.Builder sessionConfigBuilder = SessionConfig.Builder.createFrom(config);
-
         final CaptureProcessor captureProcessor = config.getCaptureProcessor(null);
-        final CallbackDeferrableSurface callbackDeferrableSurface = new CallbackDeferrableSurface(
-                resolution, mPreviewSurfaceProviderExecutor,
-                mPreviewSurfaceProvider);
+
+        // Close previous session's deferrable surface before creating new one
+        if (mSessionDeferrableSurface != null) {
+            mSessionDeferrableSurface.close();
+        }
+
+        final SurfaceRequest surfaceRequest = new SurfaceRequest(resolution,
+                getCamera(), getViewPortCropRect());
+        setUpSurfaceProviderWrap(surfaceRequest);
+
         if (captureProcessor != null) {
             CaptureStage captureStage = new CaptureStage.DefaultCaptureStage();
             // TODO: To allow user to use an Executor for the processing.
 
-            if (mProcessingPreviewHandler == null) {
-                mProcessingPreviewThread = new HandlerThread("ProcessingSurfaceTexture");
+            if (mProcessingPreviewThread == null) {
+                mProcessingPreviewThread = new HandlerThread(
+                        CameraXThreads.TAG + "preview_processing");
                 mProcessingPreviewThread.start();
                 mProcessingPreviewHandler = new Handler(mProcessingPreviewThread.getLooper());
             }
 
-            ProcessingSurface processingSurface =
-                    new ProcessingSurface(
-                            resolution.getWidth(),
-                            resolution.getHeight(),
-                            ImageFormat.YUV_420_888,
-                            mProcessingPreviewHandler,
-                            captureStage,
-                            captureProcessor,
-                            callbackDeferrableSurface);
+            ProcessingSurface processingSurface = new ProcessingSurface(
+                    resolution.getWidth(),
+                    resolution.getHeight(),
+                    config.getInputFormat(),
+                    mProcessingPreviewHandler,
+                    captureStage,
+                    captureProcessor,
+                    surfaceRequest.getDeferrableSurface());
 
             sessionConfigBuilder.addCameraCaptureCallback(
                     processingSurface.getCameraCaptureCallback());
 
-            mSurfaceHolder = processingSurface;
-            sessionConfigBuilder.addSurface(processingSurface);
+            mSessionDeferrableSurface = processingSurface;
             sessionConfigBuilder.setTag(captureStage.getId());
         } else {
             final ImageInfoProcessor processor = config.getImageInfoProcessor(null);
@@ -203,24 +232,23 @@ public class Preview extends UseCase {
                     }
                 });
             }
-            mSurfaceHolder = callbackDeferrableSurface;
-            sessionConfigBuilder.addSurface(callbackDeferrableSurface);
+            mSessionDeferrableSurface = surfaceRequest.getDeferrableSurface();
         }
+        sessionConfigBuilder.addSurface(mSessionDeferrableSurface);
         sessionConfigBuilder.addErrorListener(new SessionConfig.ErrorListener() {
             @Override
             public void onError(@NonNull SessionConfig sessionConfig,
                     @NonNull SessionConfig.SessionError error) {
-                callbackDeferrableSurface.release();
 
-                // Ensure the bound camera has not changed before resetting.
-                // TODO(b/143915543): Ensure this never gets called by a camera that is not bound
+                // Ensure the attached camera has not changed before resetting.
+                // TODO(b/143915543): Ensure this never gets called by a camera that is not attached
                 //  to this use case so we don't need to do this check.
-                if (isCurrentlyBoundCamera(cameraId)) {
+                if (isCurrentCamera(cameraId)) {
                     // Only reset the pipeline when the bound camera is the same.
                     SessionConfig.Builder sessionConfigBuilder = createPipeline(cameraId, config,
                             resolution);
 
-                    attachToCamera(cameraId, sessionConfigBuilder.build());
+                    updateSessionConfig(sessionConfigBuilder.build());
                     notifyReset();
                 }
             }
@@ -229,74 +257,127 @@ public class Preview extends UseCase {
         return sessionConfigBuilder;
     }
 
-    /**
-     * Gets {@link PreviewSurfaceProvider}
-     *
-     * <p> Setting the callback will signal to the camera that the use case is ready to receive
-     * data.
-     *
-     * @return the last set callback or {@code null} if no listener is set
-     */
-    @UiThread
-    @Nullable
-    public PreviewSurfaceProvider getPreviewSurfaceProvider() {
-        Threads.checkMainThread();
-        return mPreviewSurfaceProvider;
+    private void setUpSurfaceProviderWrap(
+            @NonNull final SurfaceRequest surfaceRequest) {
+        final ListenableFuture<Pair<SurfaceProvider, Executor>> future =
+                CallbackToFutureAdapter.getFuture(completer -> {
+                    if (mSurfaceProviderCompleter != null) {
+                        mSurfaceProviderCompleter.setCancelled();
+                    }
+
+                    mSurfaceProviderCompleter = completer;
+                    if (mSurfaceProvider != null) {
+                        mSurfaceProviderCompleter.set(
+                                new Pair<>(mSurfaceProvider, mSurfaceProviderExecutor));
+                        mSurfaceProviderCompleter = null;
+                    }
+                    return "surface provider and executor future";
+                });
+        Futures.addCallback(future, new FutureCallback<Pair<SurfaceProvider, Executor>>() {
+            @Override
+            public void onSuccess(@Nullable final Pair<SurfaceProvider, Executor> result) {
+                if (result == null) {
+                    return;
+                }
+
+                final SurfaceProvider surfaceProvider = result.first;
+                final Executor executor = result.second;
+                if (surfaceProvider != null && executor != null) {
+                    executor.execute(() -> surfaceProvider.onSurfaceRequested(surfaceRequest));
+                }
+            }
+
+            @Override
+            public void onFailure(Throwable t) {
+                surfaceRequest.getDeferrableSurface().close();
+            }
+        }, CameraXExecutors.directExecutor());
     }
 
     /**
-     * Sets a {@link PreviewSurfaceProvider} to provide Surface for Preview.
+     * Sets a {@link SurfaceProvider} to provide a {@link Surface} for Preview.
      *
      * <p> Setting the provider will signal to the camera that the use case is ready to receive
-     * data.
+     * data. If the provider is removed by calling this again with a {@code null} SurfaceProvider
+     * then the camera will stop producing data for this Preview instance.
      *
-     * @param executor               on which the previewSurfaceProvider will be triggered.
-     * @param previewSurfaceProvider PreviewSurfaceProvider that provides a Preview.
+     * @param executor        on which the surfaceProvider will be invoked.
+     * @param surfaceProvider SurfaceProvider that provides a {@link Surface} for Preview. This
+     *                        will replace the previous SurfaceProvider set either this method or
+     *                        {@link #setSurfaceProvider(SurfaceProvider)}.
      */
     @UiThread
-    public void setPreviewSurfaceProvider(@NonNull Executor executor,
-            @Nullable PreviewSurfaceProvider previewSurfaceProvider) {
+    public void setSurfaceProvider(@NonNull Executor executor,
+            @Nullable SurfaceProvider surfaceProvider) {
         Threads.checkMainThread();
-        if (previewSurfaceProvider == null) {
-            mPreviewSurfaceProvider = null;
+        if (surfaceProvider == null) {
+            mSurfaceProvider = null;
             notifyInactive();
         } else {
-            mPreviewSurfaceProvider = previewSurfaceProvider;
-            mPreviewSurfaceProviderExecutor = executor;
+            mSurfaceProvider = surfaceProvider;
+            mSurfaceProviderExecutor = executor;
             notifyActive();
-            if (mLatestResolution != null) {
-                updateConfigAndOutput(getBoundCameraId(), (PreviewConfig) getUseCaseConfig(),
-                        mLatestResolution);
+            onSurfaceProviderAvailable();
+
+            // This method may be updating the current SurfaceProvider, in which case a
+            // DeferrableSurface will have already been provided to the camera. If that's the
+            // case, it is invalidated.
+            if (mSessionDeferrableSurface != null) {
+                mSessionDeferrableSurface.close();
             }
+
+            // Notify that the use case needs to be reset since the preview surface will change.
+            notifyReset();
+        }
+    }
+
+    private void onSurfaceProviderAvailable() {
+        if (mSurfaceProviderCompleter != null) {
+            mSurfaceProviderCompleter.set(new Pair<>(mSurfaceProvider, mSurfaceProviderExecutor));
+            mSurfaceProviderCompleter = null;
+        } else if (mLatestResolution != null) {
+            updateConfigAndOutput(getCameraId(), (PreviewConfig) getUseCaseConfig(),
+                    mLatestResolution);
         }
     }
 
     /**
-     * Sets a {@link PreviewSurfaceProvider} to provide Surface for Preview.
+     * Sets a {@link SurfaceProvider} to provide a {@link Surface} for Preview.
      *
      * <p> Setting the provider will signal to the camera that the use case is ready to receive
-     * data. The provider will be triggered on main thread.
+     * data. The provider will be triggered on main thread. If the provider is removed by calling
+     * this again with a {@code null} SurfaceProvider then the camera will stop producing data for
+     * this Preview instance.
      *
-     * @param previewSurfaceProvider PreviewSurfaceProvider that provides a Preview.
+     * @param surfaceProvider SurfaceProvider that provides a {@link Surface} for Preview. This
+     *                        will replace the previous SurfaceProvider set either this method or
+     *                        {@link #setSurfaceProvider(Executor, SurfaceProvider)}.
      */
     @UiThread
-    public void setPreviewSurfaceProvider(@Nullable PreviewSurfaceProvider previewSurfaceProvider) {
-        setPreviewSurfaceProvider(CameraXExecutors.mainThreadExecutor(), previewSurfaceProvider);
+    public void setSurfaceProvider(@Nullable SurfaceProvider surfaceProvider) {
+        setSurfaceProvider(DEFAULT_SURFACE_PROVIDER_EXECUTOR, surfaceProvider);
     }
-
-    /**
-     * Checks if {@link PreviewSurfaceProvider} is set by the user.
-     */
-    @SuppressWarnings("WeakerAccess")
-    boolean isPreviewSurfaceProviderSet() {
-        return mPreviewSurfaceProvider != null && mPreviewSurfaceProviderExecutor != null;
-    }
-
 
     private void updateConfigAndOutput(@NonNull String cameraId, @NonNull PreviewConfig config,
             @NonNull Size resolution) {
-        Preconditions.checkState(isPreviewSurfaceProviderSet());
-        attachToCamera(cameraId, createPipeline(cameraId, config, resolution).build());
+        updateSessionConfig(createPipeline(cameraId, config, resolution).build());
+    }
+
+    /**
+     * Returns the rotation that the intended target resolution is expressed in.
+     *
+     * <p>
+     * The rotation is set when constructing an {@link Preview} instance using
+     * {@link Preview.Builder#setTargetRotation(int)}. If not set, the target rotation defaults to
+     * the value of {@link Display#getRotation()} of the default display at the time the use case
+     * is created.
+     * </p>
+     *
+     * @return The rotation of the intended target.
+     */
+    @ImageOutputConfig.RotationValue
+    public int getTargetRotation() {
+        return ((PreviewConfig) getUseCaseConfig()).getTargetRotation();
     }
 
     @NonNull
@@ -313,8 +394,8 @@ public class Preview extends UseCase {
     @Override
     @Nullable
     @RestrictTo(Scope.LIBRARY_GROUP)
-    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable Integer lensFacing) {
-        PreviewConfig defaults = CameraX.getDefaultUseCaseConfig(PreviewConfig.class, lensFacing);
+    protected UseCaseConfig.Builder<?, ?, ?> getDefaultBuilder(@Nullable CameraInfo cameraInfo) {
+        PreviewConfig defaults = CameraX.getDefaultUseCaseConfig(PreviewConfig.class, cameraInfo);
         if (defaults != null) {
             return Builder.fromConfig(defaults);
         }
@@ -336,14 +417,14 @@ public class Preview extends UseCase {
         PreviewConfig previewConfig = (PreviewConfig) super.applyDefaults(userConfig,
                 defaultConfigBuilder);
 
-        CameraInternal boundCamera = getBoundCamera();
+        CameraInternal attachedCamera = getCamera();
         // Checks the device constraints and get the corrected aspect ratio.
-        if (boundCamera != null && CameraX.getSurfaceManager().requiresCorrectedAspectRatio(
-                boundCamera.getCameraInfoInternal().getCameraId())) {
+        if (attachedCamera != null && CameraX.getSurfaceManager().requiresCorrectedAspectRatio(
+                attachedCamera.getCameraInfoInternal().getCameraId())) {
             ImageOutputConfig imageConfig = previewConfig;
             Rational resultRatio =
                     CameraX.getSurfaceManager().getCorrectedAspectRatio(
-                            boundCamera.getCameraInfoInternal().getCameraId(),
+                            attachedCamera.getCameraInfoInternal().getCameraId(),
                             imageConfig.getTargetRotation(Surface.ROTATION_0));
             if (resultRatio != null) {
                 Builder configBuilder = Builder.fromConfig(previewConfig);
@@ -364,10 +445,30 @@ public class Preview extends UseCase {
     @Override
     public void clear() {
         notifyInactive();
-        if (mSurfaceHolder != null) {
-            mSurfaceHolder.release();
+        if (mSessionDeferrableSurface != null) {
+            mSessionDeferrableSurface.close();
+            mSessionDeferrableSurface.getTerminationFuture().addListener(() -> {
+                if (mProcessingPreviewThread != null) {
+                    mProcessingPreviewThread.quitSafely();
+                    mProcessingPreviewThread = null;
+                }
+            }, CameraXExecutors.directExecutor());
         }
-        super.clear();
+        if (mSurfaceProviderCompleter != null) {
+            mSurfaceProviderCompleter.setCancelled();
+            mSurfaceProviderCompleter = null;
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @Override
+    public void onDestroy() {
+        mSurfaceProvider = null;
     }
 
     /**
@@ -378,22 +479,14 @@ public class Preview extends UseCase {
     @Override
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    protected Map<String, Size> onSuggestedResolutionUpdated(
-            @NonNull Map<String, Size> suggestedResolutionMap) {
-        String cameraId = getBoundCameraId();
-        Size resolution = suggestedResolutionMap.get(cameraId);
-        if (resolution == null) {
-            throw new IllegalArgumentException(
-                    "Suggested resolution map missing resolution for camera " + cameraId);
-        }
-        mLatestResolution = resolution;
+    protected Size onSuggestedResolutionUpdated(@NonNull Size suggestedResolution) {
+        mLatestResolution = suggestedResolution;
 
-        if (isPreviewSurfaceProviderSet()) {
-            updateConfigAndOutput(cameraId, (PreviewConfig) getUseCaseConfig(), resolution);
-        }
-        return suggestedResolutionMap;
+        updateConfigAndOutput(getCameraId(), (PreviewConfig) getUseCaseConfig(),
+                mLatestResolution);
+
+        return mLatestResolution;
     }
-
 
     /**
      * A interface implemented by the application to provide a {@link Surface} for {@link Preview}.
@@ -402,86 +495,65 @@ public class Preview extends UseCase {
      * will be called by CameraX when it needs a Surface for Preview. It also signals when the
      * Surface is no longer in use by CameraX.
      *
-     * @see Preview#setPreviewSurfaceProvider(Executor, PreviewSurfaceProvider)
+     * @see Preview#setSurfaceProvider(Executor, SurfaceProvider)
      */
-    public interface PreviewSurfaceProvider {
-
+    public interface SurfaceProvider {
         /**
-         * Provides preview output Surface with the given resolution.
+         * Called when a new {@link Surface} has been requested by the camera.
          *
-         * <p> This is called when {@link Preview} needs a valid {@link Surface}. e.g. when the
-         * Preview is bound to lifecycle. The Surface should either be backed by a
-         * {@link SurfaceTexture} or a {@link android.view.SurfaceHolder}.
+         * <p>This is called every time a new surface is required to keep the preview running.
+         * The camera may repeatedly request surfaces throughout usage of a Preview use case, but
+         * only a single request will be active at a time.
          *
-         * <p>If the {@link Surface} is backed by a {@link SurfaceTexture}, both the
-         * {@link Surface} and the {@link ListenableFuture} need to be recreated each time this
-         * is invoked. The implementer is also responsible to hold a reference to the
-         * {@link SurfaceTexture} since the weak reference from {@link Surface} does not prevent
-         * it from being garbage collected.
+         * <p>A request is considered active until it is
          *
-         * <p>If the {@link Surface} is backed by a {@link SurfaceView}, the
-         * {@link android.graphics.PixelFormat} should always be the default
-         * {@link android.graphics.PixelFormat#OPAQUE}.
+         * {@linkplain SurfaceRequest#provideSurface(Surface, Executor, androidx.core.util.Consumer)
+         * fulfilled}, {@linkplain SurfaceRequest#willNotProvideSurface()} marked as 'will not
+         * complete'}, or
+         * {@linkplain SurfaceRequest#addRequestCancellationListener(Executor, Runnable) cancelled
+         * by the camera}. After one of these conditions occurs, a request is considered completed.
          *
-         * <p>The application will need to crop and rotate the Surface to fit the UI.
-         *
-         * <p>The resolution that is requested by CameraX will be the sensor resolution, based on
-         * the capabilities of the camera Preview is attached to. The approximate resolution used
-         * for the sensor can be controlled via
-         * {@link Preview.Builder#setTargetResolution(Size)}}. However, the final
-         * resolution that is used might need to be cropped in order to fit the view.
-         *
-         * <p> Undefined behavior may occur if the Surface does not have the requested resolution
-         * or is released before surfaceReleaseFuture completes. So care must be taken when to
-         * using a {@link SurfaceView} or a {@link TextureView} to handle rotation to display
-         * orientation, since they automatically resize and release the Surface.
+         * <p>Once a request is successfully completed, it is guaranteed that if a new request is
+         * made, the {@link Surface} used to fulfill the previous request will be detached from the
+         * camera and {@link SurfaceRequest#provideSurface(Surface, Executor, Consumer)} will be
+         * invoked with a {@link androidx.camera.core.SurfaceRequest.Result} containing
+         * {@link androidx.camera.core.SurfaceRequest.Result#RESULT_SURFACE_USED_SUCCESSFULLY}.
          *
          * Example:
          *
          * <pre>
-         * class MyPreviewSurfaceProvider implements PreviewSurfaceProvider {
-         *     SurfaceTexture mSurfaceTexture;
+         * class MyGlSurfaceProvider implements Preview.SurfaceProvider {
+         *     // This executor must have also been used with Preview.setSurfaceProvider() to
+         *     // ensure onSurfaceRequested() is called on our GL thread.
+         *     Executor mGlExecutor;
          *
          *     {@literal @}Override
-         *     public ListenableFuture{@literal <}Surface{@literal >} provideSurface(
-         *         {@literal @}NonNull Size resolution,
-         *         {@literal @}NonNull ListenableFuture{@literal <}Void{@literal >}
-         *         surfaceReleaseFuture) {
-         *         // Create the ListenableFuture for the Surface
-         *         mSurfaceTexture = new SurfaceTexture(0);
-         *         mSurfaceTexture.detachFromGLContext();
-         *         ListenableFuture<Surface> surfaceFuture = CallbackToFutureAdapter.getFuture(
-         *             completer -> completer.set(new Surface(mSurfaceTexture));
+         *     public void onSurfaceRequested(@NonNull SurfaceRequest request) {
+         *         // If our GL thread/context is shutting down. Signal we will not fulfill
+         *         // the request.
+         *         if (isShuttingDown()) {
+         *             request.willNotProvideSurface();
+         *             return;
+         *         }
          *
-         *         Futures.addCallback(surfaceReleaseFuture,
-         *             new FutureCallback{@literal <}Void{@literal >}() {
-         *             {@literal @}Override
-         *             public void onSuccess(Void result) {
-         *                 // mSurfaceTexture is no longer used by the camera so it is safe to
-         *                 // release
-         *                 mSurfaceTexture.release();
-         *             }
+         *         // Create the surface and attempt to provide it to the camera.
+         *         Surface surface = resetGlInputSurface(request.getResolution());
          *
-         *             {@literal @}Override
-         *             public void onFailure(Throwable t) {
-         *                 // Should never fail
-         *             }
-         *         }, Executors.newSingleThreadExecutor());
-         *
-         *         return surfaceFuture;
+         *         // Provide the surface and wait for the result to clean up the surface.
+         *         request.provideSurface(surface, mGlExecutor, (result) -> {
+         *             // In all cases (even errors), we can clean up the state. As an
+         *             // optimization, we could also optionally check for REQUEST_CANCELLED
+         *             // since we may be able to reuse the surface on subsequent surface requests.
+         *             closeGlInputSurface(surface);
+         *         });
          *     }
          * }
          * </pre>
          *
-         * @param resolution           the resolution required by CameraX, which is in image sensor
-         *                             coordinate system.
-         * @param surfaceReleaseFuture it's safe to release the returned Surface return by the
-         *                             method, after this {@link ListenableFuture} finishes.
-         * @return A ListenableFuture that contains the implementer created Surface.
+         * @param request the request for a surface which contains the requirements of the
+         *                surface and methods for completing the request.
          */
-        @NonNull
-        ListenableFuture<Surface> provideSurface(@NonNull Size resolution,
-                @NonNull ListenableFuture<Void> surfaceReleaseFuture);
+        void onSurfaceRequested(@NonNull SurfaceRequest request);
     }
 
     /**
@@ -508,8 +580,9 @@ public class Preview extends UseCase {
             DEFAULT_CONFIG = builder.getUseCaseConfig();
         }
 
+        @NonNull
         @Override
-        public PreviewConfig getConfig(@Nullable Integer lensFacing) {
+        public PreviewConfig getConfig(@Nullable CameraInfo cameraInfo) {
             return DEFAULT_CONFIG;
         }
     }
@@ -518,7 +591,6 @@ public class Preview extends UseCase {
     public static final class Builder
             implements UseCaseConfig.Builder<Preview, PreviewConfig, Builder>,
             ImageOutputConfig.Builder<Builder>,
-            CameraDeviceConfig.Builder<Builder>,
             ThreadConfig.Builder<Builder> {
 
         private final MutableOptionsBundle mMutableConfig;
@@ -595,6 +667,14 @@ public class Preview extends UseCase {
                         "Cannot use both setTargetResolution and setTargetAspectRatio on the same "
                                 + "config.");
             }
+
+            if (getMutableConfig().retrieveOption(OPTION_PREVIEW_CAPTURE_PROCESSOR, null) != null) {
+                getMutableConfig().insertOption(OPTION_INPUT_FORMAT, ImageFormat.YUV_420_888);
+            } else {
+                getMutableConfig().insertOption(OPTION_INPUT_FORMAT,
+                        ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE);
+            }
+
             return new Preview(getUseCaseConfig());
         }
 
@@ -636,44 +716,6 @@ public class Preview extends UseCase {
             return this;
         }
 
-        // Implementations of CameraDeviceConfig.Builder default methods
-
-        /**
-         * Sets the primary camera to be configured based on the direction the lens is facing.
-         *
-         * <p>If multiple cameras exist with equivalent lens facing direction, the first ("primary")
-         * camera for that direction will be chosen.
-         *
-         * @param lensFacing The direction of the camera's lens.
-         * @return the current Builder.
-         * @hide
-         */
-        @RestrictTo(Scope.LIBRARY_GROUP)
-        @Override
-        @NonNull
-        public Builder setLensFacing(@CameraSelector.LensFacing int lensFacing) {
-            getMutableConfig().insertOption(OPTION_LENS_FACING, lensFacing);
-            return this;
-        }
-
-        /**
-         * Sets a {@link CameraIdFilter} that filter out the unavailable camera id.
-         *
-         * <p>The camera id filter will be used to filter those cameras with lens facing
-         * specified in the config.
-         *
-         * @param cameraIdFilter The {@link CameraIdFilter}.
-         * @return the current Builder.
-         * @hide
-         */
-        @RestrictTo(Scope.LIBRARY_GROUP)
-        @Override
-        @NonNull
-        public Builder setCameraIdFilter(@NonNull CameraIdFilter cameraIdFilter) {
-            getMutableConfig().insertOption(OPTION_CAMERA_ID_FILTER, cameraIdFilter);
-            return this;
-        }
-
         // Implementations of ImageOutputConfig.Builder default methods
 
         /**
@@ -693,7 +735,7 @@ public class Preview extends UseCase {
          * <p>This method will remove any value set by setTargetAspectRatio().
          *
          * <p>For Preview, the value will be used to calculate the suggested resolution size in
-         * {@link Preview.PreviewSurfaceProvider#provideSurface(Size, ListenableFuture)}.
+         * {@link SurfaceRequest#getResolution()}.
          *
          * @param aspectRatio A {@link Rational} representing the ratio of the target's width and
          *                    height.
@@ -715,21 +757,19 @@ public class Preview extends UseCase {
          * <p>The aspect ratio is the ratio of width to height in the sensor orientation.
          *
          * <p>It is not allowed to set both target aspect ratio and target resolution on the same
-         * use case.  Attempting so will throw an IllegalArgumentException when building the
-         * Config.
+         * use case. Attempting so will throw an IllegalArgumentException when building the Config.
          *
          * <p>The target aspect ratio is used as a hint when determining the resulting output aspect
          * ratio which may differ from the request, possibly due to device constraints.
          * Application code should check the resulting output's resolution.
          *
          * <p>For Preview, the value will be used to calculate the suggested resolution size in
-         * {@link Preview.PreviewSurfaceProvider#provideSurface(Size, ListenableFuture)}.
+         * {@link SurfaceRequest#getResolution()}.
          *
          * <p>If not set, resolutions with aspect ratio 4:3 will be considered in higher
          * priority.
          *
          * @param aspectRatio The desired Preview {@link AspectRatio}
-         *
          * @return The current Builder.
          */
         @NonNull
@@ -780,13 +820,13 @@ public class Preview extends UseCase {
          * be considered in higher priority before resolutions of different aspect ratios.
          *
          * <p>It is not allowed to set both target aspect ratio and target resolution on the same
-         * use case.  Attempting so will throw an IllegalArgumentException when building the
-         * Config.
+         * use case. Attempting so will throw an IllegalArgumentException when building the Config.
          *
-         * <p>The resolution {@link Size} should be expressed at the use cases's target rotation.
-         * For example, a device with portrait natural orientation in natural target rotation
-         * requesting a portrait image may specify 480x640, and the same device, rotated 90 degrees
-         * and targeting landscape orientation may specify 640x480.
+         * <p>The resolution {@link Size} should be expressed in the coordinate frame after
+         * rotating the supported sizes by the target rotation. For example, a device with
+         * portrait natural orientation in natural target rotation requesting a portrait image
+         * may specify 480x640, and the same device, rotated 90 degrees and targeting landscape
+         * orientation may specify 640x480.
          *
          * <p>The maximum available resolution that could be selected for a {@link Preview} is
          * limited to be under 1080p. The limitation of 1080p for {@link Preview} has considered
@@ -910,6 +950,15 @@ public class Preview extends UseCase {
         @NonNull
         public Builder setSurfaceOccupancyPriority(int priority) {
             getMutableConfig().insertOption(OPTION_SURFACE_OCCUPANCY_PRIORITY, priority);
+            return this;
+        }
+
+        /** @hide */
+        @RestrictTo(Scope.LIBRARY_GROUP)
+        @Override
+        @NonNull
+        public Builder setCameraSelector(@NonNull CameraSelector cameraSelector) {
+            getMutableConfig().insertOption(OPTION_CAMERA_SELECTOR, cameraSelector);
             return this;
         }
 

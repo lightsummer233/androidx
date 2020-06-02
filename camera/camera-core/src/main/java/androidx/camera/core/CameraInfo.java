@@ -19,9 +19,16 @@ package androidx.camera.core;
 import android.view.Surface;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.RestrictTo;
+import androidx.annotation.RestrictTo.Scope;
+import androidx.annotation.StringDef;
+import androidx.camera.core.impl.ImageOutputConfig;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.Observer;
+
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 
 /**
  * An interface for retrieving camera information.
@@ -31,13 +38,56 @@ import androidx.lifecycle.Observer;
 public interface CameraInfo {
 
     /**
+     * An unknown camera implementation type.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @NonNull
+    String IMPLEMENTATION_TYPE_UNKNOWN = "<unknown>";
+
+    /**
+     * A Camera2 API implementation type where the camera support level is
+     * {@link android.hardware.camera2.CameraMetadata#INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED
+     * LIMITED},
+     * {@link android.hardware.camera2.CameraMetadata#INFO_SUPPORTED_HARDWARE_LEVEL_FULL FULL},
+     * {@link android.hardware.camera2.CameraMetadata#INFO_SUPPORTED_HARDWARE_LEVEL_3 LEVEL_3} or
+     * {@link android.hardware.camera2.CameraMetadata#INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL
+     * EXTRERNAL}
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @NonNull
+    String IMPLEMENTATION_TYPE_CAMERA2 = "androidx.camera.camera2";
+
+    /**
+     * A Camera2 API implementation type where the camera support level is
+     * {@link android.hardware.camera2.CameraMetadata#INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY LEGACY}.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @NonNull
+    String IMPLEMENTATION_TYPE_CAMERA2_LEGACY = IMPLEMENTATION_TYPE_CAMERA2 + ".legacy";
+
+    /**
+     * A fake camera implementation type.
+     *
+     * @hide
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @NonNull
+    String IMPLEMENTATION_TYPE_FAKE = "androidx.camera.fake";
+
+    /**
      * Returns the sensor rotation in degrees, relative to the device's "natural" (default)
      * orientation.
      *
      * @return The sensor rotation in degrees, relative to device's "natural" (default) orientation.
      * @see
      * <a href="https://developer.android.com/guide/topics/sensors/sensors_overview#sensors-coords">
-     *     Sensor Coordinate System</a>
+     * Sensor Coordinate System</a>
      */
     int getSensorRotationDegrees();
 
@@ -72,60 +122,36 @@ public interface CameraInfo {
     LiveData<Integer> getTorchState();
 
     /**
-     * Returns a {@link LiveData} of current zoom ratio.
+     * Returns a {@link LiveData} of {@link ZoomState}.
      *
-     * <p>Apps can either get immediate value via {@link LiveData#getValue()} (The value is never
-     * null, it has default value in the beginning) or they can observe it via
-     * {@link LiveData#observe(LifecycleOwner, Observer)} to update zoom UI accordingly.
-     *
-     * <p>Setting zoomRatio or linearZoom will both trigger the change event.
-     *
-     * @return a {@link LiveData} containing current zoom ratio.
+     * <p>The LiveData will be updated whenever the set zoom state has been changed. This can
+     * occur when the application updates the zoom via {@link CameraControl#setZoomRatio(float)}
+     * or {@link CameraControl#setLinearZoom(float)}. The zoom state can also change anytime a
+     * camera starts up, for example when a {@link UseCase} is bound to it.
      */
     @NonNull
-    LiveData<Float> getZoomRatio();
+    LiveData<ZoomState> getZoomState();
 
     /**
-     * Returns a {@link LiveData} of the maximum zoom ratio.
+     * Returns the implementation type of the camera, this depends on the {@link CameraXConfig}
+     * used in the initialization of CameraX.
      *
-     * <p>Apps can either get immediate value via {@link LiveData#getValue()} (The value is never
-     * null, it has default value in the beginning) or they can observe it via
-     * {@link LiveData#observe(LifecycleOwner, Observer)} to update zoom UI accordingly.
-     *
-     * <p>While the value is fixed most of the time, enabling extension could change the maximum
-     * zoom ratio.
-     *
-     * @return a {@link LiveData} containing the maximum zoom ratio value.
+     * @return The implementation type of the camera, which can be one of the following:
+     * {@link #IMPLEMENTATION_TYPE_UNKNOWN}, {@link #IMPLEMENTATION_TYPE_CAMERA2_LEGACY},
+     * {@link #IMPLEMENTATION_TYPE_CAMERA2}, {@link #IMPLEMENTATION_TYPE_FAKE}.
+     * @hide
      */
     @NonNull
-    LiveData<Float> getMaxZoomRatio();
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @ImplementationType
+    String getImplementationType();
 
-    /**
-     * Returns a {@link LiveData} of the minimum zoom ratio.
-     *
-     * <p>Apps can either get immediate value via {@link LiveData#getValue()} (The value is never
-     * null, it has default value in the beginning) or they can observe it via
-     * {@link LiveData#observe(LifecycleOwner, Observer)} to update zoom UI accordingly.
-     *
-     * <p>While the value is fixed most of the time, enabling extension could change the minimum
-     * zoom ratio value.
-     *
-     * @return a {@link LiveData} containing the minimum zoom ratio value.
-     */
-    @NonNull
-    LiveData<Float> getMinZoomRatio();
-
-    /**
-     * Returns a {@link LiveData} of current linearZoom which is in range [0..1].
-     * LinearZoom 0 represents the minimum zoom while linearZoom 1.0 represents the maximum zoom.
-     *
-     * <p>Apps can either get immediate value via {@link LiveData#getValue()} (The value is never
-     * null, it has default value in the beginning) or they can observe it via
-     * {@link LiveData#observe(LifecycleOwner, Observer)} to update zoom UI accordingly.
-     * <p>Setting zoomRatio or linearZoom will both trigger the change event.
-     *
-     * @return a {@link LiveData} containing current linearZoom.
-     */
-    @NonNull
-    LiveData<Float> getLinearZoom();
+    /** @hide */
+    @StringDef(open = true, value = {IMPLEMENTATION_TYPE_UNKNOWN,
+            IMPLEMENTATION_TYPE_CAMERA2_LEGACY, IMPLEMENTATION_TYPE_CAMERA2,
+            IMPLEMENTATION_TYPE_FAKE})
+    @Retention(RetentionPolicy.SOURCE)
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @interface ImplementationType {
+    }
 }

@@ -18,20 +18,21 @@ package androidx.core.view;
 
 import static android.os.Build.VERSION.SDK_INT;
 
-import static androidx.annotation.RestrictTo.Scope.LIBRARY;
+import static androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP_PREFIX;
+import static androidx.core.graphics.Insets.toCompatInsets;
 
 import android.graphics.Rect;
-import android.os.Build;
 import android.util.Log;
 import android.view.WindowInsets;
 
+import androidx.annotation.IntRange;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.RestrictTo;
-import androidx.annotation.VisibleForTesting;
 import androidx.core.graphics.Insets;
 import androidx.core.util.ObjectsCompat;
+import androidx.core.util.Preconditions;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -46,21 +47,32 @@ import java.util.Objects;
  */
 public class WindowInsetsCompat {
     private static final String TAG = "WindowInsetsCompat";
-    private final Object mInsets;
-
-    private Insets mSystemWindowInsets;
-    private Insets mStableInsets;
-    private Insets mSystemGestureInsets;
-    private Insets mMandatorySystemGestureInsets;
-    private Insets mTappableElementInsets;
 
     /**
-     * @hide
+     * @hide we'll make this public in a future release
      */
-    @RestrictTo(LIBRARY)
-    @VisibleForTesting
-    WindowInsetsCompat(@Nullable Object insets) {
-        mInsets = insets;
+    @RestrictTo(LIBRARY_GROUP_PREFIX)
+    public static final WindowInsetsCompat CONSUMED = new WindowInsetsCompat.Builder()
+            .build()
+            .consumeDisplayCutout()
+            .consumeStableInsets()
+            .consumeSystemWindowInsets();
+
+    private final Impl mImpl;
+
+    @RequiresApi(20)
+    private WindowInsetsCompat(@NonNull WindowInsets insets) {
+        if (SDK_INT >= 29) {
+            mImpl = new Impl29(this, insets);
+        } else if (SDK_INT >= 28) {
+            mImpl = new Impl28(this, insets);
+        } else if (SDK_INT >= 21) {
+            mImpl = new Impl21(this, insets);
+        } else if (SDK_INT >= 20) {
+            mImpl = new Impl20(this, insets);
+        } else {
+            mImpl = new Impl(this);
+        }
     }
 
     /**
@@ -68,12 +80,37 @@ public class WindowInsetsCompat {
      *
      * @param src source from which values are copied
      */
-    public WindowInsetsCompat(@Nullable WindowInsetsCompat src) {
-        if (SDK_INT >= 20) {
-            mInsets = src == null ? null : new WindowInsets((WindowInsets) src.mInsets);
+    public WindowInsetsCompat(@Nullable final WindowInsetsCompat src) {
+        if (src != null) {
+            // We'll copy over from the 'src' instance's impl
+            final Impl srcImpl = src.mImpl;
+            if (SDK_INT >= 29 && srcImpl instanceof Impl29) {
+                mImpl = new Impl29(this, (Impl29) srcImpl);
+            } else if (SDK_INT >= 28 && srcImpl instanceof Impl28) {
+                mImpl = new Impl28(this, (Impl28) srcImpl);
+            } else if (SDK_INT >= 21 && srcImpl instanceof Impl21) {
+                mImpl = new Impl21(this, (Impl21) srcImpl);
+            } else if (SDK_INT >= 20 && srcImpl instanceof Impl20) {
+                mImpl = new Impl20(this, (Impl20) srcImpl);
+            } else {
+                mImpl = new Impl(this);
+            }
         } else {
-            mInsets = null;
+            // Ideally src would be @NonNull, oh well.
+            mImpl = new Impl(this);
         }
+    }
+
+    /**
+     * Wrap an instance of {@link WindowInsets} into a {@link WindowInsetsCompat}.
+     *
+     * @param insets source insets to wrap
+     * @return the wrapped instance
+     */
+    @NonNull
+    @RequiresApi(20)
+    public static WindowInsetsCompat toWindowInsetsCompat(@NonNull WindowInsets insets) {
+        return new WindowInsetsCompat(Preconditions.checkNotNull(insets));
     }
 
     /**
@@ -87,11 +124,7 @@ public class WindowInsetsCompat {
      * @return The left system window inset
      */
     public int getSystemWindowInsetLeft() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).getSystemWindowInsetLeft();
-        } else {
-            return 0;
-        }
+        return getSystemWindowInsets().left;
     }
 
     /**
@@ -105,11 +138,7 @@ public class WindowInsetsCompat {
      * @return The top system window inset
      */
     public int getSystemWindowInsetTop() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).getSystemWindowInsetTop();
-        } else {
-            return 0;
-        }
+        return getSystemWindowInsets().top;
     }
 
     /**
@@ -123,11 +152,7 @@ public class WindowInsetsCompat {
      * @return The right system window inset
      */
     public int getSystemWindowInsetRight() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).getSystemWindowInsetRight();
-        } else {
-            return 0;
-        }
+        return getSystemWindowInsets().right;
     }
 
     /**
@@ -141,11 +166,7 @@ public class WindowInsetsCompat {
      * @return The bottom system window inset
      */
     public int getSystemWindowInsetBottom() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).getSystemWindowInsetBottom();
-        } else {
-            return 0;
-        }
+        return getSystemWindowInsets().bottom;
     }
 
     /**
@@ -159,11 +180,7 @@ public class WindowInsetsCompat {
      * @return true if any of the system window inset values are nonzero
      */
     public boolean hasSystemWindowInsets() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).hasSystemWindowInsets();
-        } else {
-            return false;
-        }
+        return !getSystemWindowInsets().equals(Insets.NONE);
     }
 
     /**
@@ -174,11 +191,12 @@ public class WindowInsetsCompat {
      * @return true if any inset values are nonzero
      */
     public boolean hasInsets() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).hasInsets();
-        } else {
-            return false;
-        }
+        return hasSystemWindowInsets()
+                || hasStableInsets()
+                || getDisplayCutout() != null
+                || !getSystemGestureInsets().equals(Insets.NONE)
+                || !getMandatorySystemGestureInsets().equals(Insets.NONE)
+                || !getTappableElementInsets().equals(Insets.NONE);
     }
 
     /**
@@ -195,11 +213,7 @@ public class WindowInsetsCompat {
      * @return true if the insets have been fully consumed.
      */
     public boolean isConsumed() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).isConsumed();
-        } else {
-            return false;
-        }
+        return mImpl.isConsumed();
     }
 
     /**
@@ -215,11 +229,7 @@ public class WindowInsetsCompat {
      * @return true if the window is round
      */
     public boolean isRound() {
-        if (SDK_INT >= 20) {
-            return ((WindowInsets) mInsets).isRound();
-        } else {
-            return false;
-        }
+        return mImpl.isRound();
     }
 
     /**
@@ -229,13 +239,9 @@ public class WindowInsetsCompat {
      *
      * @return A modified copy of this WindowInsets
      */
-    @Nullable
+    @NonNull
     public WindowInsetsCompat consumeSystemWindowInsets() {
-        if (SDK_INT >= 20) {
-            return new WindowInsetsCompat(((WindowInsets) mInsets).consumeSystemWindowInsets());
-        } else {
-            return null;
-        }
+        return mImpl.consumeSystemWindowInsets();
     }
 
     /**
@@ -254,14 +260,11 @@ public class WindowInsetsCompat {
      * {@link WindowInsetsCompat.Builder#setSystemWindowInsets(Insets)} instead.
      */
     @Deprecated
-    @Nullable
+    @NonNull
     public WindowInsetsCompat replaceSystemWindowInsets(int left, int top, int right, int bottom) {
-        if (SDK_INT >= 20) {
-            return new WindowInsetsCompat(((WindowInsets) mInsets)
-                    .replaceSystemWindowInsets(left, top, right, bottom));
-        } else {
-            return null;
-        }
+        return new Builder(this)
+                .setSystemWindowInsets(Insets.of(left, top, right, bottom))
+                .build();
     }
 
     /**
@@ -278,14 +281,11 @@ public class WindowInsetsCompat {
      * {@link WindowInsetsCompat.Builder#setSystemWindowInsets(Insets)} instead.
      */
     @Deprecated
-    @Nullable
+    @NonNull
     public WindowInsetsCompat replaceSystemWindowInsets(@NonNull Rect systemWindowInsets) {
-        if (SDK_INT >= 20) {
-            return replaceSystemWindowInsets(systemWindowInsets.left, systemWindowInsets.top,
-                    systemWindowInsets.right, systemWindowInsets.bottom);
-        } else {
-            return null;
-        }
+        return new Builder(this)
+                .setSystemWindowInsets(Insets.of(systemWindowInsets))
+                .build();
     }
 
     /**
@@ -302,11 +302,7 @@ public class WindowInsetsCompat {
      * @return The top stable inset
      */
     public int getStableInsetTop() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).getStableInsetTop();
-        } else {
-            return 0;
-        }
+        return getStableInsets().top;
     }
 
     /**
@@ -323,11 +319,7 @@ public class WindowInsetsCompat {
      * @return The left stable inset
      */
     public int getStableInsetLeft() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).getStableInsetLeft();
-        } else {
-            return 0;
-        }
+        return getStableInsets().left;
     }
 
     /**
@@ -344,13 +336,8 @@ public class WindowInsetsCompat {
      * @return The right stable inset
      */
     public int getStableInsetRight() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).getStableInsetRight();
-        } else {
-            return 0;
-        }
+        return getStableInsets().right;
     }
-
 
     /**
      * Returns the bottom stable inset in pixels.
@@ -366,11 +353,7 @@ public class WindowInsetsCompat {
      * @return The bottom stable inset
      */
     public int getStableInsetBottom() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).getStableInsetBottom();
-        } else {
-            return 0;
-        }
+        return getStableInsets().bottom;
     }
 
     /**
@@ -387,11 +370,7 @@ public class WindowInsetsCompat {
      * @return true if any of the stable inset values are nonzero
      */
     public boolean hasStableInsets() {
-        if (SDK_INT >= 21) {
-            return ((WindowInsets) mInsets).hasStableInsets();
-        } else {
-            return false;
-        }
+        return !getStableInsets().equals(Insets.NONE);
     }
 
     /**
@@ -401,13 +380,9 @@ public class WindowInsetsCompat {
      *
      * @return A modified copy of this WindowInsetsCompat
      */
-    @Nullable
+    @NonNull
     public WindowInsetsCompat consumeStableInsets() {
-        if (SDK_INT >= 21) {
-            return new WindowInsetsCompat(((WindowInsets) mInsets).consumeStableInsets());
-        } else {
-            return null;
-        }
+        return mImpl.consumeStableInsets();
     }
 
     /**
@@ -420,11 +395,7 @@ public class WindowInsetsCompat {
      */
     @Nullable
     public DisplayCutoutCompat getDisplayCutout() {
-        if (SDK_INT >= 28) {
-            return DisplayCutoutCompat.wrap(((WindowInsets) mInsets).getDisplayCutout());
-        } else {
-            return null;
-        }
+        return mImpl.getDisplayCutout();
     }
 
     /**
@@ -434,13 +405,9 @@ public class WindowInsetsCompat {
      *
      * @return A modified copy of this WindowInsets
      */
-    @Nullable
+    @NonNull
     public WindowInsetsCompat consumeDisplayCutout() {
-        if (SDK_INT >= 28) {
-            return new WindowInsetsCompat(((WindowInsets) mInsets).consumeDisplayCutout());
-        } else {
-            return this;
-        }
+        return mImpl.consumeDisplayCutout();
     }
 
     /**
@@ -458,18 +425,7 @@ public class WindowInsetsCompat {
      */
     @NonNull
     public Insets getSystemWindowInsets() {
-        if (mSystemWindowInsets == null) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                mSystemWindowInsets = Insets.toCompatInsets(
-                        ((WindowInsets) mInsets).getSystemWindowInsets());
-            } else {
-                // Else we'll create a copy from the getters
-                mSystemWindowInsets = Insets.of(getSystemWindowInsetLeft(),
-                        getSystemWindowInsetTop(), getSystemWindowInsetRight(),
-                        getSystemWindowInsetBottom());
-            }
-        }
-        return mSystemWindowInsets;
+        return mImpl.getSystemWindowInsets();
     }
 
     /**
@@ -489,16 +445,7 @@ public class WindowInsetsCompat {
      */
     @NonNull
     public Insets getStableInsets() {
-        if (mStableInsets == null) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                mStableInsets = Insets.toCompatInsets(((WindowInsets) mInsets).getStableInsets());
-            } else {
-                // Else we'll create a copy from the getters
-                mStableInsets = Insets.of(getStableInsetLeft(), getStableInsetTop(),
-                        getStableInsetRight(), getStableInsetBottom());
-            }
-        }
-        return mStableInsets;
+        return mImpl.getStableInsets();
     }
 
     /**
@@ -512,16 +459,7 @@ public class WindowInsetsCompat {
      */
     @NonNull
     public Insets getMandatorySystemGestureInsets() {
-        if (mMandatorySystemGestureInsets == null) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                mMandatorySystemGestureInsets = Insets.toCompatInsets(
-                        ((WindowInsets) mInsets).getMandatorySystemGestureInsets());
-            } else {
-                // Before API 29, the mandatory system gesture insets == system window insets
-                mMandatorySystemGestureInsets = getSystemWindowInsets();
-            }
-        }
-        return mMandatorySystemGestureInsets;
+        return mImpl.getMandatorySystemGestureInsets();
     }
 
     /**
@@ -537,16 +475,7 @@ public class WindowInsetsCompat {
      */
     @NonNull
     public Insets getTappableElementInsets() {
-        if (mTappableElementInsets == null) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                mTappableElementInsets = Insets.toCompatInsets(
-                        ((WindowInsets) mInsets).getTappableElementInsets());
-            } else {
-                // Before API 29,, the tappable elements insets == system window insets
-                mTappableElementInsets = getSystemWindowInsets();
-            }
-        }
-        return mTappableElementInsets;
+        return mImpl.getTappableElementInsets();
     }
 
     /**
@@ -564,16 +493,52 @@ public class WindowInsetsCompat {
      */
     @NonNull
     public Insets getSystemGestureInsets() {
-        if (mSystemGestureInsets == null) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                mSystemGestureInsets = Insets.toCompatInsets(
-                        ((WindowInsets) mInsets).getSystemGestureInsets());
-            } else {
-                // Before API 29,, the system gesture insets == system window insets
-                mSystemGestureInsets = getSystemWindowInsets();
-            }
-        }
-        return mSystemGestureInsets;
+        return mImpl.getSystemGestureInsets();
+    }
+
+    /**
+     * Returns a copy of this instance inset in the given directions.
+     *
+     * This is intended for dispatching insets to areas of the window that are smaller than the
+     * current area.
+     *
+     * <p>Example:
+     * <pre>
+     * childView.dispatchApplyWindowInsets(insets.inset(childMargins));
+     * </pre>
+     *
+     * @param insets the amount of insets to remove from all sides.
+     *
+     * @see #inset(int, int, int, int)
+     */
+    @NonNull
+    public WindowInsetsCompat inset(@NonNull Insets insets) {
+        return inset(insets.left, insets.top, insets.right, insets.bottom);
+    }
+
+    /**
+     * Returns a copy of this instance inset in the given directions.
+     *
+     * This is intended for dispatching insets to areas of the window that are smaller than the
+     * current area.
+     *
+     * <p>Example:
+     * <pre>
+     * childView.dispatchApplyWindowInsets(insets.inset(
+     *         childMarginLeft, childMarginTop, childMarginBottom, childMarginRight));
+     * </pre>
+     *
+     * @param left the amount of insets to remove from the left. Must be non-negative.
+     * @param top the amount of insets to remove from the top. Must be non-negative.
+     * @param right the amount of insets to remove from the right. Must be non-negative.
+     * @param bottom the amount of insets to remove from the bottom. Must be non-negative.
+     *
+     * @return the inset insets
+     */
+    @NonNull
+    public WindowInsetsCompat inset(@IntRange(from = 0) int left, @IntRange(from = 0) int top,
+            @IntRange(from = 0) int right, @IntRange(from = 0) int bottom) {
+        return mImpl.inset(left, top, right, bottom);
     }
 
     @Override
@@ -585,12 +550,12 @@ public class WindowInsetsCompat {
             return false;
         }
         WindowInsetsCompat other = (WindowInsetsCompat) o;
-        return ObjectsCompat.equals(mInsets, other.mInsets);
+        return ObjectsCompat.equals(mImpl, other.mImpl);
     }
 
     @Override
     public int hashCode() {
-        return mInsets == null ? 0 : mInsets.hashCode();
+        return mImpl == null ? 0 : mImpl.hashCode();
     }
 
     /**
@@ -601,19 +566,282 @@ public class WindowInsetsCompat {
     @Nullable
     @RequiresApi(20)
     public WindowInsets toWindowInsets() {
-        return (WindowInsets) mInsets;
+        return mImpl instanceof Impl20 ? ((Impl20) mImpl).mPlatformInsets : null;
     }
 
-    /**
-     * Wrap an instance of {@link WindowInsets} into a {@link WindowInsetsCompat}.
-     *
-     * @param insets source insets to wrap
-     * @return the wrapped instance
-     */
-    @NonNull
+    private static class Impl {
+        final WindowInsetsCompat mHost;
+
+        Impl(@NonNull WindowInsetsCompat host) {
+            mHost = host;
+        }
+
+        boolean isRound() {
+            return false;
+        }
+
+        boolean isConsumed() {
+            return false;
+        }
+
+        @NonNull
+        WindowInsetsCompat consumeSystemWindowInsets() {
+            return mHost;
+        }
+
+        @NonNull
+        WindowInsetsCompat consumeStableInsets() {
+            return mHost;
+        }
+
+        @Nullable
+        DisplayCutoutCompat getDisplayCutout() {
+            return null;
+        }
+
+        @NonNull
+        WindowInsetsCompat consumeDisplayCutout() {
+            return mHost;
+        }
+
+        @NonNull
+        Insets getSystemWindowInsets() {
+            return Insets.NONE;
+        }
+
+        @NonNull
+        Insets getStableInsets() {
+            return Insets.NONE;
+        }
+
+        @NonNull
+        Insets getSystemGestureInsets() {
+            // Pre-Q return the system window insets
+            return getSystemWindowInsets();
+        }
+
+        @NonNull
+        Insets getMandatorySystemGestureInsets() {
+            // Pre-Q return the system window insets
+            return getSystemWindowInsets();
+        }
+
+        @NonNull
+        Insets getTappableElementInsets() {
+            // Pre-Q return the system window insets
+            return getSystemWindowInsets();
+        }
+
+        @NonNull
+        WindowInsetsCompat inset(int left, int top, int right, int bottom) {
+            return CONSUMED;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            // On API < 28 we can not rely on WindowInsets.equals(), so we handle it manually
+            if (this == o) return true;
+            if (!(o instanceof Impl)) return false;
+            final Impl impl = (Impl) o;
+            return isRound() == impl.isRound()
+                    && isConsumed() == impl.isConsumed()
+                    && ObjectsCompat.equals(getSystemWindowInsets(), impl.getSystemWindowInsets())
+                    && ObjectsCompat.equals(getStableInsets(), impl.getStableInsets())
+                    && ObjectsCompat.equals(getDisplayCutout(), impl.getDisplayCutout());
+        }
+
+        @Override
+        public int hashCode() {
+            // On API < 28 we can not rely on WindowInsets.hashCode(), so we handle it manually
+            return ObjectsCompat.hash(isRound(), isConsumed(), getSystemWindowInsets(),
+                    getStableInsets(), getDisplayCutout());
+        }
+    }
+
     @RequiresApi(20)
-    public static WindowInsetsCompat toWindowInsetsCompat(@NonNull WindowInsets insets) {
-        return new WindowInsetsCompat(Objects.requireNonNull(insets));
+    private static class Impl20 extends Impl {
+        @NonNull
+        final WindowInsets mPlatformInsets;
+
+        // Used to cache the wrapped value
+        private Insets mSystemWindowInsets = null;
+
+        Impl20(@NonNull WindowInsetsCompat host, @NonNull WindowInsets insets) {
+            super(host);
+            mPlatformInsets = insets;
+        }
+
+        Impl20(@NonNull WindowInsetsCompat host, @NonNull Impl20 other) {
+            this(host, new WindowInsets(other.mPlatformInsets));
+        }
+
+        @Override
+        boolean isRound() {
+            return mPlatformInsets.isRound();
+        }
+
+        @Override
+        @NonNull
+        final Insets getSystemWindowInsets() {
+            if (mSystemWindowInsets == null) {
+                mSystemWindowInsets = Insets.of(
+                        mPlatformInsets.getSystemWindowInsetLeft(),
+                        mPlatformInsets.getSystemWindowInsetTop(),
+                        mPlatformInsets.getSystemWindowInsetRight(),
+                        mPlatformInsets.getSystemWindowInsetBottom());
+            }
+            return mSystemWindowInsets;
+        }
+
+        @NonNull
+        @Override
+        WindowInsetsCompat inset(int left, int top, int right, int bottom) {
+            Builder b = new Builder(toWindowInsetsCompat(mPlatformInsets));
+            b.setSystemWindowInsets(insetInsets(getSystemWindowInsets(), left, top, right, bottom));
+            b.setStableInsets(insetInsets(getStableInsets(), left, top, right, bottom));
+            return b.build();
+        }
+    }
+
+    @RequiresApi(21)
+    private static class Impl21 extends Impl20 {
+        private Insets mStableInsets = null;
+
+        Impl21(@NonNull WindowInsetsCompat host, @NonNull WindowInsets insets) {
+            super(host, insets);
+        }
+
+        Impl21(@NonNull WindowInsetsCompat host, @NonNull Impl21 other) {
+            super(host, other);
+        }
+
+        @Override
+        boolean isConsumed() {
+            return mPlatformInsets.isConsumed();
+        }
+
+        @NonNull
+        @Override
+        WindowInsetsCompat consumeStableInsets() {
+            return toWindowInsetsCompat(mPlatformInsets.consumeStableInsets());
+        }
+
+        @NonNull
+        @Override
+        WindowInsetsCompat consumeSystemWindowInsets() {
+            return toWindowInsetsCompat(mPlatformInsets.consumeSystemWindowInsets());
+        }
+
+        @Override
+        @NonNull
+        final Insets getStableInsets() {
+            if (mStableInsets == null) {
+                mStableInsets = Insets.of(
+                        mPlatformInsets.getStableInsetLeft(),
+                        mPlatformInsets.getStableInsetTop(),
+                        mPlatformInsets.getStableInsetRight(),
+                        mPlatformInsets.getStableInsetBottom());
+            }
+            return mStableInsets;
+        }
+    }
+
+    @RequiresApi(28)
+    private static class Impl28 extends Impl21 {
+        Impl28(@NonNull WindowInsetsCompat host, @NonNull WindowInsets insets) {
+            super(host, insets);
+        }
+
+        Impl28(@NonNull WindowInsetsCompat host, @NonNull Impl28 other) {
+            super(host, other);
+        }
+
+        @Nullable
+        @Override
+        DisplayCutoutCompat getDisplayCutout() {
+            return DisplayCutoutCompat.wrap(mPlatformInsets.getDisplayCutout());
+        }
+
+        @NonNull
+        @Override
+        WindowInsetsCompat consumeDisplayCutout() {
+            return toWindowInsetsCompat(mPlatformInsets.consumeDisplayCutout());
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Impl28)) return false;
+            Impl28 otherImpl28 = (Impl28) o;
+            // On API 28+ we can rely on WindowInsets.equals()
+            return Objects.equals(mPlatformInsets, otherImpl28.mPlatformInsets);
+        }
+
+        @Override
+        public int hashCode() {
+            return mPlatformInsets.hashCode();
+        }
+    }
+
+    @RequiresApi(29)
+    private static class Impl29 extends Impl28 {
+        // Used to cache the wrapped values
+        private Insets mSystemGestureInsets = null;
+        private Insets mMandatorySystemGestureInsets = null;
+        private Insets mTappableElementInsets = null;
+
+        Impl29(@NonNull WindowInsetsCompat host, @NonNull WindowInsets insets) {
+            super(host, insets);
+        }
+
+        Impl29(@NonNull WindowInsetsCompat host, @NonNull Impl29 other) {
+            super(host, other);
+        }
+
+        @NonNull
+        @Override
+        Insets getSystemGestureInsets() {
+            if (mSystemGestureInsets == null) {
+                mSystemGestureInsets = toCompatInsets(mPlatformInsets.getSystemGestureInsets());
+            }
+            return mSystemGestureInsets;
+        }
+
+        @NonNull
+        @Override
+        Insets getMandatorySystemGestureInsets() {
+            if (mMandatorySystemGestureInsets == null) {
+                mMandatorySystemGestureInsets =
+                        toCompatInsets(mPlatformInsets.getMandatorySystemGestureInsets());
+            }
+            return mMandatorySystemGestureInsets;
+        }
+
+        @NonNull
+        @Override
+        Insets getTappableElementInsets() {
+            if (mTappableElementInsets == null) {
+                mTappableElementInsets = toCompatInsets(mPlatformInsets.getTappableElementInsets());
+            }
+            return mTappableElementInsets;
+        }
+
+        @NonNull
+        @Override
+        WindowInsetsCompat inset(int left, int top, int right, int bottom) {
+            return toWindowInsetsCompat(mPlatformInsets.inset(left, top, right, bottom));
+        }
+    }
+
+    static Insets insetInsets(Insets insets, int left, int top, int right, int bottom) {
+        int newLeft = Math.max(0, insets.left - left);
+        int newTop = Math.max(0, insets.top - top);
+        int newRight = Math.max(0, insets.right - right);
+        int newBottom = Math.max(0, insets.bottom - bottom);
+        if (newLeft == left && newTop == top && newRight == right && newBottom == bottom) {
+            return insets;
+        }
+        return Insets.of(newLeft, newTop, newRight, newBottom);
     }
 
     /**
@@ -770,30 +998,30 @@ public class WindowInsetsCompat {
     }
 
     private static class BuilderImpl {
-        private WindowInsetsCompat mInsets;
+        private final WindowInsetsCompat mInsets;
 
         BuilderImpl() {
-            mInsets = new WindowInsetsCompat(null);
+            this(new WindowInsetsCompat((WindowInsetsCompat) null));
         }
 
         BuilderImpl(@NonNull WindowInsetsCompat insets) {
             mInsets = insets;
         }
 
-        public void setSystemWindowInsets(@NonNull Insets insets) {}
+        void setSystemWindowInsets(@NonNull Insets insets) {}
 
-        public void setSystemGestureInsets(@NonNull Insets insets) {}
+        void setSystemGestureInsets(@NonNull Insets insets) {}
 
-        public void setMandatorySystemGestureInsets(@NonNull Insets insets) {}
+        void setMandatorySystemGestureInsets(@NonNull Insets insets) {}
 
-        public void setTappableElementInsets(@NonNull Insets insets) {}
+        void setTappableElementInsets(@NonNull Insets insets) {}
 
-        public void setStableInsets(@NonNull Insets insets) {}
+        void setStableInsets(@NonNull Insets insets) {}
 
-        public void setDisplayCutout(@Nullable DisplayCutoutCompat displayCutout) {}
+        void setDisplayCutout(@Nullable DisplayCutoutCompat displayCutout) {}
 
         @NonNull
-        public WindowInsetsCompat build() {
+        WindowInsetsCompat build() {
             return mInsets;
         }
     }
@@ -817,7 +1045,7 @@ public class WindowInsetsCompat {
         }
 
         @Override
-        public void setSystemWindowInsets(@NonNull Insets insets) {
+        void setSystemWindowInsets(@NonNull Insets insets) {
             if (mInsets != null) {
                 mInsets = mInsets.replaceSystemWindowInsets(
                         insets.left, insets.top, insets.right, insets.bottom);
@@ -826,7 +1054,7 @@ public class WindowInsetsCompat {
 
         @Override
         @NonNull
-        public WindowInsetsCompat build() {
+        WindowInsetsCompat build() {
             return WindowInsetsCompat.toWindowInsetsCompat(mInsets);
         }
 
@@ -882,49 +1110,52 @@ public class WindowInsetsCompat {
 
     @RequiresApi(api = 29)
     private static class BuilderImpl29 extends BuilderImpl {
-        private final WindowInsets.Builder mPlatBuilder;
+        final WindowInsets.Builder mPlatBuilder;
 
         BuilderImpl29() {
             mPlatBuilder = new WindowInsets.Builder();
         }
 
         BuilderImpl29(@NonNull WindowInsetsCompat insets) {
-            mPlatBuilder = new WindowInsets.Builder(insets.toWindowInsets());
+            final WindowInsets platInsets = insets.toWindowInsets();
+            mPlatBuilder = platInsets != null
+                    ? new WindowInsets.Builder(platInsets)
+                    : new WindowInsets.Builder();
         }
 
         @Override
-        public void setSystemWindowInsets(@NonNull Insets insets) {
+        void setSystemWindowInsets(@NonNull Insets insets) {
             mPlatBuilder.setSystemWindowInsets(insets.toPlatformInsets());
         }
 
         @Override
-        public void setSystemGestureInsets(@NonNull Insets insets) {
+        void setSystemGestureInsets(@NonNull Insets insets) {
             mPlatBuilder.setSystemGestureInsets(insets.toPlatformInsets());
         }
 
         @Override
-        public void setMandatorySystemGestureInsets(@NonNull Insets insets) {
+        void setMandatorySystemGestureInsets(@NonNull Insets insets) {
             mPlatBuilder.setMandatorySystemGestureInsets(insets.toPlatformInsets());
         }
 
         @Override
-        public void setTappableElementInsets(@NonNull Insets insets) {
+        void setTappableElementInsets(@NonNull Insets insets) {
             mPlatBuilder.setTappableElementInsets(insets.toPlatformInsets());
         }
 
         @Override
-        public void setStableInsets(@NonNull Insets insets) {
+        void setStableInsets(@NonNull Insets insets) {
             mPlatBuilder.setStableInsets(insets.toPlatformInsets());
         }
 
         @Override
-        public void setDisplayCutout(@Nullable DisplayCutoutCompat displayCutout) {
+        void setDisplayCutout(@Nullable DisplayCutoutCompat displayCutout) {
             mPlatBuilder.setDisplayCutout(displayCutout != null ? displayCutout.unwrap() : null);
         }
 
         @Override
         @NonNull
-        public WindowInsetsCompat build() {
+        WindowInsetsCompat build() {
             return WindowInsetsCompat.toWindowInsetsCompat(mPlatBuilder.build());
         }
     }

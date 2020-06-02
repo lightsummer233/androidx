@@ -17,21 +17,22 @@
 package androidx.camera.testing.fakes;
 
 import static androidx.camera.core.ImageCapture.FLASH_MODE_OFF;
+import static androidx.camera.testing.fakes.FakeCameraDeviceSurfaceManager.MAX_OUTPUT_SIZE;
 
 import android.graphics.Rect;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.camera.core.CameraCaptureCallback;
-import androidx.camera.core.CameraCaptureFailure;
-import androidx.camera.core.CameraCaptureResult;
-import androidx.camera.core.CaptureConfig;
 import androidx.camera.core.FocusMeteringAction;
 import androidx.camera.core.FocusMeteringResult;
 import androidx.camera.core.ImageCapture;
-import androidx.camera.core.SessionConfig;
+import androidx.camera.core.impl.CameraCaptureCallback;
+import androidx.camera.core.impl.CameraCaptureFailure;
+import androidx.camera.core.impl.CameraCaptureResult;
 import androidx.camera.core.impl.CameraControlInternal;
+import androidx.camera.core.impl.CaptureConfig;
+import androidx.camera.core.impl.SessionConfig;
 import androidx.camera.core.impl.utils.futures.Futures;
 
 import com.google.common.util.concurrent.ListenableFuture;
@@ -117,13 +118,17 @@ public final class FakeCameraControl implements CameraControlInternal {
     }
 
     @Override
-    public void triggerAf() {
+    @NonNull
+    public ListenableFuture<CameraCaptureResult> triggerAf() {
         Log.d(TAG, "triggerAf()");
+        return Futures.immediateFuture(CameraCaptureResult.EmptyCameraCaptureResult.create());
     }
 
     @Override
-    public void triggerAePrecapture() {
+    @NonNull
+    public ListenableFuture<CameraCaptureResult> triggerAePrecapture() {
         Log.d(TAG, "triggerAePrecapture()");
+        return Futures.immediateFuture(CameraCaptureResult.EmptyCameraCaptureResult.create());
     }
 
     @Override
@@ -140,6 +145,12 @@ public final class FakeCameraControl implements CameraControlInternal {
         if (mOnNewCaptureRequestListener != null) {
             mOnNewCaptureRequestListener.onNewCaptureRequests(captureConfigs);
         }
+    }
+
+    @NonNull
+    @Override
+    public Rect getSensorRect() {
+        return new Rect(0, 0, MAX_OUTPUT_SIZE.getWidth(), MAX_OUTPUT_SIZE.getHeight());
     }
 
     private void updateSessionConfig() {

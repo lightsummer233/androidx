@@ -101,8 +101,8 @@ public final class ExtensionsErrorListenerTest {
         assumeTrue(CameraUtil.deviceHasCamera());
 
         Context context = ApplicationProvider.getApplicationContext();
-        CameraXConfig cameraXConfig = Camera2Config.defaultConfig(context);
-        CameraX.initialize(context, cameraXConfig);
+        CameraXConfig cameraXConfig = Camera2Config.defaultConfig();
+        CameraX.initialize(context, cameraXConfig).get();
 
         assumeTrue(CameraUtil.hasCameraWithLensFacing(mLensFacing));
         assumeTrue(ExtensionsTestUtil.initExtensions());

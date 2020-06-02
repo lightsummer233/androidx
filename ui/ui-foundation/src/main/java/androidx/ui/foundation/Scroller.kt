@@ -16,113 +16,196 @@
 
 package androidx.ui.foundation
 
+import androidx.animation.AnimationClockObservable
 import androidx.animation.AnimationEndReason
-import androidx.animation.ExponentialDecay
 import androidx.compose.Composable
-import androidx.compose.Model
+import androidx.compose.Stable
+import androidx.compose.StructurallyEqual
+import androidx.compose.getValue
+import androidx.compose.mutableStateOf
 import androidx.compose.remember
-import androidx.ui.core.Alignment
-import androidx.ui.core.Clip
+import androidx.compose.setValue
+import androidx.ui.core.AnimationClockAmbient
 import androidx.ui.core.Constraints
-import androidx.ui.core.IntPx
 import androidx.ui.core.Layout
 import androidx.ui.core.Modifier
-import androidx.ui.core.Px
-import androidx.ui.core.RepaintBoundary
-import androidx.ui.core.gesture.PressGestureDetector
-import androidx.ui.core.ipx
-import androidx.ui.core.min
-import androidx.ui.core.px
-import androidx.ui.core.round
-import androidx.ui.core.toPx
-import androidx.ui.foundation.animation.AnimatedValueHolder
+import androidx.ui.core.clipToBounds
+import androidx.ui.foundation.TextFieldValue.Companion.Saver
 import androidx.ui.foundation.animation.FlingConfig
 import androidx.ui.foundation.gestures.DragDirection
-import androidx.ui.foundation.gestures.Draggable
-import androidx.ui.foundation.shape.RectangleShape
+import androidx.ui.foundation.gestures.ScrollableState
+import androidx.ui.foundation.gestures.scrollable
+import androidx.ui.layout.Column
+import androidx.ui.layout.ColumnScope
 import androidx.ui.layout.Constraints
-import androidx.ui.layout.Container
+import androidx.ui.layout.Row
+import androidx.ui.layout.RowScope
+import androidx.ui.savedinstancestate.Saver
+import androidx.ui.savedinstancestate.rememberSavedInstanceState
 import androidx.ui.semantics.ScrollTo
 import androidx.ui.semantics.Semantics
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.ipx
+import androidx.ui.unit.min
+import androidx.ui.unit.toPx
+import kotlin.math.roundToInt
+
+/**
+ * Create and [remember] the state for a [VerticalScroller] or [HorizontalScroller] based on the
+ * currently appropriate scroll configuration to allow changing scroll position or observing
+ * scroll behavior.
+ *
+ * @param initial initial scroller position to start with
+ * @param isReversed whether position will be reversed, e.g. 0 will mean bottom for
+ * [VerticalScroller] and end for [HorizontalScroller]
+ */
+@Composable
+fun ScrollerPosition(
+    initial: Float = 0f,
+    isReversed: Boolean = false
+): ScrollerPosition {
+    val clock = AnimationClockAmbient.current
+    val config = FlingConfig()
+    return rememberSavedInstanceState(
+        clock, config,
+        saver = ScrollerPosition.Saver(config, isReversed, clock)
+    ) {
+        ScrollerPosition(
+            flingConfig = config,
+            initial = initial,
+            animationClock = clock,
+            isReversed = isReversed
+        )
+    }
+}
 
 /**
  * This is the state of a [VerticalScroller] and [HorizontalScroller] that
  * allows the developer to change the scroll position by calling methods on this object.
+ *
+ * @param flingConfig configuration that specifies fling logic when scrolling ends with velocity
+ * @param initial initial scroller position in pixels to start with
+ * @param isReversed whether position will be reversed, e.g. 0 will mean bottom for
+ * [VerticalScroller] and end for [HorizontalScroller]
+ * @param animationClock clock observable to run animation on. Consider querying
+ * [AnimationClockAmbient] to get current composition value
  */
-@Model
-class ScrollerPosition(initial: Float = 0f) {
+@Stable
+class ScrollerPosition(
+    /** Configuration that specifies fling logic when scrolling ends with velocity. */
+    flingConfig: FlingConfig,
+    initial: Float = 0f,
+    internal val isReversed: Boolean = false,
+    animationClock: AnimationClockObservable
+) {
 
-    internal val holder = AnimatedValueHolder(-initial)
+    private fun directionalValue(value: Float) = if (isReversed) value else -value
+
+    private val consumeDelta: (Float) -> Float = {
+        val reverseDelta = directionalValue(it)
+        val newValue = value + reverseDelta
+        val max = maxPosition
+        val min = 0f
+        val consumed = when {
+            newValue > max -> max - value
+            newValue < min -> min - value
+            else -> reverseDelta
+        }
+        value += consumed
+        directionalValue(consumed)
+    }
+
+    internal val scrollableState =
+        ScrollableState(consumeDelta, flingConfig, animationClock)
 
     /**
-     * maxPosition this scroller that consume this ScrollerPosition can reach, or [Px.Infinity]
-     * if still unknown
+     * current scroller position value in pixels
      */
-    var maxPosition: Px = Px.Infinity
-        internal set
+    var value by mutableStateOf(initial, StructurallyEqual)
+        private set
 
     /**
-     * current position for scroller
+     * whether this [ScrollerPosition] is currently animating/flinging
      */
-    val value: Px
-        get() = -holder.value.px
+    val isAnimating
+        get() = scrollableState.isAnimating
 
     /**
-     * Fling configuration that specifies fling logic when scrolling ends with velocity.
-     *
-     * See [FlingConfig] for more info.
+     * maxPosition this scroller that consume this ScrollerPosition can reach in pixels, or
+     * [Float.POSITIVE_INFINITY] if still unknown
      */
-    var flingConfig = FlingConfig(
-        decayAnimation = ExponentialDecay(
-            frictionMultiplier = ScrollerDefaultFriction,
-            absVelocityThreshold = ScrollerVelocityThreshold
-        )
-    )
+    var maxPosition by mutableStateOf(Float.POSITIVE_INFINITY, StructurallyEqual)
+        private set
 
     /**
      * Smooth scroll to position in pixels
      *
-     * @param value target value to smooth scroll to
+     * @param value target value in pixels to smooth scroll to, value will be coerced to
+     * 0..maxPosition
      */
     // TODO (malkov/tianliu) : think about allowing to scroll with custom animation timings/curves
     fun smoothScrollTo(
-        value: Px,
+        value: Float,
         onEnd: (endReason: AnimationEndReason, finishValue: Float) -> Unit = { _, _ -> }
     ) {
-        holder.animatedFloat.animateTo(-value.value, onEnd)
+        smoothScrollBy(value - this.value, onEnd)
     }
 
     /**
      * Smooth scroll by some amount of pixels
      *
-     * @param value delta to scroll by
+     * @param value delta in pixels to scroll by, total value will be coerced to 0..maxPosition
      */
     fun smoothScrollBy(
-        value: Px,
+        value: Float,
         onEnd: (endReason: AnimationEndReason, finishValue: Float) -> Unit = { _, _ -> }
     ) {
-        smoothScrollTo(this.value + value, onEnd)
+        scrollableState.smoothScrollBy(directionalValue(value), onEnd)
     }
 
     /**
      * Instantly jump to position in pixels
      *
-     * @param value target value to jump to
+     * @param value target value in pixels to jump to, value will be coerced to 0..maxPosition
      */
-    fun scrollTo(value: Px) {
-        holder.animatedFloat.snapTo(-value.value)
+    fun scrollTo(value: Float) {
+        this.value = value.coerceIn(0f, maxPosition)
     }
 
     /**
      * Instantly jump by some amount of pixels
      *
-     * @param value delta to jump by
+     * @param value delta in pixels to jump by, total value will be coerced to 0..maxPosition
      */
-    fun scrollBy(value: Px) {
+    fun scrollBy(value: Float) {
         scrollTo(this.value + value)
+    }
+
+    internal fun updateMaxPosition(newMax: Float) {
+        maxPosition = newMax
+        if (value > newMax) {
+            value = newMax
+        }
+    }
+
+    companion object {
+        /**
+         * The default [Saver] implementation for [ScrollerPosition].
+         */
+        @Composable
+        fun Saver(
+            flingConfig: FlingConfig,
+            isReversed: Boolean,
+            animationClock: AnimationClockObservable
+        ): Saver<ScrollerPosition, *> = Saver<ScrollerPosition, Float>(
+            save = { it.value },
+            restore = { ScrollerPosition(flingConfig, it, isReversed, animationClock) }
+        )
     }
 }
 
+// TODO(malkov): Test behavior during animation more extensively (including pressing on the scroller
+//  during an animation when b/144878730 is fixed.
 /**
  * A container that composes all of its contents and lays it out, fitting the width of the child.
  * If the child's height is less than the [Constraints.maxHeight], the child's height is used,
@@ -139,12 +222,17 @@ class ScrollerPosition(initial: Float = 0f) {
  */
 @Composable
 fun VerticalScroller(
-    scrollerPosition: ScrollerPosition = remember { ScrollerPosition() },
-    modifier: Modifier = Modifier.None,
+    scrollerPosition: ScrollerPosition = ScrollerPosition(),
+    modifier: Modifier = Modifier,
     isScrollable: Boolean = true,
-    child: @Composable() () -> Unit
+    children: @Composable ColumnScope.() -> Unit
 ) {
-    Scroller(scrollerPosition, modifier, true, isScrollable, child)
+    Scroller(scrollerPosition, modifier, true, isScrollable) {
+        Column(
+            modifier = Modifier.clipToBounds(),
+            children = children
+        )
+    }
 }
 
 /**
@@ -169,12 +257,17 @@ fun VerticalScroller(
  */
 @Composable
 fun HorizontalScroller(
-    scrollerPosition: ScrollerPosition = remember { ScrollerPosition() },
-    modifier: Modifier = Modifier.None,
+    scrollerPosition: ScrollerPosition = ScrollerPosition(),
+    modifier: Modifier = Modifier,
     isScrollable: Boolean = true,
-    child: @Composable() () -> Unit
+    children: @Composable RowScope.() -> Unit
 ) {
-    Scroller(scrollerPosition, modifier, false, isScrollable, child)
+    Scroller(scrollerPosition, modifier, false, isScrollable) {
+        Row(
+            modifier = Modifier.clipToBounds(),
+            children = children
+        )
+    }
 }
 
 @Composable
@@ -183,45 +276,33 @@ private fun Scroller(
     modifier: Modifier,
     isVertical: Boolean,
     isScrollable: Boolean,
-    child: @Composable() () -> Unit
+    child: @Composable () -> Unit
 ) {
     val direction =
         if (isVertical) DragDirection.Vertical else DragDirection.Horizontal
-    Semantics(properties = {
+    Semantics(container = true, properties = {
         if (isScrollable) {
+            // when b/156389287 is fixed, this should be proper scrollTo with reverse handling
             ScrollTo(action = { x, y ->
                 if (isVertical) {
                     scrollerPosition.scrollBy(y)
                 } else {
                     scrollerPosition.scrollBy(x)
                 }
+                return@ScrollTo true
             })
         }
     }) {
-        PressGestureDetector(onPress = { scrollerPosition.scrollTo(scrollerPosition.value) }) {
-            Draggable(
-                dragValue = scrollerPosition.holder,
-                onDragValueChangeRequested = {
-                    scrollerPosition.holder.animatedFloat.snapTo(it)
-                },
-                onDragStopped = {
-                    scrollerPosition.holder.fling(scrollerPosition.flingConfig, it)
-                },
+        ScrollerLayout(
+            scrollerPosition = scrollerPosition,
+            modifier = modifier.scrollable(
+                scrollableState = scrollerPosition.scrollableState,
                 dragDirection = direction,
                 enabled = isScrollable
-            ) {
-                ScrollerLayout(
-                    scrollerPosition = scrollerPosition,
-                    onMaxPositionChanged = {
-                        scrollerPosition.holder.setBounds(-it.value, 0f)
-                        scrollerPosition.maxPosition = it
-                    },
-                    modifier = modifier,
-                    isVertical = isVertical,
-                    child = child
-                )
-            }
-        }
+            ),
+            isVertical = isVertical,
+            child = child
+        )
     }
 }
 
@@ -229,54 +310,33 @@ private fun Scroller(
 private fun ScrollerLayout(
     scrollerPosition: ScrollerPosition,
     modifier: Modifier,
-    onMaxPositionChanged: (Px) -> Unit,
     isVertical: Boolean,
-    child: @Composable() () -> Unit
+    child: @Composable () -> Unit
 ) {
     Layout(
-        modifier = modifier,
-        children = {
-            Clip(RectangleShape) {
-                Container(alignment = Alignment.TopLeft) {
-                    RepaintBoundary(children = child)
-                }
-            }
-        },
-        measureBlock = { measurables, constraints ->
-            if (measurables.size > 1) {
-                throw IllegalStateException("Only one child is allowed in a VerticalScroller")
-            }
+        modifier = modifier.clipToBounds(),
+        children = child,
+        measureBlock = { measurables, constraints, _ ->
             val childConstraints = constraints.copy(
                 maxHeight = if (isVertical) IntPx.Infinity else constraints.maxHeight,
                 maxWidth = if (isVertical) constraints.maxWidth else IntPx.Infinity
             )
-            val childMeasurable = measurables.firstOrNull()
-            val placeable = childMeasurable?.measure(childConstraints)
-            val width: IntPx
-            val height: IntPx
-            if (placeable == null) {
-                width = constraints.minWidth
-                height = constraints.minHeight
-            } else {
-                width = min(placeable.width, constraints.maxWidth)
-                height = min(placeable.height, constraints.maxHeight)
-            }
+            require(measurables.size == 1)
+            val placeable = measurables.first().measure(childConstraints)
+            val width = min(placeable.width, constraints.maxWidth)
+            val height = min(placeable.height, constraints.maxHeight)
+            val scrollHeight = placeable.height.toPx() - height.toPx()
+            val scrollWidth = placeable.width.toPx() - width.toPx()
+            val side = if (isVertical) scrollHeight else scrollWidth
             layout(width, height) {
-                val childHeight = placeable?.height?.toPx() ?: 0.px
-                val childWidth = placeable?.width?.toPx() ?: 0.px
-                val scrollHeight = childHeight - height.toPx()
-                val scrollWidth = childWidth - width.toPx()
-                val side = if (isVertical) scrollHeight else scrollWidth
-                if (side != scrollerPosition.maxPosition) {
-                    onMaxPositionChanged(side)
-                }
-                val xOffset = if (isVertical) 0.ipx else -scrollerPosition.value.round()
-                val yOffset = if (isVertical) -scrollerPosition.value.round() else 0.ipx
-                placeable?.place(xOffset, yOffset)
+                scrollerPosition.updateMaxPosition(side.value)
+                val scroll = scrollerPosition.value.coerceIn(0f, side.value)
+                val absScroll =
+                    if (scrollerPosition.isReversed) scroll - side.value else -scroll
+                val xOffset = if (isVertical) 0 else absScroll.roundToInt()
+                val yOffset = if (isVertical) absScroll.roundToInt() else 0
+                placeable.place(xOffset.ipx, yOffset.ipx)
             }
         }
     )
 }
-
-private val ScrollerDefaultFriction = 0.35f
-private val ScrollerVelocityThreshold = 1000f

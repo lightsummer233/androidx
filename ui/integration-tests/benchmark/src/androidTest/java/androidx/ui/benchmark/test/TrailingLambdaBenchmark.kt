@@ -18,16 +18,18 @@ package androidx.ui.benchmark.test
 
 import androidx.compose.Composable
 import androidx.compose.MutableState
-import androidx.test.filters.LargeTest
 import androidx.compose.state
+import androidx.test.filters.LargeTest
 import androidx.ui.benchmark.ComposeBenchmarkRule
 import androidx.ui.benchmark.benchmarkFirstCompose
 import androidx.ui.benchmark.toggleStateBenchmarkRecompose
-import androidx.ui.core.dp
+import androidx.ui.core.Modifier
+import androidx.ui.foundation.Box
+import androidx.ui.integration.test.ToggleableTestCase
 import androidx.ui.layout.Column
-import androidx.ui.layout.Container
+import androidx.ui.layout.preferredWidth
 import androidx.ui.test.ComposeTestCase
-import androidx.ui.test.ToggleableTestCase
+import androidx.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,7 +73,7 @@ private sealed class TrailingLambdaTestCase() : ComposeTestCase,
         numberState = number
 
         val content = @Composable {
-            Container(width = 10.dp, height = 10.dp) {}
+            Box(Modifier.preferredWidth(10.dp))
         }
 
         Column {
@@ -88,12 +90,12 @@ private sealed class TrailingLambdaTestCase() : ComposeTestCase,
     }
 
     @Composable
-    abstract fun emitContent(number: Int, content: @Composable() () -> Unit)
+    abstract fun emitContent(number: Int, content: @Composable () -> Unit)
 }
 
 private class WithTrailingLambdas : TrailingLambdaTestCase() {
     @Composable
-    override fun emitContent(number: Int, content: @Composable() () -> Unit) {
+    override fun emitContent(number: Int, content: @Composable () -> Unit) {
         EmptyComposable(number = number) {
             content()
         }
@@ -102,11 +104,12 @@ private class WithTrailingLambdas : TrailingLambdaTestCase() {
 
 private class WithoutTrailingLambdas : TrailingLambdaTestCase() {
     @Composable
-    override fun emitContent(number: Int, content: @Composable() () -> Unit) {
+    override fun emitContent(number: Int, content: @Composable () -> Unit) {
         EmptyComposable(number = number, children = content)
     }
 }
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
-private fun EmptyComposable(number: Int, children: @Composable() () -> Unit) {}
+private fun EmptyComposable(number: Int, children: @Composable () -> Unit) {
+}

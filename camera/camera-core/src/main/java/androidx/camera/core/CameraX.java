@@ -18,7 +18,11 @@ package androidx.camera.core;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.res.Resources;
+import android.graphics.Rect;
 import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
 import android.util.Log;
 import android.util.Size;
 
@@ -28,25 +32,39 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
+import androidx.camera.core.impl.CameraDeviceSurfaceManager;
+import androidx.camera.core.impl.CameraFactory;
+import androidx.camera.core.impl.CameraFilter;
+import androidx.camera.core.impl.CameraInfoInternal;
+import androidx.camera.core.impl.CameraInternal;
+import androidx.camera.core.impl.CameraRepository;
+import androidx.camera.core.impl.CameraThreadConfig;
+import androidx.camera.core.impl.SurfaceConfig;
+import androidx.camera.core.impl.UseCaseConfig;
+import androidx.camera.core.impl.UseCaseConfigFactory;
+import androidx.camera.core.impl.UseCaseMediator;
 import androidx.camera.core.impl.utils.Threads;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
 import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.FutureChain;
 import androidx.camera.core.impl.utils.futures.Futures;
+import androidx.camera.core.internal.UseCaseOccupancy;
+import androidx.camera.core.internal.ViewPorts;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
+import androidx.core.os.HandlerCompat;
 import androidx.core.util.Preconditions;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -156,25 +174,53 @@ public final class CameraX {
 
     final CameraRepository mCameraRepository = new CameraRepository();
     private final Object mInitializeLock = new Object();
-    private final UseCaseGroupRepository mUseCaseGroupRepository = new UseCaseGroupRepository();
+    private final UseCaseMediatorRepository
+            mUseCaseMediatorRepository = new UseCaseMediatorRepository();
     private final Executor mCameraExecutor;
+    private final Handler mSchedulerHandler;
+    @Nullable
+    private final HandlerThread mSchedulerThread;
     private CameraFactory mCameraFactory;
     private CameraDeviceSurfaceManager mSurfaceManager;
     private UseCaseConfigFactory mDefaultConfigFactory;
-    private Context mContext;
+    private Application mContext;
     @GuardedBy("mInitializeLock")
     private InternalInitState mInitState = InternalInitState.UNINITIALIZED;
     @GuardedBy("mInitializeLock")
     private ListenableFuture<Void> mShutdownInternalFuture = Futures.immediateFuture(null);
 
     /** Prevents construction. */
-    CameraX(@NonNull Executor executor) {
-        Preconditions.checkNotNull(executor);
-        mCameraExecutor = executor;
+    CameraX(@Nullable Executor executor, @Nullable Handler schedulerHandler) {
+        mCameraExecutor = executor == null ? new CameraExecutor() : executor;
+        if (schedulerHandler == null) {
+            mSchedulerThread = new HandlerThread(CameraXThreads.TAG + "scheduler",
+                    Process.THREAD_PRIORITY_BACKGROUND);
+            mSchedulerThread.start();
+            mSchedulerHandler = HandlerCompat.createAsync(mSchedulerThread.getLooper());
+        } else {
+            mSchedulerThread = null;
+            mSchedulerHandler = schedulerHandler;
+        }
     }
 
     /**
      * Binds the collection of {@link UseCase} to a {@link LifecycleOwner}.
+     *
+     * @hide
+     * @see #bindToLifecycle(LifecycleOwner, CameraSelector, ViewPort, UseCase...)
+     */
+    @RestrictTo(Scope.LIBRARY_GROUP)
+    @SuppressWarnings({"lambdaLast", "unused"})
+    @NonNull
+    public static Camera bindToLifecycle(
+            @NonNull LifecycleOwner lifecycleOwner,
+            @NonNull CameraSelector cameraSelector,
+            @NonNull UseCase... useCases) {
+        return bindToLifecycle(lifecycleOwner, cameraSelector, null, useCases);
+    }
+
+    /**
+     * Binds {@link ViewPort} and a collection of {@link UseCase} to a {@link LifecycleOwner}.
      *
      * <p>The state of the lifecycle will determine when the cameras are open, started, stopped
      * and closed.  When started, the use cases receive camera data.
@@ -208,6 +254,12 @@ public final class CameraX {
      * cameras, but the same lifecycle, only one of the cameras will operate at a time. The
      * non-operating camera will not become active until it is the only camera with use cases bound.
      *
+     * <p>The {@link Camera} returned is determined by the given camera selector, plus other
+     * internal requirements, possibly from use case configurations. The camera returned from
+     * bindToLifecycle may differ from the camera determined solely by a camera selector. If the
+     * camera selector can't resolve a camera under the requirements, an IllegalArgumentException
+     * will be thrown.
+     *
      * <p>Only {@link UseCase} bound to latest active {@link Lifecycle} can keep alive.
      * {@link UseCase} bound to other {@link Lifecycle} will be stopped.
      *
@@ -215,8 +267,10 @@ public final class CameraX {
      *                       cases.
      * @param cameraSelector The camera selector which determines the camera to use for set of
      *                       use cases.
+     * @param viewPort       The viewPort which represents the visible camera sensor rect.
      * @param useCases       The use cases to bind to a lifecycle.
-     * @return The {@link Camera} instance which is determined by the camera selector.
+     * @return The {@link Camera} instance which is determined by the camera selector and
+     * internal requirements.
      * @throws IllegalStateException    If the use case has already been bound to another lifecycle
      *                                  or method is not called on main thread.
      * @throws IllegalArgumentException If the provided camera selector is unable to resolve a
@@ -224,23 +278,28 @@ public final class CameraX {
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    @SuppressWarnings("lambdaLast")
+    @SuppressWarnings({"lambdaLast", "unused"})
     @NonNull
-    public static Camera bindToLifecycle(@NonNull LifecycleOwner lifecycleOwner,
-            @NonNull CameraSelector cameraSelector, @NonNull UseCase... useCases) {
+    public static Camera bindToLifecycle(
+            @NonNull LifecycleOwner lifecycleOwner,
+            @NonNull CameraSelector cameraSelector,
+            @Nullable ViewPort viewPort,
+            @NonNull UseCase... useCases) {
         Threads.checkMainThread();
         CameraX cameraX = checkInitialized();
+        // TODO(b/153096869): override UseCase's target rotation.
 
-        UseCaseGroupLifecycleController useCaseGroupLifecycleController =
-                cameraX.getOrCreateUseCaseGroup(lifecycleOwner);
-        UseCaseGroup useCaseGroupToBind = useCaseGroupLifecycleController.getUseCaseGroup();
+        UseCaseMediatorLifecycleController useCaseMediatorLifecycleController =
+                cameraX.getOrCreateUseCaseMediator(lifecycleOwner);
+        UseCaseMediator useCaseMediatorToBind =
+                useCaseMediatorLifecycleController.getUseCaseMediator();
 
-        Collection<UseCaseGroupLifecycleController> controllers =
-                cameraX.mUseCaseGroupRepository.getUseCaseGroups();
+        Collection<UseCaseMediatorLifecycleController> controllers =
+                cameraX.mUseCaseMediatorRepository.getUseCaseMediators();
         for (UseCase useCase : useCases) {
-            for (UseCaseGroupLifecycleController controller : controllers) {
-                UseCaseGroup useCaseGroup = controller.getUseCaseGroup();
-                if (useCaseGroup.contains(useCase) && useCaseGroup != useCaseGroupToBind) {
+            for (UseCaseMediatorLifecycleController controller : controllers) {
+                UseCaseMediator useCaseMediator = controller.getUseCaseMediator();
+                if (useCaseMediator.contains(useCase) && useCaseMediator != useCaseMediatorToBind) {
                     throw new IllegalStateException(
                             String.format(
                                     "Use case %s already bound to a different lifecycle.",
@@ -249,40 +308,76 @@ public final class CameraX {
             }
         }
 
-        // TODO(b/142840814): Camera should be selected here and bound to the use case.
-        //  Should not need to use CameraDeviceConfig anymore.
         CameraSelector.Builder selectorBuilder =
                 CameraSelector.Builder.fromSelector(cameraSelector);
-        // Copy existing filters from use cases into the new selector
+        // Append the camera filter required internally if there's any.
         for (UseCase useCase : useCases) {
-            CameraIdFilter filter =
-                    ((CameraDeviceConfig) useCase.getUseCaseConfig()).getCameraIdFilter(null);
-            if (filter != null) {
-                selectorBuilder.appendFilter(filter);
+            CameraSelector selector = useCase.getUseCaseConfig().getCameraSelector(null);
+            if (selector != null) {
+                for (CameraFilter filter : selector.getCameraFilterSet()) {
+                    selectorBuilder.appendFilter(filter);
+                }
             }
         }
 
-        String newCameraId = CameraX.getCameraWithCameraSelector(selectorBuilder.build());
-
-        // Try to get the camera before bind to the use case, and throw the IllegalArgumentException
+        // Try to get the camera before binding to the use case, and throw IllegalArgumentException
         // if the camera not found.
-        CameraInternal camera = cameraX.getCameraRepository().getCamera(newCameraId);
+        CameraInternal camera = CameraX.getCameraWithCameraSelector(selectorBuilder.build());
 
-        for (UseCase useCase : useCases) {
-            // Sets bound camera to use case.
-            useCase.onBind(camera);
+        if (useCases.length == 0) {
+            return camera;
         }
 
-        calculateSuggestedResolutions(lifecycleOwner, newCameraId, useCases);
+        List<UseCase> originalUseCases = new ArrayList<>();
 
-        for (UseCase useCase : useCases) {
-            useCaseGroupToBind.addUseCase(useCase);
-            for (String cameraId : useCase.getAttachedCameraIds()) {
-                attach(cameraId, useCase);
+        // Collect original use cases attached to the camera
+        for (UseCase useCase : useCaseMediatorToBind.getUseCases()) {
+            CameraInternal attachedCamera = useCase.getCamera();
+            if (attachedCamera != null) {
+                if (camera.equals(attachedCamera)) {
+                    originalUseCases.add(useCase);
+                }
             }
         }
 
-        useCaseGroupLifecycleController.notifyState();
+        // Only do resolution calculation if UseCases were attached
+        if (!UseCaseOccupancy.checkUseCaseLimitNotExceeded(originalUseCases,
+                Arrays.asList(useCases))) {
+            throw new IllegalArgumentException("Attempting to bind too many ImageCapture or "
+                    + "VideoCapture instances");
+        }
+
+        Map<UseCase, Size> suggestedResolutionsMap = calculateSuggestedResolutions(
+                camera.getCameraInfoInternal(),
+                originalUseCases,
+                Arrays.asList(useCases));
+
+        if (viewPort != null) {
+            // Calculate crop rect if view port is provided.
+            Map<UseCase, Rect> cropRectMap = ViewPorts.calculateViewPortRects(
+                    camera.getCameraControlInternal().getSensorRect(),
+                    viewPort.getAspectRatio(),
+                    camera.getCameraInfoInternal().getSensorRotationDegrees(
+                            viewPort.getRotation()),
+                    viewPort.getScaleType(),
+                    viewPort.getLayoutDirection(),
+                    suggestedResolutionsMap);
+            for (UseCase useCase : useCases) {
+                useCase.setViewPortCropRect(cropRectMap.get(useCase));
+            }
+        }
+
+        // At this point the binding will succeed since all the calculations are done
+        // Do all binding related work
+        for (UseCase useCase : useCases) {
+            useCase.onAttach(camera);
+            useCase.updateSuggestedResolution(suggestedResolutionsMap.get(useCase));
+
+            // Update the UseCaseMediator
+            useCaseMediatorToBind.addUseCase(useCase);
+        }
+
+        useCaseMediatorLifecycleController.notifyState();
 
         return camera;
     }
@@ -300,12 +395,12 @@ public final class CameraX {
     public static boolean isBound(@NonNull UseCase useCase) {
         CameraX cameraX = checkInitialized();
 
-        Collection<UseCaseGroupLifecycleController> controllers =
-                cameraX.mUseCaseGroupRepository.getUseCaseGroups();
+        Collection<UseCaseMediatorLifecycleController> controllers =
+                cameraX.mUseCaseMediatorRepository.getUseCaseMediators();
 
-        for (UseCaseGroupLifecycleController controller : controllers) {
-            UseCaseGroup useCaseGroup = controller.getUseCaseGroup();
-            if (useCaseGroup.contains(useCase)) {
+        for (UseCaseMediatorLifecycleController controller : controllers) {
+            UseCaseMediator useCaseMediator = controller.getUseCaseMediator();
+            if (useCaseMediator.contains(useCase)) {
                 return true;
             }
         }
@@ -333,34 +428,25 @@ public final class CameraX {
         Threads.checkMainThread();
         CameraX cameraX = checkInitialized();
 
-        Collection<UseCaseGroupLifecycleController> useCaseGroups =
-                cameraX.mUseCaseGroupRepository.getUseCaseGroups();
-
-        Map<String, List<UseCase>> detachingUseCaseMap = new HashMap<>();
+        Collection<UseCaseMediatorLifecycleController> useCaseMediators =
+                cameraX.mUseCaseMediatorRepository.getUseCaseMediators();
 
         for (UseCase useCase : useCases) {
-            for (UseCaseGroupLifecycleController useCaseGroupLifecycleController : useCaseGroups) {
-                UseCaseGroup useCaseGroup = useCaseGroupLifecycleController.getUseCaseGroup();
-                if (useCaseGroup.removeUseCase(useCase)) {
-                    // Saves all detaching use cases and detach them at once.
-                    for (String cameraId : useCase.getAttachedCameraIds()) {
-                        List<UseCase> useCasesOnCameraId = detachingUseCaseMap.get(cameraId);
-                        if (useCasesOnCameraId == null) {
-                            useCasesOnCameraId = new ArrayList<>();
-                            detachingUseCaseMap.put(cameraId, useCasesOnCameraId);
-                        }
-                        useCasesOnCameraId.add(useCase);
-                    }
+            // Remove the UseCase from the mediator.
+            boolean wasUnbound = false;
+            for (UseCaseMediatorLifecycleController useCaseMediatorLifecycleController :
+                    useCaseMediators) {
+                if (useCaseMediatorLifecycleController.getUseCaseMediator().removeUseCase(
+                        useCase)) {
+                    wasUnbound = true;
                 }
             }
-        }
 
-        for (String cameraId : detachingUseCaseMap.keySet()) {
-            detach(cameraId, detachingUseCaseMap.get(cameraId));
-        }
-
-        for (UseCase useCase : useCases) {
-            useCase.clear();
+            // Unbind the UseCase from the currently bound camera if it is bound
+            if (wasUnbound) {
+                useCase.onDetach();
+                useCase.onDestroy();
+            }
         }
     }
 
@@ -377,13 +463,15 @@ public final class CameraX {
         Threads.checkMainThread();
         CameraX cameraX = checkInitialized();
 
-        Collection<UseCaseGroupLifecycleController> useCaseGroups =
-                cameraX.mUseCaseGroupRepository.getUseCaseGroups();
+        Collection<UseCaseMediatorLifecycleController> useCaseMediators =
+                cameraX.mUseCaseMediatorRepository.getUseCaseMediators();
 
         List<UseCase> useCases = new ArrayList<>();
-        for (UseCaseGroupLifecycleController useCaseGroupLifecycleController : useCaseGroups) {
-            UseCaseGroup useCaseGroup = useCaseGroupLifecycleController.getUseCaseGroup();
-            useCases.addAll(useCaseGroup.getUseCases());
+        for (UseCaseMediatorLifecycleController useCaseMediatorLifecycleController :
+                useCaseMediators) {
+            UseCaseMediator useCaseMediator =
+                    useCaseMediatorLifecycleController.getUseCaseMediator();
+            useCases.addAll(useCaseMediator.getUseCases());
         }
 
         unbind(useCases.toArray(new UseCase[0]));
@@ -395,17 +483,14 @@ public final class CameraX {
      *
      * @param cameraSelector the {@link CameraSelector} that filters available cameras.
      * @return true if the device has at least one available camera, otherwise false.
-     * @throws CameraInfoUnavailableException if unable to access cameras, perhaps due to
-     *                                        insufficient permissions.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public static boolean hasCamera(@NonNull CameraSelector cameraSelector)
-            throws CameraInfoUnavailableException {
-        checkInitialized();
+    public static boolean hasCamera(@NonNull CameraSelector cameraSelector) {
+        CameraX cameraX = checkInitialized();
 
         try {
-            cameraSelector.select(getCameraFactory().getAvailableCameraIds());
+            cameraSelector.select(cameraX.getCameraRepository().getCameras());
         } catch (IllegalArgumentException e) {
             return false;
         }
@@ -414,48 +499,20 @@ public final class CameraX {
     }
 
     /**
-     * Returns the camera id for a camera with the specified lens facing.
-     *
-     * <p>This only gives the first (primary) camera found with the specified facing.
-     *
-     * @param lensFacing the lens facing of the camera
-     * @return the camera id if camera exists or {@code null} if no camera with specified facing
-     * exists
-     * @throws CameraInfoUnavailableException if unable to access cameras, perhaps due to
-     *                                        insufficient permissions.
-     * @hide
-     */
-    @RestrictTo(Scope.LIBRARY_GROUP)
-    @Nullable
-    public static String getCameraWithLensFacing(@CameraSelector.LensFacing int lensFacing)
-            throws CameraInfoUnavailableException {
-        checkInitialized();
-        return getCameraFactory().cameraIdForLensFacing(lensFacing);
-    }
-
-    /**
      * Returns the camera id for a camera defined by the given {@link CameraSelector}.
      *
      * @param cameraSelector the camera selector
      * @return the camera id if camera exists or {@code null} if no camera can be resolved with
-     * the camera selector
+     * the camera selector.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
-    @Nullable
-    public static String getCameraWithCameraSelector(@NonNull CameraSelector cameraSelector) {
-        checkInitialized();
+    @NonNull
+    public static CameraInternal getCameraWithCameraSelector(
+            @NonNull CameraSelector cameraSelector) {
+        CameraX cameraX = checkInitialized();
 
-        Set<String> availableCameraIds;
-        String resultCameraId = null;
-        try {
-            availableCameraIds = getCameraFactory().getAvailableCameraIds();
-            resultCameraId = cameraSelector.select(availableCameraIds);
-        } catch (CameraInfoUnavailableException e) {
-            return null;
-        }
-
-        return resultCameraId;
+        return cameraSelector.select(cameraX.getCameraRepository().getCameras());
     }
 
     /**
@@ -463,21 +520,19 @@ public final class CameraX {
      * available camera.
      *
      * @return The default lens facing.
-     * @throws CameraInfoUnavailableException if unable to access cameras, perhaps due to
-     *                                        insufficient permissions.
+     * @throws IllegalStateException if unable to find a camera with available lens facing.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @CameraSelector.LensFacing
-    public static int getDefaultLensFacing() throws CameraInfoUnavailableException {
+    public static int getDefaultLensFacing() {
         checkInitialized();
 
         Integer lensFacingCandidate = null;
         List<Integer> lensFacingList = Arrays.asList(CameraSelector.LENS_FACING_BACK,
                 CameraSelector.LENS_FACING_FRONT);
         for (Integer lensFacing : lensFacingList) {
-            String cameraId = getCameraFactory().cameraIdForLensFacing(lensFacing);
-            if (cameraId != null) {
+            if (hasCamera(new CameraSelector.Builder().requireLensFacing(lensFacing).build())) {
                 lensFacingCandidate = lensFacing;
                 break;
             }
@@ -499,7 +554,7 @@ public final class CameraX {
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
-    public static CameraInfoInternal getCameraInfo(String cameraId) {
+    public static CameraInfoInternal getCameraInfo(@NonNull String cameraId) {
         CameraX cameraX = checkInitialized();
 
         return cameraX.getCameraRepository().getCamera(cameraId).getCameraInfoInternal();
@@ -526,18 +581,20 @@ public final class CameraX {
      * the user-provided configuration used to create a use case.
      *
      * @param configType the configuration type
-     * @param lensFacing The {@link LensFacing} that the default configuration will target to.
+     * @param cameraInfo The {@link CameraInfo} of the camera that the default configuration
+     *                   will target to, null if it doesn't target to any camera.
      * @return the default configuration for the given configuration type
-     * @throws IllegalStateException if Camerax has not yet been initialized.
+     * @throws IllegalStateException if CameraX has not yet been initialized.
      * @hide
      */
     @RestrictTo(Scope.LIBRARY_GROUP)
     @Nullable
-    public static <C extends UseCaseConfig<?>> C getDefaultUseCaseConfig(Class<C> configType,
-            @Nullable Integer lensFacing) {
+    public static <C extends UseCaseConfig<?>> C getDefaultUseCaseConfig(
+            @NonNull Class<C> configType,
+            @Nullable CameraInfo cameraInfo) {
         CameraX cameraX = checkInitialized();
 
-        return cameraX.getDefaultConfigFactory().getConfig(configType, lensFacing);
+        return cameraX.getDefaultConfigFactory().getConfig(configType, cameraInfo);
     }
 
     /**
@@ -548,7 +605,10 @@ public final class CameraX {
      *
      * @param context       to attach
      * @param cameraXConfig configuration options for this application session.
-     * @return A {@link ListenableFuture} representing the initialization task.
+     * @return A {@link ListenableFuture} representing the initialization task. This future may
+     * fail with an {@link InitializationException} and associated cause that can be retrieved by
+     * {@link Throwable#getCause()). The cause will be a {@link CameraUnavailableException} if it
+     * fails to access any camera during initialization.
      */
     @NonNull
     public static ListenableFuture<Void> initialize(@NonNull Context context,
@@ -567,13 +627,8 @@ public final class CameraX {
         Preconditions.checkState(!sTargetInitialized, "Must call CameraX.shutdown() first.");
         sTargetInitialized = true;
 
-        Executor executor = cameraXConfig.getCameraExecutor(null);
-        // Set a default camera executor if not set.
-        if (executor == null) {
-            executor = new CameraExecutor();
-        }
-
-        CameraX cameraX = new CameraX(executor);
+        CameraX cameraX = new CameraX(cameraXConfig.getCameraExecutor(null),
+                cameraXConfig.getSchedulerHandler(null));
         sInstance = cameraX;
 
         sInitializeFuture = CallbackToFutureAdapter.getFuture(completer -> {
@@ -590,6 +645,7 @@ public final class CameraX {
                         completer.set(null);
                     }
 
+                    @SuppressWarnings("FutureReturnValueIgnored")
                     @Override
                     public void onFailure(Throwable t) {
                         Log.w(TAG, "CameraX initialize() failed", t);
@@ -632,7 +688,7 @@ public final class CameraX {
         }
         sTargetInitialized = false;
 
-        CameraX cameraX = sInstance;
+        CameraX cameraX = Preconditions.checkNotNull(sInstance);
         sInstance = null;
 
         // Do not use FutureChain to chain the initFuture, because FutureChain.transformAsync()
@@ -691,12 +747,12 @@ public final class CameraX {
 
         Collection<UseCase> activeUseCases = null;
 
-        Collection<UseCaseGroupLifecycleController> controllers =
-                cameraX.mUseCaseGroupRepository.getUseCaseGroups();
+        Collection<UseCaseMediatorLifecycleController> controllers =
+                cameraX.mUseCaseMediatorRepository.getUseCaseMediators();
 
-        for (UseCaseGroupLifecycleController controller : controllers) {
-            if (controller.getUseCaseGroup().isActive()) {
-                activeUseCases = controller.getUseCaseGroup().getUseCases();
+        for (UseCaseMediatorLifecycleController controller : controllers) {
+            if (controller.getUseCaseMediator().isActive()) {
+                activeUseCases = controller.getUseCaseMediator().getUseCases();
                 break;
             }
         }
@@ -742,6 +798,7 @@ public final class CameraX {
      *
      * @hide
      */
+    @SuppressWarnings("FutureReturnValueIgnored")
     @RestrictTo(Scope.LIBRARY_GROUP)
     @NonNull
     public static ListenableFuture<CameraX> getOrCreateInstance(@NonNull Context context) {
@@ -763,17 +820,45 @@ public final class CameraX {
                 }
             }
 
-            // Attempt initialization through Application
+            // Attempt initialization through Application or Resources
             if (instanceFuture == null) {
                 Application app = (Application) context.getApplicationContext();
+                CameraXConfig.Provider configProvider = null;
                 if (app instanceof CameraXConfig.Provider) {
-                    initializeLocked(app, ((CameraXConfig.Provider) app).getCameraXConfig());
-                    instanceFuture = getInstanceLocked();
+                    // Use the application to initialize
+                    configProvider = (CameraXConfig.Provider) app;
                 } else {
-                    throw new IllegalStateException("CameraX is not initialized properly. Either "
-                            + "CameraX.initialize() needs to have been called or the CameraXConfig"
-                            + ".Provider interface must be implemented by your Application class.");
+                    // Try to initialize through the Resources' default config provider
+                    try {
+                        Resources resources = app.getResources();
+                        String defaultProviderClassName =
+                                resources.getString(
+                                        R.string.androidx_camera_default_config_provider);
+                        Class<?> providerClass =
+                                Class.forName(defaultProviderClassName);
+                        configProvider = (CameraXConfig.Provider) providerClass
+                                .getDeclaredConstructor()
+                                .newInstance();
+                    } catch (Resources.NotFoundException
+                            | ClassNotFoundException
+                            | InstantiationException
+                            | InvocationTargetException
+                            | NoSuchMethodException
+                            | IllegalAccessException e) {
+                        Log.e(TAG, "Failed to retrieve default CameraXConfig.Provider from "
+                                + "resources", e);
+                    }
                 }
+
+                if (configProvider == null) {
+                    throw new IllegalStateException("CameraX is not initialized properly. Either "
+                            + "the CameraXConfig.Provider interface must be implemented by your "
+                            + "Application class or a CameraXConfig must be explicitly provided "
+                            + "for initialization.");
+                }
+
+                initializeLocked(app, configProvider.getCameraXConfig());
+                instanceFuture = getInstanceLocked();
             }
 
             return instanceFuture;
@@ -810,100 +895,49 @@ public final class CameraX {
         ListenableFuture<CameraX> future = getInstance();
         try {
             return future.get(WAIT_INITIALIZED_TIMEOUT, TimeUnit.SECONDS);
-        } catch (ExecutionException e) {
-            throw new IllegalStateException(e);
-        } catch (TimeoutException e) {
-            throw new IllegalStateException(e);
-        } catch (InterruptedException e) {
-            // Throw exception when get interrupted because the initialization could not be
-            // finished yet.
+        } catch (ExecutionException | InterruptedException | TimeoutException e) {
             throw new IllegalStateException(e);
         }
+
     }
 
-    /**
-     * Registers the callbacks for the {@link CameraInternal} to the {@link UseCase}.
-     *
-     * @param cameraId the id for the {@link CameraInternal}
-     * @param useCase  the use case to register the callback for
-     */
-    private static void attach(String cameraId, UseCase useCase) {
-        CameraX cameraX = checkInitialized();
-
-        CameraInternal cameraInternal = cameraX.getCameraRepository().getCamera(cameraId);
-
-        useCase.addStateChangeCallback(cameraInternal);
-        useCase.attachCameraControl(cameraId, cameraInternal.getCameraControlInternal());
-    }
-
-    /**
-     * Removes the callbacks registered by the {@link CameraInternal} to the {@link UseCase}.
-     *
-     * @param cameraId the id for the {@link CameraInternal}
-     * @param useCases the list of use case to remove the callback from.
-     */
-    private static void detach(String cameraId, List<UseCase> useCases) {
-        CameraX cameraX = checkInitialized();
-
-        CameraInternal cameraInternal = cameraX.getCameraRepository().getCamera(cameraId);
-
-        for (UseCase useCase : useCases) {
-            useCase.removeStateChangeCallback(cameraInternal);
-            useCase.detachCameraControl(cameraId);
-        }
-        cameraInternal.removeOnlineUseCase(useCases);
-    }
-
-    private static void calculateSuggestedResolutions(@NonNull LifecycleOwner lifecycleOwner,
-            @NonNull String newCameraId, @NonNull UseCase... useCases) {
-        CameraX cameraX = checkInitialized();
-
-        // There will only one lifecycleOwner active. Therefore, only collect use cases belong to
-        // same lifecycleOwner and calculate the suggested resolutions.
-        UseCaseGroupLifecycleController useCaseGroupLifecycleController =
-                cameraX.getOrCreateUseCaseGroup(lifecycleOwner);
-        UseCaseGroup useCaseGroupToBind = useCaseGroupLifecycleController.getUseCaseGroup();
-        Map<String, List<UseCase>> originalCameraIdUseCaseMap = new HashMap<>();
-        Map<String, List<UseCase>> newCameraIdUseCaseMap = new HashMap<>();
+    private static Map<UseCase, Size> calculateSuggestedResolutions(
+            @NonNull CameraInfoInternal cameraInfo,
+            @NonNull List<UseCase> originalUseCases, @NonNull List<UseCase> newUseCases) {
+        List<SurfaceConfig> existingSurfaces = new ArrayList<>();
+        String cameraId = cameraInfo.getCameraId();
 
         // Collect original use cases for different camera devices
-        for (UseCase useCase : useCaseGroupToBind.getUseCases()) {
-            for (String cameraId : useCase.getAttachedCameraIds()) {
-                List<UseCase> useCaseList = originalCameraIdUseCaseMap.get(cameraId);
-                if (useCaseList == null) {
-                    useCaseList = new ArrayList<>();
-                    originalCameraIdUseCaseMap.put(cameraId, useCaseList);
-                }
-                useCaseList.add(useCase);
-            }
+        for (UseCase useCase : originalUseCases) {
+            SurfaceConfig surfaceConfig =
+                    getSurfaceManager().transformSurfaceConfig(cameraId,
+                            useCase.getImageFormat(),
+                            useCase.getAttachedSurfaceResolution());
+            existingSurfaces.add(surfaceConfig);
         }
 
-        // Collect new use cases for different camera devices
-        for (UseCase useCase : useCases) {
-            List<UseCase> useCaseList = newCameraIdUseCaseMap.get(newCameraId);
-            if (useCaseList == null) {
-                useCaseList = new ArrayList<>();
-                newCameraIdUseCaseMap.put(newCameraId, useCaseList);
-            }
-            useCaseList.add(useCase);
+        Map<UseCaseConfig<?>, UseCase> configToUseCaseMap = new HashMap<>();
+        for (UseCase useCase : newUseCases) {
+            UseCaseConfig.Builder<?, ?, ?> defaultBuilder = useCase.getDefaultBuilder(cameraInfo);
+
+            // Combine with default configuration.
+            UseCaseConfig<?> combinedUseCaseConfig =
+                    useCase.applyDefaults(useCase.getUseCaseConfig(),
+                            defaultBuilder);
+            configToUseCaseMap.put(combinedUseCaseConfig, useCase);
         }
 
         // Get suggested resolutions and update the use case session configuration
-        for (String cameraId : newCameraIdUseCaseMap.keySet()) {
-            Map<UseCase, Size> suggestResolutionsMap =
-                    getSurfaceManager()
-                            .getSuggestedResolutions(
-                                    cameraId,
-                                    originalCameraIdUseCaseMap.get(cameraId),
-                                    newCameraIdUseCaseMap.get(cameraId));
+        Map<UseCaseConfig<?>, Size> useCaseConfigSizeMap = getSurfaceManager()
+                .getSuggestedResolutions(cameraId, existingSurfaces,
+                        new ArrayList<>(configToUseCaseMap.keySet()));
 
-            for (UseCase useCase : newCameraIdUseCaseMap.get(cameraId)) {
-                Size resolution = suggestResolutionsMap.get(useCase);
-                Map<String, Size> suggestedCameraSurfaceResolutionMap = new HashMap<>();
-                suggestedCameraSurfaceResolutionMap.put(cameraId, resolution);
-                useCase.updateSuggestedResolution(suggestedCameraSurfaceResolutionMap);
-            }
+        Map<UseCase, Size> suggestedResolutions = new HashMap<>();
+        for (Map.Entry<UseCaseConfig<?>, UseCase> entry : configToUseCaseMap.entrySet()) {
+            suggestedResolutions.put(entry.getValue(), useCaseConfigSizeMap.get(entry.getKey()));
         }
+
+        return suggestedResolutions;
     }
 
     /**
@@ -928,56 +962,71 @@ public final class CameraX {
         return mDefaultConfigFactory;
     }
 
-    private ListenableFuture<Void> initInternal(Context context, CameraXConfig cameraXConfig) {
+    private ListenableFuture<Void> initInternal(@NonNull Context context,
+            @NonNull CameraXConfig cameraXConfig) {
         synchronized (mInitializeLock) {
             Preconditions.checkState(mInitState == InternalInitState.UNINITIALIZED,
                     "CameraX.initInternal() should only be called once per instance");
             mInitState = InternalInitState.INITIALIZING;
 
+            final Executor cameraExecutor = mCameraExecutor;
             return CallbackToFutureAdapter.getFuture(
                     completer -> {
-                        mCameraExecutor.execute(() -> {
-                            Exception e = null;
+                        cameraExecutor.execute(() -> {
+                            InitializationException initException = null;
                             try {
-                                mContext = context.getApplicationContext();
-                                mCameraFactory = cameraXConfig.getCameraFactory(null);
-                                if (mCameraFactory == null) {
-                                    e = new IllegalArgumentException(
+                                mContext = (Application) context.getApplicationContext();
+                                CameraFactory.Provider cameraFactoryProvider =
+                                        cameraXConfig.getCameraFactoryProvider(null);
+                                if (cameraFactoryProvider == null) {
+                                    throw new InitializationException(new IllegalArgumentException(
                                             "Invalid app configuration provided. Missing "
-                                                    + "CameraFactory.");
-                                    return;
+                                                    + "CameraFactory."));
                                 }
 
-                                mSurfaceManager = cameraXConfig.getDeviceSurfaceManager(null);
-                                if (mSurfaceManager == null) {
-                                    e = new IllegalArgumentException(
-                                            "Invalid app configuration provided. Missing "
-                                                    + "CameraDeviceSurfaceManager.");
-                                    return;
-                                }
-                                mSurfaceManager.init();
+                                CameraThreadConfig cameraThreadConfig =
+                                        CameraThreadConfig.create(mCameraExecutor,
+                                                mSchedulerHandler);
 
-                                mDefaultConfigFactory = cameraXConfig.getUseCaseConfigRepository(
-                                        null);
-                                if (mDefaultConfigFactory == null) {
-                                    e = new IllegalArgumentException(
-                                            "Invalid app configuration provided. Missing "
-                                                    + "UseCaseConfigFactory.");
-                                    return;
-                                }
+                                mCameraFactory = cameraFactoryProvider.newInstance(context,
+                                        cameraThreadConfig);
 
-                                if (mCameraExecutor instanceof CameraExecutor) {
-                                    CameraExecutor executor = (CameraExecutor) mCameraExecutor;
+                                CameraDeviceSurfaceManager.Provider surfaceManagerProvider =
+                                        cameraXConfig.getDeviceSurfaceManagerProvider(null);
+                                if (surfaceManagerProvider == null) {
+                                    throw new InitializationException(new IllegalArgumentException(
+                                            "Invalid app configuration provided. Missing "
+                                                    + "CameraDeviceSurfaceManager."));
+                                }
+                                mSurfaceManager = surfaceManagerProvider.newInstance(context);
+
+                                UseCaseConfigFactory.Provider configFactoryProvider =
+                                        cameraXConfig.getUseCaseConfigFactoryProvider(null);
+                                if (configFactoryProvider == null) {
+                                    throw new InitializationException(new IllegalArgumentException(
+                                            "Invalid app configuration provided. Missing "
+                                                    + "UseCaseConfigFactory."));
+                                }
+                                mDefaultConfigFactory = configFactoryProvider.newInstance(context);
+
+                                if (cameraExecutor instanceof CameraExecutor) {
+                                    CameraExecutor executor = (CameraExecutor) cameraExecutor;
                                     executor.init(mCameraFactory);
                                 }
 
                                 mCameraRepository.init(mCameraFactory);
+                            } catch (InitializationException e) {
+                                initException = e;
+                            } catch (RuntimeException e) {
+                                // For any unexpected RuntimeException, catch it instead of
+                                // crashing.
+                                initException = new InitializationException(e);
                             } finally {
                                 synchronized (mInitializeLock) {
                                     mInitState = InternalInitState.INITIALIZED;
                                 }
-                                if (e != null) {
-                                    completer.setException(e);
+                                if (initException != null) {
+                                    completer.setException(initException);
                                 } else {
                                     completer.set(null);
                                 }
@@ -1009,11 +1058,17 @@ public final class CameraX {
 
                                 // Deinit camera executor at last to avoid RejectExecutionException.
                                 future.addListener(() -> {
-                                    if (mCameraExecutor instanceof CameraExecutor) {
-                                        CameraExecutor executor = (CameraExecutor) mCameraExecutor;
-                                        executor.deinit();
+                                    if (mSchedulerThread != null) {
+                                        // Ensure we shutdown the camera executor before
+                                        // exiting the scheduler thread
+                                        if (mCameraExecutor instanceof CameraExecutor) {
+                                            CameraExecutor executor =
+                                                    (CameraExecutor) mCameraExecutor;
+                                            executor.deinit();
+                                        }
+                                        mSchedulerThread.quit();
+                                        completer.set(null);
                                     }
-                                    completer.set(null);
                                 }, mCameraExecutor);
                                 return "CameraX shutdownInternal";
                             }
@@ -1033,14 +1088,10 @@ public final class CameraX {
         }
     }
 
-    private UseCaseGroupLifecycleController getOrCreateUseCaseGroup(LifecycleOwner lifecycleOwner) {
-        return mUseCaseGroupRepository.getOrCreateUseCaseGroup(
-                lifecycleOwner, new UseCaseGroupRepository.UseCaseGroupSetup() {
-                    @Override
-                    public void setup(UseCaseGroup useCaseGroup) {
-                        useCaseGroup.setListener(mCameraRepository);
-                    }
-                });
+    private UseCaseMediatorLifecycleController getOrCreateUseCaseMediator(
+            LifecycleOwner lifecycleOwner) {
+        return mUseCaseMediatorRepository.getOrCreateUseCaseMediator(
+                lifecycleOwner, useCaseMediator -> useCaseMediator.setListener(mCameraRepository));
     }
 
     private CameraRepository getCameraRepository() {

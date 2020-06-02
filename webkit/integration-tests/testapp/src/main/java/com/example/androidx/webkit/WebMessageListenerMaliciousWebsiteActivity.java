@@ -31,13 +31,14 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.webkit.JsReplyProxy;
+import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -90,7 +91,7 @@ public class WebMessageListenerMaliciousWebsiteActivity extends AppCompatActivit
             implements WebViewCompat.WebMessageListener {
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             replyProxy.postMessage("Hello");
         }
     }
@@ -107,7 +108,7 @@ public class WebMessageListenerMaliciousWebsiteActivity extends AppCompatActivit
 
         @Override
         public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin,
-                boolean isMainFrame, JsReplyProxy replyProxy) {
+                boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
             for (String badAuthority : mBadAuthorities) {
                 if (sourceOrigin.getAuthority().equals(badAuthority)) {
                     Toast.makeText(mContext, "Message from known bad website, no response.",
@@ -155,13 +156,14 @@ public class WebMessageListenerMaliciousWebsiteActivity extends AppCompatActivit
         // If you only intend to communicate with a limited number of origins, prefer only injecting
         // the listener in those frames.
         WebViewCompat.addWebMessageListener(webView, "restrictedObject",
-                Arrays.asList("https://example.com"),
+                new HashSet(Arrays.asList("https://example.com")),
                 new AvailableInAllowedOriginsFrameMessageListener());
 
         // If you need to communicate with a wider set of origins but are aware of some origins
         // matching your filter that you need to block communication with, you can check the sending
         // frame's origin on the Java side in onPostMessage().
-        WebViewCompat.addWebMessageListener(webView, "allFramesObject", Arrays.asList("*"),
+        WebViewCompat.addWebMessageListener(webView, "allFramesObject",
+                new HashSet(Arrays.asList("*")),
                 new AvailableInAllFramesMessageListener(this, Arrays.asList("malicious.com")));
 
         webView.loadUrl(

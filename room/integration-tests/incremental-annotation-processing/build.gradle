@@ -25,6 +25,8 @@ plugins {
 
 dependencies {
     implementation(KOTLIN_STDLIB)
+
+    testImplementation(project(":internal-testutils-gradle-plugin"))
     testImplementation(JUNIT)
     testImplementation(TRUTH)
     testImplementation gradleTestKit()

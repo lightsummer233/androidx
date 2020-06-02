@@ -27,11 +27,14 @@ import com.android.tools.lint.detector.api.Severity
 import com.android.tools.lint.detector.api.SourceCodeScanner
 import com.intellij.psi.impl.source.PsiClassReferenceType
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.psiUtil.referenceExpression
 import org.jetbrains.uast.ULambdaExpression
+import org.jetbrains.uast.UReferenceExpression
 import org.jetbrains.uast.kotlin.KotlinUBlockExpression
 import org.jetbrains.uast.kotlin.KotlinUFunctionCallExpression
 import org.jetbrains.uast.kotlin.KotlinUImplicitReturnExpression
+import org.jetbrains.uast.resolveToUElement
 
 /**
  * Lint [Detector] to ensure that we are not creating extra lambdas just to emit already captured
@@ -66,9 +69,9 @@ class UnnecessaryLambdaCreationDetector : Detector(), SourceCodeScanner {
      *    such as val foo = @Composable {}
      * 4. The receiver type of the function call is `Function0` (i.e, we are invoking something
      *    that matches `() -> Unit` - this both avoids non-lambda invocations but also makes sure
-     *    that we don't warn for lambdas that have parameters, such as @Composable() (Int) -> Unit
+     *    that we don't warn for lambdas that have parameters, such as @Composable (Int) -> Unit
      *    - this cannot be inlined.)
-     * 5. The outer function call that contains this lambda is not a call to a `ComponentNode`
+     * 5. The outer function call that contains this lambda is not a call to a `LayoutNode`
      *    (because these are technically constructor invocations that we just intercept calls to
      *    there is no way to avoid using a trailing lambda for this)
      * 6. The lambda is not being passed as a parameter, for example `Foo { lambda -> lambda() }`
@@ -87,9 +90,18 @@ class UnnecessaryLambdaCreationDetector : Detector(), SourceCodeScanner {
                 else -> null
             } ?: return
 
+            // This is the parent function call that contains the lambda expression.
+            // I.e in Foo { bar() } this will be the call to `Foo`.
             // We want to make sure this lambda is being invoked in the context of a function call,
-            // and not as a property assignment.
-            val parentExpression = node.uastParent!!.sourcePsi as? KtCallExpression ?: return
+            // and not as a property assignment - so we cast to KotlinUFunctionCallExpression to
+            // filter out such cases.
+            val parentExpression = (node.uastParent as? KotlinUFunctionCallExpression) ?: return
+
+            // If we can't resolve the parent call, then the parent function is defined in a
+            // separate module, so we don't have the right metadata - and hence the argumentType
+            // below will be Function0 even if in the actual source it has a scope. Return early to
+            // avoid false positives.
+            parentExpression.resolve() ?: return
 
             // If the expression has no receiver, it is not a lambda invocation
             val functionType = expression.receiverType as? PsiClassReferenceType ?: return
@@ -111,10 +123,31 @@ class UnnecessaryLambdaCreationDetector : Detector(), SourceCodeScanner {
             // shouldn't matter that much in practice.
             if (functionType.reference.canonicalText.contains(NonExistentClass)) return
 
-            if (parentExpression.isComponentNodeInvocation()) return
+            // Component nodes are classes that are invoked as if they are a function call, but
+            // they aren't actually a function call and so they cannot be inlined. Unfortunately
+            // since this is done in a compiler plugin, when running lint we don't have a way to
+            // understand this better, so we just check to see if the name looks like it is a node.
+            if (parentExpression.isLayoutNodeInvocation) return
 
-            val lambdaName = expression.methodIdentifier!!.name
-            if (node.valueParameters.any { it.name == lambdaName }) return
+            // Find the index of the corresponding parameter in the source declaration, that
+            // matches this lambda expression's invocation
+            val parameterIndex = parentExpression.valueArguments.indexOf(node)
+
+            // If we cannot resolve the parent expression as a KtCallableDeclaration, it might be a
+            // Java method / exist in bytecode or some other format, so just ignore it as we won't
+            // be able to see @Composable there anyway.
+            val parentDeclaration = parentExpression.resolveToUElement()
+                ?.sourcePsi as? KtCallableDeclaration ?: return
+
+            val expectedComposable =
+                parentDeclaration.valueParameters[parameterIndex]!!.isComposable
+
+            val receiver = (expression.receiver as? UReferenceExpression)
+                ?.resolveToUElement()?.sourcePsi as? KtCallableDeclaration ?: return
+
+            val isComposable = receiver.isComposable
+
+            if (isComposable != expectedComposable) return
 
             context.report(
                 ISSUE,
@@ -126,8 +159,9 @@ class UnnecessaryLambdaCreationDetector : Detector(), SourceCodeScanner {
     }
 
     companion object {
-        private fun KtCallExpression.isComponentNodeInvocation() =
-            referenceExpression()!!.text.endsWith("Node")
+        private val KotlinUFunctionCallExpression.isLayoutNodeInvocation
+            get() = (sourcePsi as? KtCallExpression)?.referenceExpression()?.text
+                ?.endsWith("Node") == true
 
         private const val NonExistentClass = "error.NonExistentClass"
 
@@ -149,3 +183,14 @@ class UnnecessaryLambdaCreationDetector : Detector(), SourceCodeScanner {
         )
     }
 }
+
+/**
+ * @return whether this [KtCallableDeclaration] is annotated with @Composable
+ */
+private val KtCallableDeclaration.isComposable: Boolean
+    // Unfortunately as Composability isn't carried through UAST, and there are many types of
+    // declarations (types such as foo: @Composable () -> Unit, properties such as val
+    // foo = @Composable {}) the best way to cover this is just check if we contain this annotation
+    // in text. Definitely not ideal, but it should cover most cases and ignores false positives, so
+    // it's the best solution for now.
+    get() = text.contains("@Composable")

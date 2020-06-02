@@ -16,21 +16,16 @@
 
 package androidx.ui.test
 
-import androidx.compose.Model
+import androidx.compose.mutableStateOf
 import androidx.compose.onPreCommit
 import androidx.compose.state
 import androidx.test.filters.SmallTest
-import androidx.ui.core.Text
-import androidx.ui.layout.Container
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.Text
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
-
-@Model
-private class TestModel {
-    var i = 0
-}
 
 @SmallTest
 @RunWith(JUnit4::class)
@@ -43,11 +38,14 @@ class AndroidComposeTestCaseRunnerTest {
 
     @Test
     fun foreverRecomposing_viaModel_shouldFail() {
-        val model = TestModel()
+        val count = mutableStateOf(0)
         composeTestRule.forGivenContent {
-            Text("Hello ${model.i}")
-            model.i++
+            Text("Hello ${count.value}")
+            count.value++
         }.performTestWithEventsControl {
+            // Force the first recompose as the changes during initial composition are not
+            // considered to invalidate the composition.
+            count.value++
             assertFailsWith<AssertionError>(
                 "Changes are still pending after '10' frames.") {
                 doFramesAssertAllHadChangesExceptLastOne(10)
@@ -132,13 +130,16 @@ class AndroidComposeTestCaseRunnerTest {
 
     @Test
     fun recomposeTwice2() {
-        val model = TestModel()
+        val count = mutableStateOf(0)
         composeTestRule.forGivenContent {
-            Text("Hello ${model.i}")
-            if (model.i < 2) {
-                model.i++
+            Text("Hello ${count.value}")
+            if (count.value < 3) {
+                count.value++
             }
         }.performTestWithEventsControl {
+            // Force the first recompose as the changes during initial composition are not
+            // considered to invalidate the composition.
+            count.value++
             doFramesAssertAllHadChangesExceptLastOne(2)
         }
     }
@@ -158,7 +159,7 @@ class AndroidComposeTestCaseRunnerTest {
     @Test
     fun measurePositive() {
         composeTestRule.forGivenContent {
-            Container {
+            Box {
                 Text("Hello")
             }
         }.performTestWithEventsControl {

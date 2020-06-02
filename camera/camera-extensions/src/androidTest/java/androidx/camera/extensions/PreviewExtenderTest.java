@@ -21,7 +21,9 @@ import static androidx.camera.testing.SurfaceTextureProvider.createSurfaceTextur
 import static com.google.common.truth.Truth.assertThat;
 
 import static org.junit.Assume.assumeTrue;
+import static org.mockito.AdditionalMatchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.ignoreStubs;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -80,7 +82,7 @@ import java.util.concurrent.TimeoutException;
 
 @RunWith(AndroidJUnit4.class)
 public class PreviewExtenderTest {
-
+    private static final String EXTENSION_AVAILABLE_CAMERA_ID = "0";
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
     private FakeLifecycleOwner mFakeLifecycle;
 
@@ -110,7 +112,7 @@ public class PreviewExtenderTest {
         assumeTrue(CameraUtil.hasCameraWithLensFacing(CameraSelector.LENS_FACING_BACK));
 
         Context context = ApplicationProvider.getApplicationContext();
-        CameraX.initialize(context, Camera2Config.defaultConfig(context));
+        CameraX.initialize(context, Camera2Config.defaultConfig());
 
         mFakeLifecycle = new FakeLifecycleOwner();
         mFakeLifecycle.startAndResume();
@@ -151,7 +153,7 @@ public class PreviewExtenderTest {
             @Override
             public void run() {
                 // To set the update listener and Preview will change to active state.
-                useCase.setPreviewSurfaceProvider(
+                useCase.setSurfaceProvider(
                         createSurfaceTextureProvider(NO_OP_SURFACE_TEXTURE_CALLBACK));
 
                 CameraX.bindToLifecycle(mFakeLifecycle, cameraSelector, useCase);
@@ -230,7 +232,7 @@ public class PreviewExtenderTest {
             @Override
             public void run() {
                 // To set the update listener and Preview will change to active state.
-                preview.setPreviewSurfaceProvider(
+                preview.setSurfaceProvider(
                         createSurfaceTextureProvider(NO_OP_SURFACE_TEXTURE_CALLBACK));
 
                 CameraX.bindToLifecycle(mFakeLifecycle, cameraSelector, preview);
@@ -282,7 +284,7 @@ public class PreviewExtenderTest {
             @Override
             public void run() {
                 // To set the update listener and Preview will change to active state.
-                preview.setPreviewSurfaceProvider(
+                preview.setSurfaceProvider(
                         createSurfaceTextureProvider(NO_OP_SURFACE_TEXTURE_CALLBACK));
 
                 CameraX.bindToLifecycle(mFakeLifecycle, cameraSelector, preview);
@@ -343,12 +345,35 @@ public class PreviewExtenderTest {
         }
     }
 
+    @Test
+    @MediumTest
+    public void canAddCameraIdFilterToConfigBuilder() {
+        PreviewExtenderImpl mockPreviewExtenderImpl = mock(PreviewExtenderImpl.class);
+        when(mockPreviewExtenderImpl.getProcessorType()).thenReturn(
+                PreviewExtenderImpl.ProcessorType.PROCESSOR_TYPE_IMAGE_PROCESSOR);
+        when(mockPreviewExtenderImpl.isExtensionAvailable(eq(EXTENSION_AVAILABLE_CAMERA_ID),
+                any())).thenReturn(true);
+        when(mockPreviewExtenderImpl.isExtensionAvailable(
+                not(eq(EXTENSION_AVAILABLE_CAMERA_ID)),
+                any())).thenReturn(false);
+        Preview.Builder previewBuilder = new Preview.Builder();
+
+        FakePreviewExtender fakePreviewExtender = new FakePreviewExtender(previewBuilder,
+                mockPreviewExtenderImpl);
+        fakePreviewExtender.enableExtension(CameraSelector.DEFAULT_BACK_CAMERA);
+
+        CameraSelector cameraSelector = previewBuilder.getUseCaseConfig().getCameraSelector(null);
+        assertThat(cameraSelector).isNotNull();
+        assertThat(CameraX.getCameraWithCameraSelector(
+                cameraSelector).getCameraInfoInternal().getCameraId()).isEqualTo(
+                EXTENSION_AVAILABLE_CAMERA_ID);
+    }
+
     private List<Pair<Integer, Size[]>> generatePreviewSupportedResolutions(
             @CameraSelector.LensFacing int lensFacing) throws CameraInfoUnavailableException {
         List<Pair<Integer, Size[]>> formatResolutionsPairList = new ArrayList<>();
-        String cameraId =
-                androidx.camera.extensions.CameraUtil.getCameraIdSetWithLensFacing(
-                        lensFacing).iterator().next();
+        String cameraId = androidx.camera.extensions.CameraUtil.getCameraIdWithLensFacingUnchecked(
+                lensFacing);
 
         StreamConfigurationMap map =
                 androidx.camera.extensions.CameraUtil.getCameraCharacteristics(cameraId).get(

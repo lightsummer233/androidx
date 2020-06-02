@@ -13,6 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
+@file:Suppress("UnstableApiUsage")
+
 package androidx.fragment.lint
 
 import androidx.fragment.lint.UnsafeFragmentLifecycleObserverDetector.Issues.BACK_PRESSED_ISSUE
@@ -144,6 +147,7 @@ private class RecursiveMethodVisitor(
         val argMap = context.evaluator.computeArgumentMapping(call, psiMethod)
         argMap.forEach { (arg, param) ->
             if (arg.getExpressionType().extends(context, FRAGMENT_CLASS) &&
+                !arg.getExpressionType().extends(context, DIALOG_FRAGMENT_CLASS) &&
                 param.type.extends(context, "androidx.lifecycle.LifecycleOwner")) {
                 val argType = PsiTypesUtil.getPsiClass(arg.getExpressionType())
                 if (argType == call.getContainingUClass()?.javaPsi) {
@@ -196,7 +200,9 @@ internal data class Method(val cls: String?, val name: String)
 
 internal val UNSAFE_METHODS = mapOf(
     Method("androidx.lifecycle.LiveData", "observe") to LIVEDATA_ISSUE,
+    Method("androidx.lifecycle.LiveDataKt", "observe") to LIVEDATA_ISSUE,
     Method("androidx.activity.OnBackPressedDispatcher", "addCallback") to BACK_PRESSED_ISSUE
 )
 
 private const val FRAGMENT_CLASS = "androidx.fragment.app.Fragment"
+private const val DIALOG_FRAGMENT_CLASS = "androidx.fragment.app.DialogFragment"

@@ -17,27 +17,26 @@
 package androidx.ui.material
 
 import androidx.compose.Composable
-import androidx.ui.core.CurrentTextStyleProvider
-import androidx.ui.core.FirstBaseline
-import androidx.ui.core.IntPx
-import androidx.ui.core.LastBaseline
+import androidx.ui.core.Alignment
+import androidx.ui.text.FirstBaseline
+import androidx.ui.text.LastBaseline
 import androidx.ui.core.Layout
 import androidx.ui.core.Modifier
-import androidx.ui.core.Text
-import androidx.ui.core.coerceAtLeast
-import androidx.ui.core.dp
-import androidx.ui.core.ipx
-import androidx.ui.core.max
-import androidx.ui.foundation.shape.DrawShape
-import androidx.ui.foundation.shape.corner.RoundedCornerShape
+import androidx.ui.core.tag
+import androidx.ui.foundation.Box
+import androidx.ui.foundation.ProvideTextStyle
 import androidx.ui.graphics.Color
-import androidx.ui.layout.AlignmentLineOffset
+import androidx.ui.graphics.Shape
+import androidx.ui.graphics.compositeOver
 import androidx.ui.layout.Column
-import androidx.ui.layout.Container
-import androidx.ui.layout.LayoutExpandedWidth
-import androidx.ui.layout.LayoutGravity
-import androidx.ui.layout.LayoutPadding
-import androidx.ui.material.surface.Surface
+import androidx.ui.layout.fillMaxWidth
+import androidx.ui.layout.relativePaddingFrom
+import androidx.ui.layout.padding
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPx
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
+import androidx.ui.unit.max
 
 /**
  * Snackbars provide brief messages about app processes at the bottom of the screen.
@@ -46,106 +45,62 @@ import androidx.ui.material.surface.Surface
  * temporarily, towards the bottom of the screen. They shouldn’t interrupt the user experience,
  * and they don’t require user input to disappear.
  *
- * A snackbar can contain a single action. Because they disappear automatically, the action
- * shouldn’t be “Dismiss” or “Cancel.”
+ * A Snackbar can contain a single action. Because they disappear automatically, the action
+ * shouldn't be "Dismiss" or "Cancel".
  *
  * @sample androidx.ui.material.samples.SimpleSnackbar
  *
- * @param text information about a process that an app has performed or will perform
- * @param actionText action name in the snackbar. If null, there will be text label with no
- * action button
- * @param onActionClick lambda to be invoked when the action is clicked
- * @param modifier modifiers for the the Snackbar layout
- * @param actionOnNewLine whether or not action should be put on the separate line. Recommended
- * for action with long action text
- */
-@Composable
-fun Snackbar(
-    text: String,
-    actionText: String? = null,
-    onActionClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier.None,
-    actionOnNewLine: Boolean = false
-) {
-    val actionSlot: @Composable() (() -> Unit)? =
-        if (actionText != null) {
-            @Composable {
-                Button(
-                    text = actionText,
-                    onClick = onActionClick,
-                    style = TextButtonStyle(
-                        // TODO: remove this when primary light variant is figured out
-                        contentColor = makePrimaryVariantLight(MaterialTheme.colors().primary)
-                    )
-                )
-            }
-        } else {
-            null
-        }
-    Snackbar(
-        modifier = modifier,
-        actionOnNewLine = actionOnNewLine,
-        text = { Text(text, maxLines = TextMaxLines) },
-        action = actionSlot
-    )
-}
-
-/**
- * Snackbars provide brief messages about app processes at the bottom of the screen.
- *
- * Snackbars inform users of a process that an app has performed or will perform. They appear
- * temporarily, towards the bottom of the screen. They shouldn’t interrupt the user experience,
- * and they don’t require user input to disappear.
- *
- * A snackbar can contain a single action. Because they disappear automatically, the action
- * shouldn’t be “Dismiss” or “Cancel.”
- *
- * This version provides more granular control over the content of the Snackbar. Use it if you
- * want to customize the content inside.
- *
- * @sample androidx.ui.material.samples.SlotsSnackbar
- *
  * @param text text component to show information about a process that an app has performed or
  * will perform
- * @param action action / button component to add as an action to the snackbar
+ * @param action action / button component to add as an action to the snackbar. Consider using
+ * [snackbarPrimaryColorFor] as the color for the action, if you do not have a predefined color
+ * you wish to use instead.
  * @param modifier modifiers for the the Snackbar layout
  * @param actionOnNewLine whether or not action should be put on the separate line. Recommended
  * for action with long action text
+ * @param shape Defines the Snackbar's shape as well as its shadow
+ * @param elevation The z-coordinate at which to place the SnackBar. This controls the size
+ * of the shadow below the SnackBar
  */
 @Composable
 fun Snackbar(
-    text: @Composable() () -> Unit,
-    action: @Composable() (() -> Unit)? = null,
-    modifier: Modifier = Modifier.None,
-    actionOnNewLine: Boolean = false
+    text: @Composable () -> Unit,
+    action: @Composable (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    actionOnNewLine: Boolean = false,
+    shape: Shape = MaterialTheme.shapes.small,
+    elevation: Dp = 6.dp
 ) {
-    val colors = MaterialTheme.colors()
+    val colors = MaterialTheme.colors
+    // Snackbar has a background color of onSurface with an alpha applied blended on top of surface
+    val snackbarOverlayColor = colors.onSurface.copy(alpha = SnackbarOverlayAlpha)
+    val snackbarColor = snackbarOverlayColor.compositeOver(colors.surface)
     Surface(
         modifier = modifier,
-        shape = SnackbarShape,
-        elevation = SnackbarElevation,
-        color = colors.surface
+        shape = shape,
+        elevation = elevation,
+        color = snackbarColor,
+        contentColor = colors.surface
     ) {
-        val textStyle = MaterialTheme.typography().body2.copy(color = colors.surface)
-        DrawShape(
-            shape = SnackbarShape,
-            color = colors.onSurface.copy(alpha = SnackbarOverlayAlpha)
-        )
-        CurrentTextStyleProvider(value = textStyle) {
-            when {
-                action == null -> TextOnlySnackbar(text)
-                actionOnNewLine -> NewLineButtonSnackbar(text, action)
-                else -> OneRowSnackbar(text, action)
+        ProvideEmphasis(EmphasisAmbient.current.high) {
+            val textStyle = MaterialTheme.typography.body2
+            ProvideTextStyle(value = textStyle) {
+                when {
+                    action == null -> TextOnlySnackbar(text)
+                    actionOnNewLine -> NewLineButtonSnackbar(text, action)
+                    else -> OneRowSnackbar(text, action)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TextOnlySnackbar(text: @Composable() () -> Unit) {
+private fun TextOnlySnackbar(text: @Composable () -> Unit) {
     Layout(
-        text, modifier = LayoutPadding(left = HorizontalSpacing, right = HorizontalSpacing)
-    ) { measurables, constraints ->
+        text,
+        modifier = Modifier.padding(start = HorizontalSpacing, end = HorizontalSpacing)
+    ) { measurables, constraints, _ ->
         require(measurables.size == 1) {
             "text for Snackbar expected to have exactly only one child"
         }
@@ -163,46 +118,49 @@ private fun TextOnlySnackbar(text: @Composable() () -> Unit) {
 
 @Composable
 private fun NewLineButtonSnackbar(
-    text: @Composable() () -> Unit,
-    button: @Composable() () -> Unit
+    text: @Composable () -> Unit,
+    action: @Composable () -> Unit
 ) {
     Column(
-        modifier = LayoutExpandedWidth + LayoutPadding(
-            left = HorizontalSpacing,
-            right = HorizontalSpacingButtonSide,
-            bottom = SeparateButtonExtraY
-        )
+        modifier = Modifier.fillMaxWidth()
+            .padding(
+                start = HorizontalSpacing,
+                end = HorizontalSpacingButtonSide,
+                bottom = SeparateButtonExtraY
+            )
     ) {
-        AlignmentLineOffset(alignmentLine = LastBaseline, after = LongButtonVerticalOffset) {
-            AlignmentLineOffset(alignmentLine = FirstBaseline, before = HeightToFirstLine) {
-                Container(LayoutPadding(right = HorizontalSpacingButtonSide), children = text)
-            }
-        }
-        Container(modifier = LayoutGravity.End, children = button)
+        Box(
+            Modifier
+                .relativePaddingFrom(LastBaseline, after = LongButtonVerticalOffset)
+                .relativePaddingFrom(FirstBaseline, before = HeightToFirstLine)
+                .padding(end = HorizontalSpacingButtonSide),
+            children = text
+        )
+        Box(Modifier.gravity(Alignment.End), children = action)
     }
 }
 
 @Composable
 private fun OneRowSnackbar(
-    text: @Composable() () -> Unit,
-    button: @Composable() () -> Unit
+    text: @Composable () -> Unit,
+    action: @Composable () -> Unit
 ) {
+    val textTag = "text"
+    val actionTag = "action"
     Layout(
-        text, button,
-        modifier = LayoutPadding(left = HorizontalSpacing, right = HorizontalSpacingButtonSide)
-    ) { measurables, constraints ->
-        require(measurables[text].size == 1) {
-            "text for Snackbar expected to have exactly only one child"
-        }
-        require(measurables[button].size == 1) {
-            "button for Snackbar expected to have exactly only one child"
-        }
-        val buttonPlaceable = measurables[button].first().measure(constraints)
+        {
+            Box(Modifier.tag(textTag), children = text)
+            Box(Modifier.tag(actionTag), children = action)
+        },
+        modifier = Modifier.padding(start = HorizontalSpacing, end = HorizontalSpacingButtonSide)
+    ) { measurables, constraints, _ ->
+        val buttonPlaceable = measurables.first { it.tag == actionTag }.measure(constraints)
         val textMaxWidth =
             (constraints.maxWidth - buttonPlaceable.width - TextEndExtraSpacing.toIntPx())
                 .coerceAtLeast(constraints.minWidth)
-        val textPlaceable = measurables[text].first()
-            .measure(constraints.copy(minHeight = IntPx.Zero, maxWidth = textMaxWidth))
+        val textPlaceable = measurables.first { it.tag == textTag }.measure(
+            constraints.copy(minHeight = IntPx.Zero, maxWidth = textMaxWidth)
+        )
 
         val firstTextBaseline =
             requireNotNull(textPlaceable[FirstBaseline]) { "No baselines for text" }
@@ -219,7 +177,7 @@ private fun OneRowSnackbar(
             val minContainerHeight = MinHeightOneLine.toIntPx()
             val contentHeight = buttonPlaceable.height + SingleTextYPadding.toIntPx() * 2
             containerHeight = max(minContainerHeight, contentHeight)
-            val buttonBaseline = buttonPlaceable.get(FirstBaseline)
+            val buttonBaseline = buttonPlaceable[FirstBaseline]
             buttonPlaceY =
                 buttonBaseline?.let { baselineOffset - it } ?: SingleTextYPadding.toIntPx()
         } else {
@@ -236,20 +194,34 @@ private fun OneRowSnackbar(
     }
 }
 
-// TODO: remove this when primary light variant is figured out in MaterialTheme
-private fun makePrimaryVariantLight(primary: Color): Color {
-    val blendColor = Color.White.copy(alpha = 0.6f)
-    return Color(
-        red = blendColor.red * blendColor.alpha + primary.red * (1 - blendColor.alpha),
-        green = blendColor.green * blendColor.alpha + primary.green * (1 - blendColor.alpha),
-        blue = blendColor.blue * blendColor.alpha + primary.blue * (1 - blendColor.alpha)
-    )
+/**
+ * Provides a best-effort 'primary' color to be used as the primary color inside a [Snackbar].
+ * Given that [Snackbar]s have an 'inverted' theme, i.e in a light theme they appear dark, and
+ * in a dark theme they appear light, just using [ColorPalette.primary] will not work, and has
+ * incorrect contrast.
+ *
+ * If your light theme has a corresponding dark theme, you should instead directly use
+ * [ColorPalette.primary] from the dark theme when in a light theme, and use
+ * [ColorPalette.primaryVariant] from the dark theme when in a dark theme.
+ *
+ * When in a light theme, this function applies a color overlay to [ColorPalette.primary] from
+ * [colors] to attempt to reduce the contrast, and when in a dark theme this function uses
+ * [ColorPalette.primaryVariant].
+ *
+ * @param colors the [ColorPalette] to calculate the Snackbar primary color for
+ */
+fun snackbarPrimaryColorFor(colors: ColorPalette): Color {
+    return if (colors.isLight) {
+        val primary = colors.primary
+        val overlayColor = colors.surface.copy(alpha = 0.6f)
+
+        overlayColor.compositeOver(primary)
+    } else {
+        colors.primaryVariant
+    }
 }
 
-private val TextMaxLines = 2
-private val SnackbarOverlayAlpha = 0.8f
-private val SnackbarShape = RoundedCornerShape(4.dp)
-private val SnackbarElevation = 6.dp
+private const val SnackbarOverlayAlpha = 0.8f
 
 private val MinHeightOneLine = 48.dp
 private val MinHeightTwoLines = 68.dp

@@ -34,11 +34,24 @@ import org.jetbrains.kotlin.types.typeUtil.replaceAnnotations
 
 object ComposeFqNames {
     val Composable = ComposeUtils.composeFqName("Composable")
-    val Pivotal = ComposeUtils.composeFqName("Pivotal")
+    val CurrentComposerIntrinsic = ComposeUtils.composeFqName("<get-currentComposer>")
+    val Direct = ComposeUtils.composeFqName("Direct")
+    val restartableFunction = FqName.fromSegments(listOf(
+        "androidx",
+        "compose",
+        "internal",
+        "restartableFunction"
+    ))
+    val remember = ComposeUtils.composeFqName("remember")
+    val key = ComposeUtils.composeFqName("key")
     val StableMarker = ComposeUtils.composeFqName("StableMarker")
-    val HiddenAttribute = ComposeUtils.composeFqName("HiddenAttribute")
+    val Stable = ComposeUtils.composeFqName("Stable")
+    val Composer = ComposeUtils.composeFqName("Composer")
+    val Untracked = ComposeUtils.composeFqName("Untracked")
+    val UiComposer = FqName.fromSegments(listOf("androidx", "ui", "node", "UiComposer"))
     val Package = FqName.fromSegments(listOf("androidx", "compose"))
     val Function0 = FqName.fromSegments(listOf("kotlin", "jvm", "functions", "Function0"))
+    val Function1 = FqName.fromSegments(listOf("kotlin", "jvm", "functions", "Function1"))
     fun makeComposableAnnotation(module: ModuleDescriptor): AnnotationDescriptor =
         object : AnnotationDescriptor {
             override val type: KotlinType
@@ -65,10 +78,10 @@ fun KotlinType.isMarkedStable(): Boolean =
                     (constructor.declarationDescriptor?.annotations?.hasStableMarker() ?: false))
 fun Annotated.hasComposableAnnotation(): Boolean =
     annotations.findAnnotation(ComposeFqNames.Composable) != null
-fun Annotated.hasPivotalAnnotation(): Boolean =
-    annotations.findAnnotation(ComposeFqNames.Pivotal) != null
-fun Annotated.hasHiddenAttributeAnnotation(): Boolean =
-    annotations.findAnnotation(ComposeFqNames.HiddenAttribute) != null
+fun Annotated.hasDirectAnnotation(): Boolean =
+    annotations.findAnnotation(ComposeFqNames.Direct) != null
+fun Annotated.hasUntrackedAnnotation(): Boolean =
+    annotations.findAnnotation(ComposeFqNames.Untracked) != null
 
 internal val KotlinType.isSpecialType: Boolean get() =
     this === NO_EXPECTED_TYPE || this === UNIT_EXPECTED_TYPE

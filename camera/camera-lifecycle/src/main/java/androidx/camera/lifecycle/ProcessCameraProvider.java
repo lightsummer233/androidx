@@ -20,19 +20,25 @@ import android.app.Application;
 import android.content.Context;
 import android.os.Handler;
 
+import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
 import androidx.camera.core.Camera;
 import androidx.camera.core.CameraInfoUnavailableException;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.CameraUnavailableException;
 import androidx.camera.core.CameraX;
 import androidx.camera.core.CameraXConfig;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageCapture;
+import androidx.camera.core.InitializationException;
 import androidx.camera.core.Preview;
 import androidx.camera.core.UseCase;
+import androidx.camera.core.UseCaseGroup;
 import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.impl.utils.futures.FutureCallback;
 import androidx.camera.core.impl.utils.futures.Futures;
 import androidx.core.util.Preconditions;
 import androidx.lifecycle.Lifecycle;
@@ -43,7 +49,7 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.util.List;
 
 /**
- * A {@link LifecycleCameraProvider} which can be used to bind to any {@link LifecycleOwner}
+ * A singleton which can be used to bind the lifecycle of cameras to any {@link LifecycleOwner}
  * within an application's process.
  *
  * <p>Only a single process camera provider can exist within a process, and it can be retrieved
@@ -63,33 +69,37 @@ public final class ProcessCameraProvider implements LifecycleCameraProvider {
 
 
     /**
-     * Retrieves the {@link LifecycleCameraProvider} associated with the current process.
+     * Retrieves the {@link ProcessCameraProvider} associated with the current process.
      *
      * <p>The instance returned here can be used to bind use cases to any
      * {@link LifecycleOwner} with
      * {@link #bindToLifecycle(LifecycleOwner, CameraSelector, UseCase...)}.
-     *
-     * <p>The instance must be initialized by subclassing the application's {@link Application}
-     * class and implementing {@link CameraXConfig.Provider}. For example, the following will
-     * initialize this process camera provider with a
+     * <p>The instance's configuration may be customized by subclassing the application's
+     * {@link Application} class and implementing {@link CameraXConfig.Provider}.  For example, the
+     * following will initialize this process camera provider with a
      * {@linkplain androidx.camera.camera2.Camera2Config Camera2 implementation} from
-     * {@link androidx.camera.camera2}.
+     * {@link androidx.camera.camera2}, and with a custom executor.
      * <p/>
      * <pre>
      * public class MyApplication extends Application implements CameraXConfig.Provider {
      *     {@literal @}Override
      *     public CameraXConfig getCameraXConfig() {
-     *         return Camera2Config.defaultConfig(Application.this);
+     *         return CameraXConfig.Builder.fromConfig(Camera2Config.defaultConfig())
+     *                    .setCameraExecutor(myExecutor)
+     *                    .build();
      *     }
      *
      *     . . .
      * }
      * </pre>
+     * If no {@link CameraXConfig.Provider} is implemented, a default configuration will be used.
      *
      * @return A future which will contain the {@link ProcessCameraProvider}. Cancellation of
-     * this future is a no-op.
-     * @throws IllegalStateException if no {@link CameraXConfig} has been provided by the
-     * application.
+     * this future is a no-op. This future may fail with an {@link InitializationException} and
+     * associated cause that can be retrieved by {@link Throwable#getCause()). The cause will be
+     * a {@link CameraUnavailableException} if it fails to access any camera during initialization.
+     * @throws IllegalStateException if CameraX fails to initialize via a default provider or a
+     *                               CameraXConfig.Provider.
      */
     @NonNull
     public static ListenableFuture<ProcessCameraProvider> getInstance(
@@ -122,7 +132,18 @@ public final class ProcessCameraProvider implements LifecycleCameraProvider {
     @RestrictTo(Scope.TESTS)
     public static void initializeInstance(@NonNull Context context,
             @NonNull CameraXConfig cameraXConfig) {
-        CameraX.initialize(context, cameraXConfig);
+        ListenableFuture<Void> future = CameraX.initialize(context, cameraXConfig);
+        Futures.addCallback(future, new FutureCallback<Void>() {
+            @Override
+            public void onSuccess(@Nullable Void result) {
+            }
+
+            @Override
+            public void onFailure(Throwable t) {
+                // Throw the unexpected error.
+                throw new RuntimeException(t);
+            }
+        }, CameraXExecutors.directExecutor());
     }
 
     /**
@@ -183,6 +204,12 @@ public final class ProcessCameraProvider implements LifecycleCameraProvider {
      * cameras, but the same lifecycle, only one of the cameras will operate at a time. The
      * non-operating camera will not become active until it is the only camera with use cases bound.
      *
+     * <p>The {@link Camera} returned is determined by the given camera selector, plus other
+     * internal requirements, possibly from use case configurations. The camera returned from
+     * bindToLifecycle may differ from the camera determined solely by a camera selector. If the
+     * camera selector can't resolve a camera under the requirements, an IllegalArgumentException
+     * will be thrown.
+     *
      * <p>Only {@link UseCase} bound to latest active {@link Lifecycle} can keep alive.
      * {@link UseCase} bound to other {@link Lifecycle} will be stopped.
      *
@@ -191,18 +218,45 @@ public final class ProcessCameraProvider implements LifecycleCameraProvider {
      * @param cameraSelector The camera selector which determines the camera to use for set of
      *                       use cases.
      * @param useCases       The use cases to bind to a lifecycle.
-     * @return The {@link Camera} instance which is determined by the camera selector.
+     * @return The {@link Camera} instance which is determined by the camera selector and
+     * internal requirements.
      * @throws IllegalStateException    If the use case has already been bound to another lifecycle
      *                                  or method is not called on main thread.
      * @throws IllegalArgumentException If the provided camera selector is unable to resolve a
      *                                  camera to be used for the given use cases.
      */
     @SuppressWarnings("lambdaLast")
+    @MainThread
     @NonNull
     public Camera bindToLifecycle(@NonNull LifecycleOwner lifecycleOwner,
             @NonNull CameraSelector cameraSelector,
             @NonNull UseCase... useCases) {
-        return CameraX.bindToLifecycle(lifecycleOwner, cameraSelector, useCases);
+        return CameraX.bindToLifecycle(lifecycleOwner, cameraSelector, null, useCases);
+    }
+
+    /**
+     * Binds a {@link UseCaseGroup} to a {@link LifecycleOwner}.
+     *
+     * <p> Similar to {@link #bindToLifecycle(LifecycleOwner, CameraSelector, UseCase[])},
+     * with the addition that the bound collection of {@link UseCase} share parameters
+     * defined by {@link UseCaseGroup} such as consistent camera sensor rect across all
+     * {@link UseCase}s.
+     *
+     * <p> If one {@link UseCase} is in multiple {@link UseCaseGroup}s, it will be linked to
+     * the {@link UseCaseGroup} in the latest
+     * {@link #bindToLifecycle(LifecycleOwner, CameraSelector, UseCaseGroup)} call.
+     *
+     * @hide
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @SuppressWarnings("lambdaLast")
+    @MainThread
+    @NonNull
+    public Camera bindToLifecycle(@NonNull LifecycleOwner lifecycleOwner,
+            @NonNull CameraSelector cameraSelector,
+            @NonNull UseCaseGroup useCaseGroup) {
+        return CameraX.bindToLifecycle(lifecycleOwner, cameraSelector,
+                useCaseGroup.getViewPort(), useCaseGroup.getUseCases());
     }
 
     @Override
@@ -210,11 +264,13 @@ public final class ProcessCameraProvider implements LifecycleCameraProvider {
         return CameraX.isBound(useCase);
     }
 
+    @MainThread
     @Override
     public void unbind(@NonNull UseCase... useCases) {
         CameraX.unbind(useCases);
     }
 
+    @MainThread
     @Override
     public void unbindAll() {
         CameraX.unbindAll();

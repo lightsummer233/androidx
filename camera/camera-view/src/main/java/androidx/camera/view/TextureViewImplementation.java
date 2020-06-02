@@ -16,47 +16,112 @@
 
 package androidx.camera.view;
 
-import android.content.Context;
-import android.graphics.Matrix;
+import static androidx.camera.core.SurfaceRequest.Result;
+
+import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.util.Log;
-import android.util.Size;
 import android.view.Surface;
 import android.view.TextureView;
-import android.view.WindowManager;
+import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
-import androidx.camera.core.Preview;
+import androidx.annotation.Nullable;
+import androidx.camera.core.SurfaceRequest;
+import androidx.camera.core.impl.utils.executor.CameraXExecutors;
+import androidx.camera.core.impl.utils.futures.FutureCallback;
+import androidx.camera.core.impl.utils.futures.Futures;
 import androidx.concurrent.futures.CallbackToFutureAdapter;
 import androidx.core.content.ContextCompat;
 import androidx.core.util.Preconditions;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * The {@link TextureView} implementation for {@link PreviewView}
  */
-public class TextureViewImplementation implements PreviewView.Implementation {
+final class TextureViewImplementation extends PreviewViewImplementation {
 
     private static final String TAG = "TextureViewImpl";
 
     TextureView mTextureView;
     SurfaceTexture mSurfaceTexture;
-    private Size mResolution;
-    ListenableFuture<Void> mSurfaceReleaseFuture;
-    CallbackToFutureAdapter.Completer<Surface> mSurfaceCompleter;
+    ListenableFuture<Result> mSurfaceReleaseFuture;
+    SurfaceRequest mSurfaceRequest;
+    boolean mIsSurfaceTextureDetachedFromView = false;
+    SurfaceTexture mDetachedSurfaceTexture;
+
+    AtomicReference<CallbackToFutureAdapter.Completer<Void>> mNextFrameCompleter =
+            new AtomicReference<>();
+
+    @Nullable
+    OnSurfaceNotInUseListener mOnSurfaceNotInUseListener;
+
+    @Nullable
+    @Override
+    View getPreview() {
+        return mTextureView;
+    }
 
     @Override
-    public void init(@NonNull FrameLayout parent) {
-        mTextureView = new TextureView(parent.getContext());
+    void onAttachedToWindow() {
+        reattachSurfaceTexture();
+    }
+
+    @Override
+    void onDetachedFromWindow() {
+        mIsSurfaceTextureDetachedFromView = true;
+    }
+
+    @Override
+    void onSurfaceRequested(@NonNull SurfaceRequest surfaceRequest,
+            @Nullable OnSurfaceNotInUseListener onSurfaceNotInUseListener) {
+        mResolution = surfaceRequest.getResolution();
+        mOnSurfaceNotInUseListener = onSurfaceNotInUseListener;
+        initializePreview();
+        if (mSurfaceRequest != null) {
+            mSurfaceRequest.willNotProvideSurface();
+        }
+
+        mSurfaceRequest = surfaceRequest;
+
+        surfaceRequest.addRequestCancellationListener(
+                ContextCompat.getMainExecutor(mTextureView.getContext()),
+                () -> {
+                    if (mSurfaceRequest != null && mSurfaceRequest == surfaceRequest) {
+                        mSurfaceRequest = null;
+                        mSurfaceReleaseFuture = null;
+                    }
+
+                    notifySurfaceNotInUse();
+                });
+
+        tryToProvidePreviewSurface();
+    }
+
+    private void notifySurfaceNotInUse() {
+        if (mOnSurfaceNotInUseListener != null) {
+            mOnSurfaceNotInUseListener.onSurfaceNotInUse();
+            mOnSurfaceNotInUseListener = null;
+        }
+    }
+
+    @Override
+    public void initializePreview() {
+        Preconditions.checkNotNull(mParent);
+        Preconditions.checkNotNull(mResolution);
+
+        mTextureView = new TextureView(mParent.getContext());
         mTextureView.setLayoutParams(
-                new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
+                new FrameLayout.LayoutParams(mResolution.getWidth(), mResolution.getHeight()));
         mTextureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override
             public void onSurfaceTextureAvailable(final SurfaceTexture surfaceTexture,
                     final int width, final int height) {
+                Log.d(TAG, "SurfaceTexture available. Size: " + width +  "x" + height);
                 mSurfaceTexture = surfaceTexture;
                 tryToProvidePreviewSurface();
             }
@@ -64,13 +129,12 @@ public class TextureViewImplementation implements PreviewView.Implementation {
             @Override
             public void onSurfaceTextureSizeChanged(final SurfaceTexture surfaceTexture,
                     final int width, final int height) {
-                Log.d(TAG, "onSurfaceTextureSizeChanged(width:" + width + ", height: " + height
-                        + " )");
+                Log.d(TAG, "SurfaceTexture size changed: " + width +  "x" + height);
             }
 
             /**
              * If a surface has been provided to the camera (meaning
-             * {@link TextureViewImplementation#mSurfaceCompleter} is null), but the camera
+             * {@link TextureViewImplementation#mSurfaceRequest} is null), but the camera
              * is still using it (meaning {@link TextureViewImplementation#mSurfaceReleaseFuture} is
              * not null), a listener must be added to
              * {@link TextureViewImplementation#mSurfaceReleaseFuture} to ensure the surface
@@ -81,10 +145,31 @@ public class TextureViewImplementation implements PreviewView.Implementation {
              */
             @Override
             public boolean onSurfaceTextureDestroyed(final SurfaceTexture surfaceTexture) {
+                Log.d(TAG, "SurfaceTexture destroyed");
                 mSurfaceTexture = null;
-                if (mSurfaceCompleter == null && mSurfaceReleaseFuture != null) {
-                    mSurfaceReleaseFuture.addListener(surfaceTexture::release,
-                            ContextCompat.getMainExecutor(mTextureView.getContext()));
+                if (mSurfaceRequest == null && mSurfaceReleaseFuture != null) {
+                    Futures.addCallback(mSurfaceReleaseFuture,
+                            new FutureCallback<Result>() {
+                                @Override
+                                public void onSuccess(Result result) {
+                                    Preconditions.checkState(result.getResultCode()
+                                                    != Result.RESULT_SURFACE_ALREADY_PROVIDED,
+                                            "Unexpected result from SurfaceRequest. Surface was "
+                                                    + "provided twice.");
+                                    surfaceTexture.release();
+                                    if (mDetachedSurfaceTexture != null) {
+                                        mDetachedSurfaceTexture = null;
+                                    }
+                                }
+
+                                @Override
+                                public void onFailure(Throwable t) {
+                                    throw new IllegalStateException("SurfaceReleaseFuture did not "
+                                            + "complete nicely.", t);
+                                }
+                            }, ContextCompat.getMainExecutor(mTextureView.getContext()));
+
+                    mDetachedSurfaceTexture = surfaceTexture;
                     return false;
                 } else {
                     return true;
@@ -93,72 +178,83 @@ public class TextureViewImplementation implements PreviewView.Implementation {
 
             @Override
             public void onSurfaceTextureUpdated(final SurfaceTexture surfaceTexture) {
+                CallbackToFutureAdapter.Completer<Void> completer =
+                        mNextFrameCompleter.getAndSet(null);
+
+                if (completer != null) {
+                    completer.set(null);
+                }
             }
         });
-        parent.addView(mTextureView);
-    }
 
-    @NonNull
-    @Override
-    public Preview.PreviewSurfaceProvider getPreviewSurfaceProvider() {
-        return (resolution, surfaceReleaseFuture) -> {
-            mResolution = resolution;
-            mSurfaceReleaseFuture = surfaceReleaseFuture;
-
-            return CallbackToFutureAdapter.getFuture(
-                    (CallbackToFutureAdapter.Resolver<Surface>) completer -> {
-                        completer.addCancellationListener(() -> {
-                            Preconditions.checkState(mSurfaceCompleter == completer);
-                            mSurfaceCompleter = null;
-                            mSurfaceReleaseFuture = null;
-                        }, ContextCompat.getMainExecutor(mTextureView.getContext()));
-                        mSurfaceCompleter = completer;
-                        tryToProvidePreviewSurface();
-                        return "provide preview surface";
-                    });
-        };
+        // Even though PreviewView calls `removeAllViews()` before calling init(), it should be
+        // called again here in case `getPreviewSurfaceProvider()` is called more than once on
+        // the same TextureViewImplementation instance.
+        mParent.removeAllViews();
+        mParent.addView(mTextureView);
     }
 
     @SuppressWarnings("WeakerAccess")
     void tryToProvidePreviewSurface() {
-        /*
-          Should only continue if:
-          - The preview size has been specified.
-          - The textureView's surfaceTexture is available (after TextureView
-          .SurfaceTextureListener#onSurfaceTextureAvailable is invoked)
-          - The surfaceCompleter has been set (after CallbackToFutureAdapter
-          .Resolver#attachCompleter is invoked).
-         */
-        if (mResolution == null || mSurfaceTexture == null || mSurfaceCompleter == null) {
+        if (mResolution == null || mSurfaceTexture == null || mSurfaceRequest == null) {
             return;
         }
 
         mSurfaceTexture.setDefaultBufferSize(mResolution.getWidth(), mResolution.getHeight());
 
         final Surface surface = new Surface(mSurfaceTexture);
-        final ListenableFuture<Void> surfaceReleaseFuture = mSurfaceReleaseFuture;
+        final ListenableFuture<Result> surfaceReleaseFuture =
+                CallbackToFutureAdapter.getFuture(completer -> {
+                    Log.d(TAG, "Surface set on Preview.");
+                    mSurfaceRequest.provideSurface(surface,
+                            CameraXExecutors.directExecutor(), completer::set);
+                    return "provideSurface[request=" + mSurfaceRequest + " surface=" + surface
+                            + "]";
+                });
+        mSurfaceReleaseFuture = surfaceReleaseFuture;
         mSurfaceReleaseFuture.addListener(() -> {
+            Log.d(TAG, "Safe to release surface.");
+            notifySurfaceNotInUse();
             surface.release();
             if (mSurfaceReleaseFuture == surfaceReleaseFuture) {
                 mSurfaceReleaseFuture = null;
             }
         }, ContextCompat.getMainExecutor(mTextureView.getContext()));
 
-        mSurfaceCompleter.set(surface);
-        mSurfaceCompleter = null;
-
-        transformPreview();
+        mSurfaceRequest = null;
+        onSurfaceProvided();
     }
 
-    private void transformPreview() {
-        final WindowManager windowManager =
-                (WindowManager) mTextureView.getContext().getSystemService(Context.WINDOW_SERVICE);
-        if (windowManager == null) {
-            return;
+    private void reattachSurfaceTexture() {
+        if (mIsSurfaceTextureDetachedFromView
+                && mDetachedSurfaceTexture != null
+                && mTextureView.getSurfaceTexture() != mDetachedSurfaceTexture) {
+            mTextureView.setSurfaceTexture(mDetachedSurfaceTexture);
+            mDetachedSurfaceTexture = null;
+            mIsSurfaceTextureDetachedFromView = false;
         }
-        final int rotation = windowManager.getDefaultDisplay().getRotation();
-        final Matrix transformMatrix = ScaleTypeTransform.transformCenterCrop(mResolution,
-                mTextureView, rotation);
-        mTextureView.setTransform(transformMatrix);
+    }
+
+    @Override
+    @NonNull
+    ListenableFuture<Void> waitForNextFrame() {
+        return CallbackToFutureAdapter.getFuture(
+                completer -> {
+                    mNextFrameCompleter.set(completer);
+                    return "textureViewImpl_waitForNextFrame";
+                }
+        );
+    }
+
+    @Nullable
+    @Override
+    Bitmap getPreviewBitmap() {
+        // If textureView is still null or its SurfaceTexture isn't available yet, return null
+        if (mTextureView == null || !mTextureView.isAvailable()) {
+            return null;
+        }
+
+        // Get bitmap of the SurfaceTexture's display contents
+        return mTextureView.getBitmap();
     }
 }

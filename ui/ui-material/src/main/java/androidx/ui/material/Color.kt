@@ -18,11 +18,16 @@ package androidx.ui.material
 
 import androidx.compose.Ambient
 import androidx.compose.Composable
-import androidx.compose.Model
+import androidx.compose.StructurallyEqual
+import androidx.compose.mutableStateOf
+import androidx.compose.Providers
+import androidx.compose.getValue
 import androidx.compose.remember
+import androidx.compose.setValue
+import androidx.compose.staticAmbientOf
 import androidx.ui.foundation.contentColor
 import androidx.ui.graphics.Color
-import kotlin.reflect.KProperty
+import androidx.ui.graphics.useOrElse
 
 /**
  * Collection of colors in the
@@ -46,9 +51,8 @@ interface ColorPalette {
      * The secondary color provides more ways to accent and distinguish your product.
      * Secondary colors are best for:
      * - Floating action buttons
-     * - Selection controls, like sliders and switches
+     * - Selection controls, like checkboxes and radio buttons
      * - Highlighting selected text
-     * - Progress bars
      * - Links and headlines
      */
     val secondary: Color
@@ -178,11 +182,11 @@ fun darkColorPalette(
  * [ColorPalette.onPrimary]. If [color] is not present in the theme, this will return `null`.
  *
  * @return the matching `on` color for [color]. If [color] is not part of the theme's
- * [ColorPalette], then returns `null`.
+ * [ColorPalette], then returns [Color.Unset].
  *
  * @see contentColorFor
  */
-fun ColorPalette.contentColorFor(color: Color): Color? {
+fun ColorPalette.contentColorFor(color: Color): Color {
     return when (color) {
         primary -> onPrimary
         primaryVariant -> onPrimary
@@ -191,7 +195,7 @@ fun ColorPalette.contentColorFor(color: Color): Color? {
         background -> onBackground
         surface -> onSurface
         error -> onError
-        else -> null
+        else -> Color.Unset
     }
 }
 
@@ -204,7 +208,7 @@ fun ColorPalette.contentColorFor(color: Color): Color? {
  */
 @Composable
 fun contentColorFor(color: Color) =
-    MaterialTheme.colors().contentColorFor(color) ?: contentColor()
+    MaterialTheme.colors.contentColorFor(color).useOrElse { contentColor() }
 
 /**
  * Default observable backing implementation for [ColorPalette].
@@ -215,7 +219,7 @@ fun contentColorFor(color: Color) =
  * components that consume the specific color(s) that have been changed - so this default
  * implementation is intended to be memoized in the ambient, and then when a new immutable
  * [ColorPalette] is provided, we can simply diff and update any values that need to be changed.
- * Because the internal values are provided by an @Model delegate class, components consuming the
+ * Because the internal values are provided by an State delegate class, components consuming the
  * specific color will be recomposed, while everything else will remain the same. This allows for
  * large performance improvements when the theme is being changed, especially if it is being
  * animated.
@@ -252,37 +256,19 @@ private class ObservableColorPalette(
         isLight = colorPalette.isLight
     )
 
-    override var primary by ObservableColor(primary)
-    override var primaryVariant by ObservableColor(primaryVariant)
-    override var secondary by ObservableColor(secondary)
-    override var secondaryVariant by ObservableColor(secondaryVariant)
-    override var background by ObservableColor(background)
-    override var surface by ObservableColor(surface)
-    override var error by ObservableColor(error)
-    override var onPrimary by ObservableColor(onPrimary)
-    override var onSecondary by ObservableColor(onSecondary)
-    override var onBackground by ObservableColor(onBackground)
-    override var onSurface by ObservableColor(onSurface)
-    override var onError by ObservableColor(onError)
-    override var isLight by ObservableBoolean(isLight)
-}
-
-@Model
-private class ObservableColor(var color: Color) {
-    operator fun getValue(thisObj: Any?, property: KProperty<*>) = color
-
-    operator fun setValue(thisObj: Any?, property: KProperty<*>, next: Color) {
-        if (color != next) color = next
-    }
-}
-
-@Model
-private class ObservableBoolean(var boolean: Boolean) {
-    operator fun getValue(thisObj: Any?, property: KProperty<*>) = boolean
-
-    operator fun setValue(thisObj: Any?, property: KProperty<*>, next: Boolean) {
-        if (boolean != next) boolean = next
-    }
+    override var primary by mutableStateOf(primary, StructurallyEqual)
+    override var primaryVariant by mutableStateOf(primaryVariant, StructurallyEqual)
+    override var secondary by mutableStateOf(secondary, StructurallyEqual)
+    override var secondaryVariant by mutableStateOf(secondaryVariant, StructurallyEqual)
+    override var background by mutableStateOf(background, StructurallyEqual)
+    override var surface by mutableStateOf(surface, StructurallyEqual)
+    override var error by mutableStateOf(error, StructurallyEqual)
+    override var onPrimary by mutableStateOf(onPrimary, StructurallyEqual)
+    override var onSecondary by mutableStateOf(onSecondary, StructurallyEqual)
+    override var onBackground by mutableStateOf(onBackground, StructurallyEqual)
+    override var onSurface by mutableStateOf(onSurface, StructurallyEqual)
+    override var onError by mutableStateOf(onError, StructurallyEqual)
+    override var isLight by mutableStateOf(isLight, StructurallyEqual)
 }
 
 /**
@@ -311,14 +297,14 @@ private fun ObservableColorPalette.updateColorsFrom(other: ColorPalette): Observ
  * just provides the given palette in the [ColorAmbient] [Ambient].
  */
 @Composable
-internal fun ProvideColorPalette(colorPalette: ColorPalette, children: @Composable() () -> Unit) {
+internal fun ProvideColorPalette(colorPalette: ColorPalette, content: @Composable () -> Unit) {
     val palette = when (colorPalette) {
         is ObservableColorPalette -> {
             (remember { ObservableColorPalette(colorPalette) }).updateColorsFrom(colorPalette)
         }
         else -> colorPalette
     }
-    ColorAmbient.Provider(palette, children)
+    Providers(ColorAmbient provides palette, children = content)
 }
 
 /**
@@ -326,4 +312,4 @@ internal fun ProvideColorPalette(colorPalette: ColorPalette, children: @Composab
  *
  * To retrieve the current value of this ambient, use [MaterialTheme.colors].
  */
-internal val ColorAmbient = Ambient.of { lightColorPalette() }
+internal val ColorAmbient = staticAmbientOf { lightColorPalette() }

@@ -35,6 +35,7 @@ dependencies {
     api(gradleApi())
     implementation(GSON)
     testImplementation(gradleTestKit())
+    testImplementation(project(":internal-testutils-gradle-plugin"))
     testImplementation(JUNIT)
 }
 
@@ -57,7 +58,6 @@ androidx {
     name = "Android Navigation TypeSafe Arguments Gradle Plugin"
     publish = Publish.SNAPSHOT_AND_RELEASE
     toolingProject = true
-    mavenVersion = LibraryVersions.NAVIGATION
     mavenGroup = LibraryGroups.NAVIGATION
     inceptionYear = "2017"
     description = "Android Navigation TypeSafe Arguments Gradle Plugin"

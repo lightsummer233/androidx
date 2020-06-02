@@ -16,6 +16,8 @@
 
 package androidx.compose
 
+import kotlinx.coroutines.CoroutineScope
+
 abstract class Recomposer {
 
     companion object {
@@ -25,6 +27,13 @@ abstract class Recomposer {
          *
          * @return true if there're pending changes in this thread, false otherwise
          */
+        @Deprecated(
+            "Use the Recomposer instance fun instead",
+            ReplaceWith(
+                "Recomposer.current().hasPendingChanges()",
+                "androidx.compose.Recomposer"
+            )
+        )
         fun hasPendingChanges() = current().hasPendingChanges()
 
         /**
@@ -38,54 +47,79 @@ abstract class Recomposer {
             return threadRecomposer.get()
         }
 
-        internal fun recompose(component: Component, composer: Composer<*>) =
-            current().recompose(component, composer)
-
         private val threadRecomposer = ThreadLocal { createRecomposer() }
     }
 
     private val composers = mutableSetOf<Composer<*>>()
 
-    @Suppress("PLUGIN_WARNING")
-    private fun recompose(component: Component, composer: Composer<*>) {
-        composer.runWithCurrent {
-            val composerWasComposing = composer.isComposing
+    // TODO: This will be provided differently once the recomposer is driven via coroutine dispatch
+    @InternalComposeApi
+    abstract val effectCoroutineScope: CoroutineScope
+
+    // TODO: This will be provided differently once the recomposer is driven via coroutine dispatch
+    @InternalComposeApi
+    abstract val compositionFrameClock: CompositionFrameClock
+
+    @Suppress("PLUGIN_WARNING", "PLUGIN_ERROR")
+    internal fun recompose(composable: @Composable () -> Unit, composer: Composer<*>) {
+        val composerWasComposing = composer.isComposing
+        val prevComposer = currentComposerInternal
+        try {
             try {
                 composer.isComposing = true
-                trace("Compose:recompose") {
-                    composer.startRoot()
-                    composer.startGroup(invocation)
-                    component()
-                    composer.endGroup()
-                    composer.endRoot()
+                currentComposerInternal = composer
+                FrameManager.composing {
+                    trace("Compose:recompose") {
+                        var complete = false
+                        try {
+                            composer.startRoot()
+                            composer.startGroup(invocationKey, invocation)
+                            invokeComposable(composer, composable)
+                            composer.endGroup()
+                            composer.endRoot()
+                            complete = true
+                        } finally {
+                            if (!complete) composer.abortRoot()
+                        }
+                    }
                 }
             } finally {
                 composer.isComposing = composerWasComposing
             }
             // TODO(b/143755743)
+            if (!composerWasComposing) {
+                FrameManager.nextFrame()
+            }
             composer.applyChanges()
             if (!composerWasComposing) {
                 FrameManager.nextFrame()
             }
+        } finally {
+            currentComposerInternal = prevComposer
         }
     }
 
     private fun performRecompose(composer: Composer<*>): Boolean {
         if (composer.isComposing) return false
-        return composer.runWithCurrent {
-            var hadChanges: Boolean
-            try {
-                composer.isComposing = true
-                hadChanges = composer.recompose()
-                composer.applyChanges()
-            } finally {
-                composer.isComposing = false
+        val prevComposer = currentComposerInternal
+        val hadChanges: Boolean
+        try {
+            currentComposerInternal = composer
+            composer.isComposing = true
+            hadChanges = FrameManager.composing {
+                composer.recompose()
             }
-            hadChanges
+            composer.applyChanges()
+        } finally {
+            composer.isComposing = false
+            currentComposerInternal = prevComposer
         }
+        return hadChanges
     }
 
-    internal abstract fun hasPendingChanges(): Boolean
+    abstract fun hasPendingChanges(): Boolean
+
+    internal fun hasInvalidations() = composers.toTypedArray().any { it.hasInvalidations() }
 
     internal fun scheduleRecompose(composer: Composer<*>) {
         composers.add(composer)
@@ -101,7 +135,13 @@ abstract class Recomposer {
     protected fun dispatchRecomposes() {
         val cs = composers.toTypedArray()
         composers.clear()
+
+        // Ensure any committed frames in other threads are visible.
+        FrameManager.nextFrame()
+
         cs.forEach { performRecompose(it) }
+
+        // Ensure any changes made during composition are now visible to other threads.
         FrameManager.nextFrame()
     }
 
@@ -113,5 +153,3 @@ abstract class Recomposer {
     @TestOnly
     abstract fun recomposeSync()
 }
-
-internal expect fun createRecomposer(): Recomposer

@@ -45,14 +45,27 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.app.NavUtils;
 import androidx.core.app.TaskStackBuilder;
 import androidx.fragment.app.FragmentActivity;
+import androidx.lifecycle.ViewTreeLifecycleOwner;
+import androidx.lifecycle.ViewTreeViewModelStoreOwner;
+import androidx.savedstate.ViewTreeSavedStateRegistryOwner;
 
 /**
- * Base class for activities that use the
- * <a href="{@docRoot}tools/extras/support-library.html">support library</a> action bar features.
+ * Base class for activities that wish to use some of the newer platform features on older
+ * Android devices. Some of these backported features include:
  *
- * <p>You can add an {@link androidx.appcompat.app.ActionBar} to your activity when running on API level 7 or higher
- * by extending this class for your activity and setting the activity theme to
- * {@link androidx.appcompat.R.style#Theme_AppCompat Theme.AppCompat} or a similar theme.
+ * <ul>
+ *     <li>Using the action bar, including action items, navigation modes and more with
+ *     the {@link #setSupportActionBar(Toolbar)} API.</li>
+ *     <li>Built-in switching between light and dark themes by using the
+ *     {@link androidx.appcompat.R.style#Theme_AppCompat_DayNight Theme.AppCompat.DayNight} theme
+ *     and {@link AppCompatDelegate#setDefaultNightMode(int)} API.</li>
+ *     <li>Integration with <code>DrawerLayout</code> by using the
+ *     {@link #getDrawerToggleDelegate()} API.</li>
+ * </ul>
+ *
+ * <p>Note that every activity that extends this class has to be themed with
+ * {@link androidx.appcompat.R.style#Theme_AppCompat Theme.AppCompat} or a theme that extends
+ * that theme.</p>
  *
  * <div class="special reference">
  * <h3>Developer Guides</h3>
@@ -157,22 +170,34 @@ public class AppCompatActivity extends FragmentActivity implements AppCompatCall
 
     @Override
     public void setContentView(@LayoutRes int layoutResID) {
+        initViewTreeOwners();
         getDelegate().setContentView(layoutResID);
     }
 
     @Override
     public void setContentView(View view) {
+        initViewTreeOwners();
         getDelegate().setContentView(view);
     }
 
     @Override
     public void setContentView(View view, ViewGroup.LayoutParams params) {
+        initViewTreeOwners();
         getDelegate().setContentView(view, params);
     }
 
     @Override
     public void addContentView(View view, ViewGroup.LayoutParams params) {
+        initViewTreeOwners();
         getDelegate().addContentView(view, params);
+    }
+
+    private void initViewTreeOwners() {
+        // Set the view tree owners before setting the content view so that the inflation process
+        // and attach listeners will see them already present
+        ViewTreeLifecycleOwner.set(getWindow().getDecorView(), this);
+        ViewTreeViewModelStoreOwner.set(getWindow().getDecorView(), this);
+        ViewTreeSavedStateRegistryOwner.set(getWindow().getDecorView(), this);
     }
 
     @Override

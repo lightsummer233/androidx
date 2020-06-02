@@ -16,48 +16,51 @@
 
 package androidx.ui.material
 
+import android.os.Build
 import androidx.test.filters.LargeTest
-import androidx.ui.core.Dp
-import androidx.ui.core.IntPxSize
-import androidx.ui.core.TestTag
-import androidx.ui.core.dp
-import androidx.ui.core.ipx
-import androidx.ui.core.withDensity
+import androidx.test.filters.SdkSuppress
+import androidx.ui.core.Modifier
+import androidx.ui.core.testTag
+import androidx.ui.foundation.Box
 import androidx.ui.graphics.Color
-import androidx.ui.layout.Container
-import androidx.ui.material.surface.Surface
-import androidx.ui.semantics.Semantics
+import androidx.ui.layout.preferredSize
 import androidx.ui.test.assertPixels
 import androidx.ui.test.captureToBitmap
 import androidx.ui.test.createComposeRule
 import androidx.ui.test.findByTag
+import androidx.ui.unit.Dp
+import androidx.ui.unit.IntPxSize
+import androidx.ui.unit.dp
+import androidx.ui.unit.ipx
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 @LargeTest
+@SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
 @RunWith(Parameterized::class)
-class ElevationOverlayTest(private val elevation: Dp, private val expectedOverlayColor: Color) {
+class ElevationOverlayTest(private val elevation: Dp?, overlayColor: Color?) {
 
     private val Tag = "Surface"
     private val SurfaceSize = IntPxSize(10.ipx, 10.ipx)
+    private val expectedOverlayColor = overlayColor!!
 
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         // Mappings for elevation -> expected overlay color in dark theme
         fun initElevation(): Array<Any> = arrayOf(
-            arrayOf(0.dp, Color(0xFF121212)),
-            arrayOf(1.dp, Color(0xFF1E1E1E)),
-            arrayOf(2.dp, Color(0xFF232323)),
-            arrayOf(3.dp, Color(0xFF262626)),
-            arrayOf(4.dp, Color(0xFF282828)),
-            arrayOf(6.dp, Color(0xFF2B2B2B)),
-            arrayOf(8.dp, Color(0xFF2E2E2E)),
-            arrayOf(12.dp, Color(0xFF333333)),
-            arrayOf(16.dp, Color(0xFF353535)),
-            arrayOf(24.dp, Color(0xFF393939))
+            arrayOf(0.dp, Color(0xFF121212), null),
+            arrayOf(1.dp, Color(0xFF1E1E1E), null),
+            arrayOf(2.dp, Color(0xFF232323), null),
+            arrayOf(3.dp, Color(0xFF262626), null),
+            arrayOf(4.dp, Color(0xFF282828), null),
+            arrayOf(6.dp, Color(0xFF2B2B2B), null),
+            arrayOf(8.dp, Color(0xFF2E2E2E), null),
+            arrayOf(12.dp, Color(0xFF333333), null),
+            arrayOf(16.dp, Color(0xFF353535), null),
+            arrayOf(24.dp, Color(0xFF393939), null)
         )
     }
 
@@ -66,7 +69,7 @@ class ElevationOverlayTest(private val elevation: Dp, private val expectedOverla
 
     @Test
     fun correctElevationOverlayInDarkTheme() {
-        setupSurfaceForTesting(elevation, darkColorPalette())
+        setupSurfaceForTesting(elevation!!, darkColorPalette())
 
         findByTag(Tag)
             .captureToBitmap()
@@ -77,7 +80,7 @@ class ElevationOverlayTest(private val elevation: Dp, private val expectedOverla
 
     @Test
     fun noChangesInLightTheme() {
-        setupSurfaceForTesting(elevation, lightColorPalette())
+        setupSurfaceForTesting(elevation!!, lightColorPalette())
 
         // No overlay should be applied in light theme
         val expectedSurfaceColor = Color.White
@@ -90,20 +93,18 @@ class ElevationOverlayTest(private val elevation: Dp, private val expectedOverla
     }
 
     private fun setupSurfaceForTesting(elevation: Dp, colorPalette: ColorPalette) {
-        withDensity(composeTestRule.density) {
+        with(composeTestRule.density) {
             composeTestRule.setContent {
                 MaterialTheme(colorPalette) {
-                    Container {
+                    Box {
                         Surface(elevation = elevation) {
                             // Make the surface size small so we compare less pixels
-                            TestTag(Tag) {
-                                Semantics {
-                                    Container(
-                                        width = SurfaceSize.width.toDp(),
-                                        height = SurfaceSize.height.toDp()
-                                    ) {}
-                                }
-                            }
+                            Box(
+                                Modifier.preferredSize(
+                                    SurfaceSize.width.toDp(),
+                                    SurfaceSize.height.toDp()
+                                ).testTag(Tag)
+                            )
                         }
                     }
                 }

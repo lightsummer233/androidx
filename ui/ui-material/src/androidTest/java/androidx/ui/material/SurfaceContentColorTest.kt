@@ -17,12 +17,10 @@
 package androidx.ui.material
 
 import androidx.test.filters.MediumTest
-import androidx.ui.core.currentTextStyle
-import androidx.ui.graphics.Color
-import androidx.ui.material.surface.Surface
 import androidx.ui.foundation.contentColor
+import androidx.ui.graphics.Color
 import androidx.ui.test.createComposeRule
-import org.junit.Assert.assertEquals
+import com.google.common.truth.Truth.assertThat
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,16 +37,8 @@ class SurfaceContentColorTest {
     fun surfaceSetsCorrectContentColors_primary() {
         composeTestRule.setContent {
             MaterialTheme {
-                Surface(color = MaterialTheme.colors().primary) {
-                    assertEquals(
-                        MaterialTheme.colors().onPrimary,
-                        contentColor()
-                    )
-
-                    assertEquals(
-                        MaterialTheme.colors().onPrimary,
-                        currentTextStyle().color
-                    )
+                Surface(color = MaterialTheme.colors.primary) {
+                    assertThat(contentColor()).isEqualTo(MaterialTheme.colors.onPrimary)
                 }
             }
         }
@@ -58,16 +48,8 @@ class SurfaceContentColorTest {
     fun surfaceSetsCorrectContentColors_secondary() {
         composeTestRule.setContent {
             MaterialTheme {
-                Surface(color = MaterialTheme.colors().secondary) {
-                    assertEquals(
-                        MaterialTheme.colors().onSecondary,
-                        contentColor()
-                    )
-
-                    assertEquals(
-                        MaterialTheme.colors().onSecondary,
-                        currentTextStyle().color
-                    )
+                Surface(color = MaterialTheme.colors.secondary) {
+                    assertThat(contentColor()).isEqualTo(MaterialTheme.colors.onSecondary)
                 }
             }
         }
@@ -77,16 +59,8 @@ class SurfaceContentColorTest {
     fun surfaceSetsCorrectContentColors_background() {
         composeTestRule.setContent {
             MaterialTheme {
-                Surface(color = MaterialTheme.colors().background) {
-                    assertEquals(
-                        MaterialTheme.colors().onBackground,
-                        contentColor()
-                    )
-
-                    assertEquals(
-                        MaterialTheme.colors().onBackground,
-                        currentTextStyle().color
-                    )
+                Surface(color = MaterialTheme.colors.background) {
+                    assertThat(contentColor()).isEqualTo(MaterialTheme.colors.onBackground)
                 }
             }
         }
@@ -96,16 +70,8 @@ class SurfaceContentColorTest {
     fun surfaceSetsCorrectContentColors_surface() {
         composeTestRule.setContent {
             MaterialTheme {
-                Surface(color = MaterialTheme.colors().surface) {
-                    assertEquals(
-                        MaterialTheme.colors().onSurface,
-                        contentColor()
-                    )
-
-                    assertEquals(
-                        MaterialTheme.colors().onSurface,
-                        currentTextStyle().color
-                    )
+                Surface(color = MaterialTheme.colors.surface) {
+                    assertThat(contentColor()).isEqualTo(MaterialTheme.colors.onSurface)
                 }
             }
         }
@@ -116,16 +82,7 @@ class SurfaceContentColorTest {
         composeTestRule.setContent {
             MaterialTheme {
                 Surface(color = Color.Yellow) {
-                    assertEquals(
-                        // Default value of contentColor() is black
-                        Color.Black,
-                        contentColor()
-                    )
-
-                    assertEquals(
-                        Color.Black,
-                        currentTextStyle().color
-                    )
+                    assertThat(contentColor()).isEqualTo(Color.Black)
                 }
             }
         }
@@ -140,15 +97,7 @@ class SurfaceContentColorTest {
                     // This surface should inherit the parent contentColor, as yellow is not part
                     // of the theme
                     Surface(color = Color.Yellow) {
-                        assertEquals(
-                            MaterialTheme.colors().onSurface,
-                            contentColor()
-                        )
-
-                        assertEquals(
-                            MaterialTheme.colors().onSurface,
-                            currentTextStyle().color
-                        )
+                        assertThat(contentColor()).isEqualTo(MaterialTheme.colors.onSurface)
                     }
                 }
             }

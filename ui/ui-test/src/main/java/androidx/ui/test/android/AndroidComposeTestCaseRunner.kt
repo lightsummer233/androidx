@@ -25,18 +25,17 @@ import android.graphics.Picture
 import android.graphics.RenderNode
 import android.os.Build
 import android.util.DisplayMetrics
+import android.util.SparseArray
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import androidx.compose.Compose
-import androidx.compose.CompositionContext
+import androidx.activity.ComponentActivity
+import androidx.compose.Composition
 import androidx.compose.FrameManager
 import androidx.compose.Recomposer
 import androidx.compose.frames.currentFrame
 import androidx.compose.frames.inFrame
-import androidx.ui.core.AndroidComposeView
-import androidx.ui.core.ComponentNode
-import androidx.ui.core.DrawNode
+import androidx.ui.core.AndroidOwner
 import androidx.ui.core.setContent
 import androidx.ui.test.ComposeBenchmarkScope
 import androidx.ui.test.ComposeTestCase
@@ -47,14 +46,14 @@ import androidx.ui.test.setupContent
  */
 fun <T : ComposeTestCase> createAndroidComposeBenchmarkRunner(
     testCaseFactory: () -> T,
-    activity: Activity
+    activity: ComponentActivity
 ): ComposeBenchmarkScope<T> {
     return AndroidComposeTestCaseRunner(testCaseFactory, activity)
 }
 
 internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
     private val testCaseFactory: () -> T,
-    private val activity: Activity
+    private val activity: ComponentActivity
 ) : ComposeBenchmarkScope<T> {
 
     override val measuredWidth: Int
@@ -62,10 +61,10 @@ internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
     override val measuredHeight: Int
         get() = view!!.measuredHeight
 
-    internal var view: ViewGroup? = null
+    internal var view: View? = null
         private set
 
-    private var compositionContext: CompositionContext? = null
+    private var composition: Composition? = null
 
     override var didLastRecomposeHaveChanges = false
         private set
@@ -107,18 +106,25 @@ internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
         }
 
         recomposer = Recomposer.current()
-        compositionContext = activity.setContent { testCase!!.emitContent() }!!
+        composition = activity.setContent { testCase!!.emitContent() }
+        val ownerView = findAndroidOwner(activity)!!.view
+        // AndroidOwner is postponing the composition till the saved state will be restored.
+        // We will emulate the restoration of the empty state to trigger the real composition.
+        ownerView.restoreHierarchyState(SparseArray())
+        view = ownerView
         FrameManager.nextFrame()
-        view = findComposeView(activity)!!
         simulationState = SimulationState.EmitContentDone
     }
 
+    // TODO: This method may advance the current frame and should be just a getter
     override fun hasPendingChanges(): Boolean {
-        if (Recomposer.hasPendingChanges() || hasPendingChangesInFrame()) {
+        val recomposer = recomposer ?: return false
+
+        if (recomposer.hasPendingChanges() || hasPendingChangesInFrame()) {
             FrameManager.nextFrame()
         }
 
-        return Recomposer.hasPendingChanges()
+        return recomposer.hasPendingChanges()
     }
 
     /**
@@ -142,8 +148,10 @@ internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
     }
 
     override fun drawPrepare() {
-        require(simulationState == SimulationState.LayoutDone ||
-                simulationState == SimulationState.DrawDone) {
+        require(
+            simulationState == SimulationState.LayoutDone ||
+                    simulationState == SimulationState.DrawDone
+        ) {
             "Draw can be only executed after layout or draw, current state is '$simulationState'"
         }
         canvas = capture.beginRecording(getView().width, getView().height)
@@ -217,8 +225,7 @@ internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
             return
         }
 
-        // TODO(pavlis): replace with activity.disposeComposition() after it gets fixed.
-        Compose.disposeComposition((view as AndroidComposeView).root, activity, null)
+        composition?.dispose()
 
         // Clear the view
         val rootView = activity.findViewById(R.id.content) as ViewGroup
@@ -252,7 +259,7 @@ internal class AndroidComposeTestCaseRunner<T : ComposeTestCase>(
         activity.setContentView(imageView)
     }
 
-    private fun getView(): ViewGroup {
+    private fun getView(): View {
         require(view != null) { "View was not set! Call setupContent first!" }
         return view!!
     }
@@ -274,18 +281,18 @@ private enum class SimulationState {
     RecomposeDone
 }
 
-private fun findComposeView(activity: Activity): AndroidComposeView? {
-    return findComposeView(activity.findViewById(android.R.id.content) as ViewGroup)
+private fun findAndroidOwner(activity: Activity): AndroidOwner? {
+    return findAndroidOwner(activity.findViewById(android.R.id.content) as ViewGroup)
 }
 
-private fun findComposeView(view: View): AndroidComposeView? {
-    if (view is AndroidComposeView) {
+private fun findAndroidOwner(view: View): AndroidOwner? {
+    if (view is AndroidOwner) {
         return view
     }
 
     if (view is ViewGroup) {
         for (i in 0 until view.childCount) {
-            val composeView = findComposeView(view.getChildAt(i))
+            val composeView = findAndroidOwner(view.getChildAt(i))
             if (composeView != null) {
                 return composeView
             }
@@ -301,18 +308,6 @@ private fun invalidateViews(view: View) {
             val child = view.getChildAt(i)
             invalidateViews(child)
         }
-    }
-    if (view is AndroidComposeView) {
-        invalidateComponentNodes(view.root)
-    }
-}
-
-private fun invalidateComponentNodes(node: ComponentNode) {
-    if (node is DrawNode) {
-        node.invalidate()
-    }
-    node.visitChildren { child ->
-        invalidateComponentNodes(child)
     }
 }
 

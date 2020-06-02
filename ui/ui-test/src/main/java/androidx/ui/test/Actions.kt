@@ -16,12 +16,11 @@
 
 package androidx.ui.test
 
-import androidx.ui.core.PxPosition
-import androidx.ui.core.SemanticsComponentNode
-import androidx.ui.core.findLastLayoutChild
-import androidx.ui.core.localToGlobal
-import androidx.ui.core.px
+import androidx.ui.core.semantics.findClosestParentNode
+import androidx.ui.semantics.AccessibilityAction
 import androidx.ui.semantics.SemanticsActions
+import androidx.ui.semantics.SemanticsPropertyKey
+import androidx.ui.unit.PxPosition
 
 /**
  * Performs a click action on the given component.
@@ -51,33 +50,28 @@ fun SemanticsNodeInteraction.doClick(): SemanticsNodeInteraction {
  */
 fun SemanticsNodeInteraction.doScrollTo(): SemanticsNodeInteraction {
     // find containing component with scroll action
-    val scrollableSemanticsNode = semanticsTreeNode.findClosestParentNode {
-        it is SemanticsComponentNode && it.semanticsConfiguration.hasScrollAction
-    } as SemanticsComponentNode?
-
-    if (scrollableSemanticsNode == null) {
-        throw AssertionError(
+    val errorMessageOnFail = "Failed to perform doScrollTo."
+    val node = fetchSemanticsNode(errorMessageOnFail)
+    val scrollableSemanticsNode = node.findClosestParentNode {
+        hasScrollAction().matches(it)
+    }
+        ?: throw AssertionError(
             "Semantic Node has no parent layout with a Scroll SemanticsAction"
         )
-    }
 
-    val globalRect = semanticsTreeNode.globalRect
-        ?: throw AssertionError(
-            "Semantic Node has no coordinates set!"
-        )
+    val globalPosition = node.globalPosition
 
-    val layoutNode = scrollableSemanticsNode.findLastLayoutChild { true }
+    val layoutNode = scrollableSemanticsNode.componentNode.children.lastOrNull()
         ?: throw AssertionError(
             "No Layout Node found!"
         )
 
-    val position = layoutNode.localToGlobal(PxPosition(0.px, 0.px))
+    val position = layoutNode.coordinates.localToGlobal(PxPosition(0.0f, 0.0f))
 
-    semanticsTreeInteraction.performAction {
-        scrollableSemanticsNode.semanticsConfiguration[SemanticsActions.ScrollTo].action(
-            globalRect.left.px - position.x,
-            globalRect.top.px - position.y
-
+    runOnUiThread {
+        scrollableSemanticsNode.config[SemanticsActions.ScrollTo].action(
+            (globalPosition.x - position.x),
+            (globalPosition.y - position.y)
         )
     }
 
@@ -88,15 +82,106 @@ fun SemanticsNodeInteraction.doScrollTo(): SemanticsNodeInteraction {
  * Executes the gestures specified in the given block.
  *
  * Example usage:
+ * ```
  * findByTag("myWidget")
  *    .doGesture {
  *        sendSwipeUp()
  *    }
+ * ```
  */
 fun SemanticsNodeInteraction.doGesture(
     block: GestureScope.() -> Unit
 ): SemanticsNodeInteraction {
-    val scope = GestureScope(this)
-    scope.block()
+    val node = fetchSemanticsNode("Failed to perform a gesture.")
+    with(GestureScope(node)) {
+        try {
+            block()
+        } finally {
+            dispose()
+        }
+    }
     return this
+}
+
+/**
+ * Executes the (partial) gesture specified in the given block. The gesture doesn't need to be
+ * complete and can be resumed later. It is the responsibility of the caller to make sure partial
+ * gestures don't leave the test in an inconsistent state.
+ *
+ * When [sending the down event][sendDown], a token is returned which needs to be used in all
+ * subsequent events of this gesture.
+ *
+ * Example usage:
+ * ```
+ * val position = PxPosition(10.px, 10.px)
+ * findByTag("myWidget")
+ *    .doPartialGesture { sendDown(position) }
+ *    .assertHasClickAction()
+ *    .doPartialGesture { sendUp(position) }
+ * ```
+ */
+fun SemanticsNodeInteraction.doPartialGesture(
+    block: PartialGestureScope.() -> Unit
+): SemanticsNodeInteraction {
+    val node = fetchSemanticsNode("Failed to perform a partial gesture.")
+    with(PartialGestureScope(node)) {
+        try {
+            block()
+        } finally {
+            dispose()
+        }
+    }
+    return this
+}
+
+/**
+ * Provides support to call custom semantics actions on this node.
+ *
+ * This method is supposed to be used for actions with parameters.
+ *
+ * This will properly verify that the actions exists and provide clear error message in case it
+ * does not. It also handle synchronization and performing the action on the UI thread. This call
+ * is blocking until the action is performed
+ *
+ * @param key Key of the action to be performed.
+ * @param invocation Place where you call your action. In the argument is provided the underlying
+ * action from the given Semantics action.
+ *
+ * @throws AssertionError If the semantics action is not defined on this node.
+ */
+fun <T : Function<Boolean>> SemanticsNodeInteraction.callSemanticsAction(
+    key: SemanticsPropertyKey<AccessibilityAction<T>>,
+    invocation: (T) -> Unit
+) {
+    val node = fetchSemanticsNode("Failed to call ${key.name} action.")
+    if (key !in node.config) {
+        throw AssertionError(
+            buildGeneralErrorMessage(
+                "Failed to call ${key.name} action as it is not defined on the node.",
+                selector, node)
+        )
+    }
+
+    runOnUiThread {
+        invocation(node.config[key].action)
+    }
+}
+
+/**
+ * Provides support to call custom semantics actions on this node.
+ *
+ * This method is for calling actions that have no parameters.
+ *
+ * This will properly verify that the actions exists and provide clear error message in case it
+ * does not. It also handle synchronization and performing the action on the UI thread. This call
+ * is blocking until the action is performed
+ *
+ * @param key Key of the action to be performed.
+ *
+ * @throws AssertionError If the semantics action is not defined on this node.
+ */
+fun SemanticsNodeInteraction.callSemanticsAction(
+    key: SemanticsPropertyKey<AccessibilityAction<() -> Boolean>>
+) {
+    callSemanticsAction(key) { it.invoke() }
 }
