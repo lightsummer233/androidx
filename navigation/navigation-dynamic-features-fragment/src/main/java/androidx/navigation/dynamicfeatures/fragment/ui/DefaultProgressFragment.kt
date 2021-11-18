@@ -38,7 +38,7 @@ import com.google.android.play.core.splitinstall.model.SplitInstallErrorCode
  *
  * To create a custom progress fragment, extend [AbstractProgressFragment].
  */
-class DefaultProgressFragment :
+public class DefaultProgressFragment :
     AbstractProgressFragment(R.layout.dynamic_feature_install_fragment) {
 
     internal companion object {
@@ -51,6 +51,7 @@ class DefaultProgressFragment :
     private var action: Button? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
         with(view) {
             title = findViewById(R.id.progress_title)
             progressBar = findViewById(R.id.installation_progress)
