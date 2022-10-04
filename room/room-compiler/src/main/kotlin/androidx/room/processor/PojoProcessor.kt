@@ -22,6 +22,7 @@ import androidx.room.Ignore
 import androidx.room.Junction
 import androidx.room.PrimaryKey
 import androidx.room.Relation
+import androidx.room.compiler.codegen.toJavaPoet
 import androidx.room.compiler.processing.XExecutableElement
 import androidx.room.compiler.processing.XFieldElement
 import androidx.room.compiler.processing.XType
@@ -511,7 +512,7 @@ class PojoProcessor private constructor(
             context.logger.e(
                 relationElement,
                 ProcessorErrors.relationCannotFindEntityField(
-                    entityName = entity.typeName.toString(),
+                    entityName = entity.typeName.toJavaPoet().toString(),
                     columnName = annotation.value.entityColumn,
                     availableColumns = entity.columnNames
                 )
@@ -557,7 +558,7 @@ class PojoProcessor private constructor(
                         context.logger.w(
                             Warning.MISSING_INDEX_ON_JUNCTION, field.element,
                             ProcessorErrors.junctionColumnWithoutIndex(
-                                entityName = entityOrView.typeName.toString(),
+                                entityName = entityOrView.typeName.toJavaPoet().toString(),
                                 columnName = columnName
                             )
                         )
@@ -577,7 +578,7 @@ class PojoProcessor private constructor(
                     context.logger.e(
                         junctionElement,
                         ProcessorErrors.relationCannotFindJunctionParentField(
-                            entityName = entityOrView.typeName.toString(),
+                            entityName = entityOrView.typeName.toJavaPoet().toString(),
                             columnName = junctionParentColumn,
                             availableColumns = entityOrView.columnNames
                         )
@@ -596,7 +597,7 @@ class PojoProcessor private constructor(
                     context.logger.e(
                         junctionElement,
                         ProcessorErrors.relationCannotFindJunctionEntityField(
-                            entityName = entityOrView.typeName.toString(),
+                            entityName = entityOrView.typeName.toJavaPoet().toString(),
                             columnName = junctionEntityColumn,
                             availableColumns = entityOrView.columnNames
                         )
@@ -653,7 +654,7 @@ class PojoProcessor private constructor(
             context.logger.e(
                 relationElement,
                 ProcessorErrors.relationBadProject(
-                    entity.typeName.toString(),
+                    entity.typeName.toJavaPoet().toString(),
                     missingColumns, entity.columnNames
                 )
             )
@@ -676,7 +677,7 @@ class PojoProcessor private constructor(
         entityField: Field,
         typeArgElement: XTypeElement
     ): List<String> {
-        return if (inferEntity || typeArg.typeName == entity.typeName) {
+        return if (inferEntity || typeArg.typeName == entity.typeName.toJavaPoet()) {
             entity.columnNames
         } else {
             val columnAdapter = context.typeAdapterStore.findCursorValueReader(typeArg, null)
@@ -739,14 +740,14 @@ class PojoProcessor private constructor(
             },
             assignFromField = {
                 field.getter = FieldGetter(
-                    name = field.name,
+                    jvmName = field.name,
                     type = field.type,
                     callType = CallType.FIELD
                 )
             },
             assignFromMethod = { match ->
                 field.getter = FieldGetter(
-                    name = match.name,
+                    jvmName = match.element.jvmName,
                     type = match.resolvedType.returnType,
                     callType = CallType.METHOD
                 )
@@ -772,7 +773,7 @@ class PojoProcessor private constructor(
                     fieldName = field.name,
                     ownerType = element.type.typeName,
                     getterType = field.getter.type.typeName,
-                    fieldType = field.typeName
+                    fieldType = field.typeName.toJavaPoet()
                 )
             )
             field.statementBinder = context.typeAdapterStore.findStatementValueBinder(
@@ -799,7 +800,7 @@ class PojoProcessor private constructor(
     ) {
         if (constructor != null && constructor.hasField(field)) {
             field.setter = FieldSetter(
-                name = field.name,
+                jvmName = field.name,
                 type = field.type,
                 callType = CallType.CONSTRUCTOR
             )
@@ -814,7 +815,7 @@ class PojoProcessor private constructor(
             },
             assignFromField = {
                 field.setter = FieldSetter(
-                    name = field.name,
+                    jvmName = field.name,
                     type = field.type,
                     callType = CallType.FIELD
                 )
@@ -822,7 +823,7 @@ class PojoProcessor private constructor(
             assignFromMethod = { match ->
                 val paramType = match.resolvedType.parameterTypes.first()
                 field.setter = FieldSetter(
-                    name = match.name,
+                    jvmName = match.element.jvmName,
                     type = paramType,
                     callType = CallType.METHOD
                 )
@@ -848,7 +849,7 @@ class PojoProcessor private constructor(
                     fieldName = field.name,
                     ownerType = element.type.typeName,
                     setterType = field.setter.type.typeName,
-                    fieldType = field.typeName
+                    fieldType = field.typeName.toJavaPoet()
                 )
             )
             field.cursorValueReader = context.typeAdapterStore.findCursorValueReader(
@@ -881,10 +882,12 @@ class PojoProcessor private constructor(
         val matching = candidates
             .filter {
                 // b/69164099
+                // use names in source (rather than jvmName) for matching since that is what user
+                // sees in code
                 field.type.isAssignableFromWithoutVariance(getType(it)) &&
                     (
-                        field.nameWithVariations.contains(it.name) ||
-                            nameVariations.contains(it.name)
+                        field.nameWithVariations.contains(it.element.name) ||
+                            nameVariations.contains(it.element.name)
                         )
             }
             .groupBy {
@@ -917,7 +920,7 @@ class PojoProcessor private constructor(
             return null
         }
         if (candidates.size > 1) {
-            reportAmbiguity(candidates.map { it.name })
+            reportAmbiguity(candidates.map { it.element.name })
         }
         return candidates.first()
     }
@@ -927,7 +930,7 @@ class PojoProcessor private constructor(
         fun onPreProcess(element: XTypeElement)
 
         /**
-         * Constructors are XExecutableElement rather than XConstrcutorElement to account for
+         * Constructors are XExecutableElement rather than XConstructorElement to account for
          * factory methods.
          */
         fun findConstructors(element: XTypeElement): List<XExecutableElement>

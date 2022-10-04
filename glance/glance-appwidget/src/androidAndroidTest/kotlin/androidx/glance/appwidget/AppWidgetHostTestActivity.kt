@@ -60,9 +60,13 @@ class AppWidgetHostTestActivity : Activity() {
     override fun onDestroy() {
         try {
             mHost?.stopListening()
-            mHost?.deleteHost()
         } catch (ex: Throwable) {
-            Log.w("AppWidgetHostTestActivity", "Error stopping the AppWidget Host", ex)
+            Log.w("AppWidgetHostTestActivity", "Error stopping listening", ex)
+        }
+        try {
+            mHost?.deleteHost()
+        } catch (t: Throwable) {
+            Log.w("AppWidgetHostTestActivity", "Error deleting Host", t)
         }
         mHost = null
         super.onDestroy()
@@ -99,6 +103,14 @@ class AppWidgetHostTestActivity : Activity() {
         hostView.setBackgroundColor(Color.WHITE)
         mHostViews += hostView
         return hostView
+    }
+
+    fun deleteAppWidget(hostView: TestAppWidgetHostView) {
+        val appWidgetId = hostView.appWidgetId
+        mHost?.deleteAppWidgetId(appWidgetId)
+        mHostViews.remove(hostView)
+        val contentFrame = findViewById<FrameLayout>(R.id.content)
+        contentFrame.removeView(hostView)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

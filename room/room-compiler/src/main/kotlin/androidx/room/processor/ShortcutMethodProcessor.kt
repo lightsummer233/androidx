@@ -15,11 +15,12 @@
  */
 package androidx.room.processor
 
-import androidx.room.ext.isEntityElement
+import androidx.room.compiler.codegen.toJavaPoet
 import androidx.room.compiler.processing.XAnnotationBox
 import androidx.room.compiler.processing.XMethodElement
 import androidx.room.compiler.processing.XType
 import androidx.room.compiler.processing.XTypeElement
+import androidx.room.ext.isEntityElement
 import androidx.room.vo.Entity
 import androidx.room.vo.Pojo
 import androidx.room.vo.ShortcutEntity
@@ -44,7 +45,15 @@ class ShortcutMethodProcessor(
         return annotation
     }
 
-    fun extractReturnType() = delegate.extractReturnType()
+    fun extractReturnType(): XType {
+        val returnType = delegate.extractReturnType()
+        context.checker.check(
+            !delegate.isSuspendAndReturnsDeferredType(),
+            executableElement,
+            ProcessorErrors.suspendReturnsDeferredType(returnType.rawType.typeName.toString())
+        )
+        return returnType
+    }
 
     fun extractParams(
         targetEntityType: XType?,
@@ -130,7 +139,7 @@ class ShortcutMethodProcessor(
                                 context.logger.e(
                                     it.element,
                                     ProcessorErrors.cannotFindAsEntityField(
-                                        targetEntity.typeName.toString()
+                                        targetEntity.typeName.toJavaPoet().toString()
                                     )
 
                                 )
@@ -148,7 +157,7 @@ class ShortcutMethodProcessor(
                             context.logger.e(
                                 executableElement,
                                 ProcessorErrors.noColumnsInPartialEntity(
-                                    partialEntityName = pojo.typeName.toString()
+                                    partialEntityName = pojo.typeName.toJavaPoet().toString()
                                 )
                             )
                         }
@@ -199,6 +208,11 @@ class ShortcutMethodProcessor(
         returnType: XType,
         params: List<ShortcutQueryParameter>
     ) = delegate.findInsertMethodBinder(returnType, params)
+
+    fun findUpsertMethodBinder(
+        returnType: XType,
+        params: List<ShortcutQueryParameter>
+    ) = delegate.findUpsertMethodBinder(returnType, params)
 
     fun findDeleteOrUpdateMethodBinder(returnType: XType) =
         delegate.findDeleteOrUpdateMethodBinder(returnType)
