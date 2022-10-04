@@ -16,24 +16,38 @@
 
 package androidx.room.compiler.processing
 
-import androidx.room.compiler.processing.ksp.ERROR_TYPE_NAME
+import androidx.room.compiler.codegen.XTypeName.Companion.UNAVAILABLE_KTYPE_NAME
+import androidx.room.compiler.processing.ksp.ERROR_JTYPE_NAME
+import androidx.room.compiler.processing.ksp.ERROR_KTYPE_NAME
 import androidx.room.compiler.processing.util.Source
-import androidx.room.compiler.processing.util.className
-import androidx.room.compiler.processing.util.getDeclaredMethod
+import androidx.room.compiler.processing.util.XTestInvocation
+import androidx.room.compiler.processing.util.asJClassName
+import androidx.room.compiler.processing.util.asKClassName
+import androidx.room.compiler.processing.util.dumpToString
+import androidx.room.compiler.processing.util.getDeclaredMethodByJvmName
 import androidx.room.compiler.processing.util.getField
-import androidx.room.compiler.processing.util.getMethod
+import androidx.room.compiler.processing.util.getMethodByJvmName
 import androidx.room.compiler.processing.util.javaElementUtils
 import androidx.room.compiler.processing.util.kspResolver
 import androidx.room.compiler.processing.util.runKspTest
 import androidx.room.compiler.processing.util.runProcessorTest
-import androidx.room.compiler.processing.util.typeName
-import com.google.common.truth.Truth
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import com.google.devtools.ksp.getClassDeclarationByName
 import com.squareup.javapoet.ClassName
 import com.squareup.javapoet.ParameterizedTypeName
-import com.squareup.javapoet.TypeName
 import com.squareup.javapoet.TypeVariableName
+import com.squareup.kotlinpoet.INT
+import com.squareup.kotlinpoet.MUTABLE_SET
+import com.squareup.kotlinpoet.ParameterizedTypeName.Companion.parameterizedBy
+import com.squareup.kotlinpoet.STAR
+import com.squareup.kotlinpoet.javapoet.JClassName
+import com.squareup.kotlinpoet.javapoet.JParameterizedTypeName
+import com.squareup.kotlinpoet.javapoet.JTypeName
+import com.squareup.kotlinpoet.javapoet.JTypeVariableName
+import com.squareup.kotlinpoet.javapoet.JWildcardTypeName
+import com.squareup.kotlinpoet.javapoet.KClassName
+import com.squareup.kotlinpoet.javapoet.KTypeVariableName
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -50,6 +64,7 @@ class XTypeTest {
             import java.util.Set;
             class Parent<InputStreamType extends InputStream> {
                 public void wildcardParam(Set<?> param1) {}
+                public void rawTypeParam(Set param1) {}
             }
             """.trimIndent()
         )
@@ -57,39 +72,77 @@ class XTypeTest {
             sources = listOf(parent)
         ) {
             val type = it.processingEnv.requireType("foo.bar.Parent")
-            val className = ClassName.get("foo.bar", "Parent")
-            assertThat(type.typeName).isEqualTo(
-                ParameterizedTypeName.get(
-                    className,
-                    ClassName.get("", "InputStreamType")
+            assertThat(type.asTypeName().java).isEqualTo(
+                JParameterizedTypeName.get(
+                    JClassName.get("foo.bar", "Parent"),
+                    JClassName.get("", "InputStreamType")
                 )
             )
-
-            val typeArguments = type.typeArguments
-            assertThat(typeArguments).hasSize(1)
-            val inputStreamClassName = ClassName.get("java.io", "InputStream")
-            typeArguments.first().let { firstType ->
-                val expected = TypeVariableName.get(
-                    "InputStreamType",
-                    inputStreamClassName
-                )
-                assertThat(firstType.typeName).isEqualTo(expected)
-                // equals in TypeVariableName just checks the string representation but we want
-                // to assert the upper bound as well
-                assertThat(
-                    (firstType.typeName as TypeVariableName).bounds
-                ).containsExactly(
-                    inputStreamClassName
+            if (it.isKsp) {
+                assertThat(type.asTypeName().kotlin).isEqualTo(
+                    KClassName("foo.bar", "Parent")
+                        .parameterizedBy(KClassName("", "InputStreamType"))
                 )
             }
 
-            type.typeElement!!.getMethod("wildcardParam").let { method ->
+            val typeArguments = type.typeArguments
+            assertThat(typeArguments).hasSize(1)
+            typeArguments.first().let { firstType ->
+                val expected = TypeVariableName.get(
+                    "InputStreamType",
+                    JClassName.get("java.io", "InputStream")
+                )
+                assertThat(firstType.asTypeName().java).isEqualTo(expected)
+                // equals in TypeVariableName just checks the string representation but we want
+                // to assert the upper bound as well
+                assertThat(
+                    (firstType.asTypeName().java as JTypeVariableName).bounds
+                ).containsExactly(
+                    JClassName.get("java.io", "InputStream")
+                )
+            }
+            if (it.isKsp) {
+                typeArguments.first().let { firstType ->
+                    val expected = KTypeVariableName(
+                        "InputStreamType",
+                        KClassName("java.io", "InputStream")
+                    )
+                    assertThat(firstType.asTypeName().kotlin).isEqualTo(expected)
+                    assertThat(
+                        (firstType.asTypeName().kotlin as KTypeVariableName).bounds
+                    ).containsExactly(
+                        KClassName("java.io", "InputStream")
+                    )
+                }
+            }
+
+            type.typeElement!!.getMethodByJvmName("wildcardParam").let { method ->
                 val wildcardParam = method.parameters.first()
                 val extendsBoundOrSelf = wildcardParam.type.extendsBoundOrSelf()
-                assertThat(extendsBoundOrSelf.rawType)
-                    .isEqualTo(
-                        it.processingEnv.requireType(Set::class).rawType
+                assertThat(wildcardParam.type.asTypeName().java).isEqualTo(
+                    JParameterizedTypeName.get(
+                        JClassName.get("java.util", "Set"),
+                        JWildcardTypeName.subtypeOf(Any::class.java)
                     )
+                )
+                if (it.isKsp) {
+                    assertThat(wildcardParam.type.asTypeName().kotlin).isEqualTo(
+                        MUTABLE_SET.parameterizedBy(STAR)
+                    )
+                    assertThat(extendsBoundOrSelf.rawType)
+                        .isEqualTo(
+                            it.processingEnv.requireType("kotlin.collections.MutableSet").rawType
+                        )
+                } else {
+                    assertThat(extendsBoundOrSelf.rawType)
+                        .isEqualTo(
+                            it.processingEnv.requireType("java.util.Set").rawType
+                        )
+                }
+            }
+            type.typeElement!!.getMethodByJvmName("rawTypeParam").let { method ->
+                val rawTypeParam = method.parameters.first()
+                assertThat(rawTypeParam.type.typeArguments).isEmpty()
             }
         }
     }
@@ -112,21 +165,29 @@ class XTypeTest {
         runProcessorTest(
             sources = listOf(missingTypeRef)
         ) {
-            val errorTypeName = if (it.isKsp) {
-                // in ksp, we lose the name when resolving the type.
-                // b/175246617
-                ERROR_TYPE_NAME
+            val errorJTypeName = if (it.isKsp) {
+                // In ksp, we lose the name when resolving the type. b/175246617
+                ERROR_JTYPE_NAME
             } else {
                 ClassName.get("", "NotExistingType")
+            }
+            val errorKTypeName = if (it.isKsp) {
+                // In ksp, we lose the name when resolving the type. b/175246617
+                // But otherwise the name is not available in javac / kapt
+                ERROR_KTYPE_NAME
+            } else {
+                UNAVAILABLE_KTYPE_NAME
             }
             val element = it.processingEnv.requireTypeElement("foo.bar.Baz")
             element.getField("badField").let { field ->
                 assertThat(field.type.isError()).isTrue()
-                assertThat(field.type.typeName).isEqualTo(errorTypeName)
+                assertThat(field.type.asTypeName().java).isEqualTo(errorJTypeName)
+                assertThat(field.type.asTypeName().kotlin).isEqualTo(errorKTypeName)
             }
-            element.getDeclaredMethod("badMethod").let { method ->
+            element.getDeclaredMethodByJvmName("badMethod").let { method ->
                 assertThat(method.returnType.isError()).isTrue()
-                assertThat(method.returnType.typeName).isEqualTo(errorTypeName)
+                assertThat(method.returnType.asTypeName().java).isEqualTo(errorJTypeName)
+                assertThat(method.returnType.asTypeName().kotlin).isEqualTo(errorKTypeName)
             }
             it.assertCompilationResult {
                 compilationDidFail()
@@ -229,11 +290,19 @@ class XTypeTest {
     @Test
     fun isCollection_kotlin() {
         runKspTest(sources = emptyList()) { invocation ->
-            val subjects = listOf("Map" to false, "List" to true, "Set" to true)
+            val subjects = listOf(
+                "Map" to false,
+                "List" to true,
+                "Set" to true
+            )
             subjects.forEach { (subject, expected) ->
                 invocation.processingEnv.requireType("kotlin.collections.$subject").let { type ->
-                    Truth.assertWithMessage(type.typeName.toString())
+                    assertWithMessage(type.asTypeName().java.toString())
                         .that(type.isCollection()).isEqualTo(expected)
+                    if (invocation.isKsp) {
+                        assertWithMessage(type.asTypeName().kotlin.toString())
+                            .that(type.isCollection()).isEqualTo(expected)
+                    }
                 }
             }
         }
@@ -270,7 +339,7 @@ class XTypeTest {
             sources = listOf(missingTypeRef)
         ) {
             val element = it.processingEnv.requireTypeElement("foo.bar.Baz")
-            assertThat(element.superType?.isError()).isTrue()
+            assertThat(element.superClass?.isError()).isTrue()
             it.assertCompilationResult {
                 compilationDidFail()
             }
@@ -295,18 +364,27 @@ class XTypeTest {
             assertThat(
                 it.processingEnv.requireType("char").defaultValue()
             ).isEqualTo("0")
+            assertThat(
+                it.processingEnv.requireType("long").defaultValue()
+            ).isEqualTo("0L")
         }
     }
 
     @Test
     fun boxed() {
         runProcessorTest {
-            assertThat(
-                it.processingEnv.requireType("int").boxed().typeName
-            ).isEqualTo(java.lang.Integer::class.className())
-            assertThat(
-                it.processingEnv.requireType("java.lang.String").boxed().typeName
-            ).isEqualTo(String::class.className())
+            val intBoxed = it.processingEnv.requireType("int").boxed()
+            val stringBoxed = it.processingEnv.requireType("java.lang.String").boxed()
+            assertThat(intBoxed.asTypeName().java)
+                .isEqualTo(java.lang.Integer::class.asJClassName())
+            assertThat(stringBoxed.asTypeName().java)
+                .isEqualTo(String::class.asJClassName())
+            if (it.isKsp) {
+                assertThat(intBoxed.asTypeName().kotlin)
+                    .isEqualTo(Integer::class.asKClassName())
+                assertThat(stringBoxed.asTypeName().kotlin)
+                    .isEqualTo(String::class.asKClassName())
+            }
         }
     }
 
@@ -317,11 +395,21 @@ class XTypeTest {
                 it.processingEnv.requireTypeElement(List::class),
                 it.processingEnv.requireType(String::class)
             )
-            val listClassName = List::class.className()
-            assertThat(subject.typeName).isEqualTo(
-                ParameterizedTypeName.get(listClassName, String::class.typeName())
+            assertThat(subject.asTypeName().java).isEqualTo(
+                ParameterizedTypeName.get(List::class.asJClassName(), String::class.asJClassName())
             )
-            assertThat(subject.rawType.typeName).isEqualTo(listClassName)
+            assertThat(subject.rawType.asTypeName().java)
+                .isEqualTo(List::class.asJClassName())
+            if (it.isKsp) {
+                assertThat(subject.asTypeName().kotlin).isEqualTo(
+                    KClassName(
+                        "kotlin.collections",
+                        "MutableList"
+                    ).parameterizedBy(String::class.asKClassName())
+                )
+                assertThat(subject.rawType.asTypeName().kotlin)
+                    .isEqualTo(KClassName("kotlin.collections", "MutableList"))
+            }
 
             val listOfInts = it.processingEnv.getDeclaredType(
                 it.processingEnv.requireTypeElement(List::class),
@@ -349,13 +437,23 @@ class XTypeTest {
         )
         runProcessorTest(sources = listOf(kotlinSubject)) { invocation ->
             invocation.processingEnv.requireTypeElement("KotlinSubject").let {
-                val continuationParam = it.getMethod("unitSuspend").parameters.last()
-                val typeArg = continuationParam.type.typeArguments.first()
+                val continuationParam = it.getMethodByJvmName("unitSuspend").parameters.last()
+                val typeArg = continuationParam.type.typeArguments.first().let {
+                    // KAPT will include the bounds directly whereas in KSP, we use bounds only
+                    // when resolving the jvm wildcard type.
+                    if (invocation.isKsp) {
+                        it
+                    } else {
+                        checkNotNull(it.extendsBound()) {
+                            "In KAPT, continuation should've had an extends bound"
+                        }
+                    }
+                }
                 assertThat(
-                    typeArg.extendsBound()?.isKotlinUnit()
+                    typeArg.isKotlinUnit()
                 ).isTrue()
                 assertThat(
-                    typeArg.extendsBound()?.extendsBound()
+                    typeArg.extendsBound()
                 ).isNull()
             }
         }
@@ -383,18 +481,18 @@ class XTypeTest {
         )
         runProcessorTest(sources = listOf(javaBase, kotlinSubject)) { invocation ->
             invocation.processingEnv.requireTypeElement("KotlinSubject").let {
-                it.getMethod("voidMethod").returnType.let {
+                it.getMethodByJvmName("voidMethod").returnType.let {
                     assertThat(it.isVoidObject()).isFalse()
                     assertThat(it.isVoid()).isTrue()
                     assertThat(it.isKotlinUnit()).isFalse()
                 }
-                val method = it.getMethod("getVoid")
+                val method = it.getMethodByJvmName("getVoid")
                 method.returnType.let {
                     assertThat(it.isVoidObject()).isTrue()
                     assertThat(it.isVoid()).isFalse()
                     assertThat(it.isKotlinUnit()).isFalse()
                 }
-                it.getMethod("anotherVoid").returnType.let {
+                it.getMethodByJvmName("anotherVoid").returnType.let {
                     assertThat(it.isVoidObject()).isTrue()
                     assertThat(it.isVoid()).isFalse()
                     assertThat(it.isKotlinUnit()).isFalse()
@@ -408,16 +506,17 @@ class XTypeTest {
         val src = Source.kotlin(
             "Foo.kt",
             """
-            class SelfReferencing<T : SelfReferencing<T>>
+            class SelfReferencing<T : SelfReferencing<T>> {
+                fun method(sr: SelfReferencing<*>) { TODO() }
+            }
             """.trimIndent()
         )
         runProcessorTest(
             sources = listOf(src)
         ) { invocation ->
-            val elm = invocation.processingEnv.requireTypeElement("SelfReferencing")
-            val typeName = elm.type.typeName
-            assertThat(typeName.dumpToString(5)).isEqualTo(
-                """
+            val typeElement = invocation.processingEnv.requireTypeElement("SelfReferencing")
+            val parameter = typeElement.getMethodByJvmName("method").parameters.single()
+            val expectedTypeStringDump = """
                 SelfReferencing<T>
                 | T
                 | > SelfReferencing<T>
@@ -425,7 +524,28 @@ class XTypeTest {
                 | > | > SelfReferencing<T>
                 | > | > | T
                 """.trimIndent()
-            )
+            assertThat(typeElement.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(expectedTypeStringDump)
+            if (invocation.isKsp) {
+                assertThat(typeElement.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(expectedTypeStringDump)
+            }
+            assertThat(parameter.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(
+                    """
+                SelfReferencing<?>
+                | ?
+                """.trimIndent()
+                )
+            if (invocation.isKsp) {
+                assertThat(parameter.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(
+                        """
+                    SelfReferencing<*>
+                    | *
+                    """.trimIndent()
+                    )
+            }
         }
     }
 
@@ -435,16 +555,16 @@ class XTypeTest {
             "SelfReferencing",
             """
             class SelfReferencing<T extends SelfReferencing<T>> {
+                static void method(SelfReferencing sr) {}
             }
             """.trimIndent()
         )
         runProcessorTest(
             sources = listOf(src)
         ) { invocation ->
-            val elm = invocation.processingEnv.requireTypeElement("SelfReferencing")
-            val dump = elm.type.typeName.dumpToString(5)
-            assertThat(dump).isEqualTo(
-                """
+            val typeElement = invocation.processingEnv.requireTypeElement("SelfReferencing")
+            val parameter = typeElement.getMethodByJvmName("method").parameters.single()
+            val expectedTypeStringDump = """
                 SelfReferencing<T>
                 | T
                 | > SelfReferencing<T>
@@ -452,7 +572,21 @@ class XTypeTest {
                 | > | > SelfReferencing<T>
                 | > | > | T
                 """.trimIndent()
-            )
+            assertThat(typeElement.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(expectedTypeStringDump)
+            if (invocation.isKsp) {
+                assertThat(typeElement.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(expectedTypeStringDump)
+            }
+            val expectedParamStringDump = """
+                SelfReferencing
+                """.trimIndent()
+            assertThat(parameter.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(expectedParamStringDump)
+            if (invocation.isKsp) {
+                assertThat(parameter.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(expectedParamStringDump)
+            }
         }
     }
 
@@ -461,17 +595,19 @@ class XTypeTest {
         val src = Source.kotlin(
             "Foo.kt",
             """
-        open class Node<TX : Node<TX, RX>, RX : Node<RX, TX>> {
-        }
+            open class Node<TX : Node<TX, RX>, RX : Node<RX, TX>> {
+                fun allStar(node : Node<*, *>) { TODO() }
+                fun secondStar(node : Node<TX, *>) { TODO() }
+                fun firstStar(node : Node<*, RX>) { TODO() }
+                fun noStar(node : Node<TX, RX>) { TODO() }
+            }
             """.trimIndent()
         )
         runProcessorTest(
             sources = listOf(src)
         ) { invocation ->
-            val nodeElm = invocation.processingEnv.requireType("Node")
-            val nodeTypeName = nodeElm.typeName
-            assertThat(nodeTypeName.dumpToString(5)).isEqualTo(
-                """
+            val nodeElm = invocation.processingEnv.requireTypeElement("Node")
+            val expectedStringDump = """
                 Node<TX, RX>
                 | TX
                 | > Node<TX, RX>
@@ -494,7 +630,85 @@ class XTypeTest {
                 | > | > | TX
                 | > | > | RX
                 """.trimIndent()
+            assertThat(nodeElm.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(expectedStringDump)
+            if (invocation.isKsp) {
+                assertThat(nodeElm.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(expectedStringDump)
+            }
+            val expectedStringDumps = mapOf(
+                "allStar" to """
+                        Node<?, ?>
+                        | ?
+                        | ?
+                        """.trimIndent(),
+                "firstStar" to """
+                        Node<?, RX>
+                        | ?
+                        | RX
+                        | > Node<RX, TX>
+                        | > | RX
+                        | > | > Node<RX, TX>
+                        | > | > | RX
+                        | > | > | TX
+                        | > | TX
+                        | > | > Node<TX, RX>
+                        | > | > | TX
+                        | > | > | RX
+                    """.trimIndent(),
+                "secondStar" to """
+                        Node<TX, ?>
+                        | TX
+                        | > Node<TX, RX>
+                        | > | TX
+                        | > | > Node<TX, RX>
+                        | > | > | TX
+                        | > | > | RX
+                        | > | RX
+                        | > | > Node<RX, TX>
+                        | > | > | RX
+                        | > | > | TX
+                        | ?
+                    """.trimIndent(),
+                "noStar" to """
+                        Node<TX, RX>
+                        | TX
+                        | > Node<TX, RX>
+                        | > | TX
+                        | > | > Node<TX, RX>
+                        | > | > | TX
+                        | > | > | RX
+                        | > | RX
+                        | > | > Node<RX, TX>
+                        | > | > | RX
+                        | > | > | TX
+                        | RX
+                        | > Node<RX, TX>
+                        | > | RX
+                        | > | > Node<RX, TX>
+                        | > | > | RX
+                        | > | > | TX
+                        | > | TX
+                        | > | > Node<TX, RX>
+                        | > | > | TX
+                        | > | > | RX
+                    """.trimIndent()
             )
+            nodeElm.getDeclaredMethods().associate {
+                it.name to it.parameters.single().type.asTypeName()
+            }.let {
+                assertThat(it.mapValues { entry -> entry.value.java.dumpToString(5) })
+                    .containsExactlyEntriesIn(expectedStringDumps)
+                if (invocation.isKsp) {
+                    assertThat(it.mapValues { entry -> entry.value.kotlin.dumpToString(5) })
+                        .containsExactlyEntriesIn(
+                            // Quick replace ? to * to correctly compare with KotlinPoet
+                            expectedStringDumps.mapValues { entry ->
+                                entry.value.replace('?', '*')
+                            }
+                        )
+                }
+            }
         }
     }
 
@@ -575,9 +789,7 @@ class XTypeTest {
             sources = listOf(src)
         ) { invocation ->
             val elm = invocation.processingEnv.requireTypeElement("SelfReferencing")
-            val typeName = elm.type.typeName
-            assertThat(typeName.dumpToString(5)).isEqualTo(
-                """
+            val expected = """
                 SelfReferencing<TX, RX>
                 | TX
                 | > SelfReferencing<TX, RX>
@@ -594,6 +806,97 @@ class XTypeTest {
                 | > | > SelfReferencing<TX, RX>
                 | > | > | TX
                 | > | > | RX
+                """.trimIndent()
+            assertThat(elm.type.asTypeName().java.dumpToString(5))
+                .isEqualTo(expected)
+            if (invocation.isKsp) {
+                assertThat(elm.type.asTypeName().kotlin.dumpToString(5))
+                    .isEqualTo(expected)
+            }
+        }
+    }
+
+    /**
+     * Repro for b/208207043
+     */
+    @Test
+    fun selfReferencing_starProjectedJava() {
+        val src = Source.kotlin(
+            "StyleBuilder.kt",
+            """
+            class StyleApplier<X, Y>
+            class StyleBuilder<out B : StyleBuilder<B, A>, out A : StyleApplier<*, *>>
+            class KotlinSubject {
+                fun subject_1(builder: StyleBuilder<*, *>)  {
+                }
+            }
+            """.trimIndent()
+        )
+        val javaSource = Source.java(
+            "JavaSubject",
+            """
+                public class JavaSubject {
+                    static void subject_1(StyleBuilder<?, ?> builder)  {
+                    }
+                    static void subject_2(StyleBuilder builder)  {
+                    }
+                }
+            """.trimIndent()
+        )
+        runProcessorTest(
+            sources = listOf(src, javaSource)
+        ) { invocation ->
+            val styleApplier = invocation.processingEnv.requireType("StyleApplier")
+            val styleBuilder = invocation.processingEnv.requireType("StyleBuilder")
+            assertThat(styleApplier.typeName.dumpToString(5)).isEqualTo(
+                """
+                StyleApplier<X, Y>
+                | X
+                | Y
+                """.trimIndent()
+            )
+            // we don't match what kapt generates here so this test is kept here to acknowledge the
+            // skew. Otoh, definition of B extending a type that has a type parameter that
+            // extends B is very very weird in practice :).
+            val bArgSignature = if (invocation.isKsp) {
+                "StyleBuilder<B, A>"
+            } else {
+                "StyleBuilder<? extends B, ? extends A>"
+            }
+            assertThat(styleBuilder.typeName.dumpToString(2)).isEqualTo(
+                """
+                StyleBuilder<B, A>
+                | B
+                | > $bArgSignature
+                | A
+                | > StyleApplier<?, ?>
+                """.trimIndent()
+            )
+
+            val javaSubject = invocation.processingEnv.requireTypeElement("JavaSubject")
+            val kotlinSubject = invocation.processingEnv.requireTypeElement("KotlinSubject")
+            // detect raw java types properly to be consistent
+            assertThat(
+                javaSubject.getMethodByJvmName("subject_2").parameters.single()
+                    .type.typeName.dumpToString(5)
+            ).isEqualTo("StyleBuilder")
+
+            val javaTypeName = javaSubject.getMethodByJvmName("subject_1").parameters.single()
+                .type.typeName.dumpToString(5)
+            val kotlinTypeName = kotlinSubject.getMethodByJvmName("subject_1").parameters.single()
+                .type.typeName.dumpToString(5)
+            assertThat(javaTypeName).isEqualTo(
+                """
+                StyleBuilder<?, ?>
+                | ?
+                | ?
+                """.trimIndent()
+            )
+            assertThat(kotlinTypeName).isEqualTo(
+                """
+                StyleBuilder<?, ?>
+                | ?
+                | ?
                 """.trimIndent()
             )
         }
@@ -614,11 +917,19 @@ class XTypeTest {
         )
         runProcessorTest(listOf(libSource)) { invocation ->
             val actual = invocation.processingEnv.requireTypeElement("MyClass")
-                .getDeclaredMethod("setLists").parameters.associate {
-                    it.name to it.type.typeName.toString()
+                .getDeclaredMethodByJvmName("setLists").parameters.associate {
+                    it.name to it.type.asTypeName()
                 }
-            assertThat(actual["starList"]).isEqualTo("java.util.List<?>")
-            assertThat(actual["rList"]).isEqualTo("java.util.List<? extends R>")
+            assertThat(actual["starList"]?.java.toString())
+                .isEqualTo("java.util.List<?>")
+            assertThat(actual["rList"]?.java.toString())
+                .isEqualTo("java.util.List<? extends R>")
+            if (invocation.isKsp) {
+                assertThat(actual["starList"]?.kotlin.toString())
+                    .isEqualTo("kotlin.collections.List<*>")
+                assertThat(actual["rList"]?.kotlin.toString())
+                    .isEqualTo("kotlin.collections.List<out R>")
+            }
         }
     }
 
@@ -638,56 +949,92 @@ class XTypeTest {
             invocation.processingEnv.requireType("foo.bar.Baz").let {
                 val superTypes = it.superTypes
                 assertThat(superTypes).hasSize(2)
-                val superClass = superTypes.first {
-                        type -> type.rawType.toString() == "foo.bar.AbstractClass" }
-                val superInterface = superTypes.first {
-                        type -> type.rawType.toString() == "foo.bar.MyInterface" }
+                val superClass =
+                    superTypes.first { type -> type.rawType.toString() == "foo.bar.AbstractClass" }
+                val superInterface =
+                    superTypes.first { type -> type.rawType.toString() == "foo.bar.MyInterface" }
                 assertThat(superClass.typeArguments).hasSize(1)
-                assertThat(superClass.typeArguments[0].typeName)
-                    .isEqualTo(ClassName.get("java.lang", "String"))
+                assertThat(superClass.typeArguments[0].asTypeName().java)
+                    .isEqualTo(JClassName.get("java.lang", "String"))
+                if (invocation.isKsp) {
+                    assertThat(superClass.typeArguments[0].asTypeName().kotlin)
+                        .isEqualTo(KClassName("kotlin", "String"))
+                }
                 assertThat(superInterface.typeArguments).isEmpty()
             }
         }
     }
 
-    /**
-     * Dumps the typename with its bounds in a given depth.
-     * This makes tests more readable.
-     */
-    private fun TypeName.dumpToString(depth: Int): String {
-        return dump(depth).toString()
+    @Test
+    fun arrayTypes() {
+        // Used to test both java and kotlin sources.
+        fun XTestInvocation.checkArrayTypesTest() {
+            val fooElement = processingEnv.requireTypeElement("foo.bar.Foo")
+            val barElement = processingEnv.requireTypeElement("foo.bar.Bar")
+            val barType = fooElement.getField("bar").type
+            val barArrayType = fooElement.getField("barArray").type
+
+            assertThat(barType.typeElement).isEqualTo(barElement)
+            assertThat(barType.isArray()).isFalse()
+            assertThat(barArrayType.typeElement).isNull()
+            assertThat(barArrayType.isArray()).isTrue()
+        }
+
+        runProcessorTest(listOf(Source.java(
+            "foo.bar.Foo",
+            """
+            package foo.bar;
+            class Foo {
+              Bar bar;
+              Bar[] barArray;
+            }
+            class Bar {}
+            """.trimIndent()
+        ))) { it.checkArrayTypesTest() }
+
+        runProcessorTest(listOf(Source.kotlin(
+            "foo.bar.Foo.kt",
+            """
+            package foo.bar;
+            class Foo {
+              val bar: Bar = TODO()
+              val barArray: Array<Bar> = TODO()
+            }
+            class Bar
+            """.trimIndent()
+        ))) { it.checkArrayTypesTest() }
     }
 
-    private fun TypeName.dump(depth: Int): TypeNameNode? {
-        if (depth < 0) return null
-        return when (this) {
-            is ParameterizedTypeName -> TypeNameNode(
-                text = this.toString(),
-                typeArgs = this.typeArguments.mapNotNull { it.dump(depth - 1) }
-            )
-            is TypeVariableName -> TypeNameNode(
-                text = this.toString(),
-                bounds = bounds.map { it.dump(depth - 1) }.filterNotNull()
-            )
-            else -> TypeNameNode(text = toString())
+    @Test
+    fun primitiveTypes() {
+        fun XTestInvocation.checkPrimitiveType() {
+            val fooElement = processingEnv.requireTypeElement("foo.bar.Foo")
+            val primitiveType = fooElement.getField("i").type
+            assertThat(primitiveType.asTypeName().java).isEqualTo(JTypeName.INT)
+            if (isKsp) {
+                assertThat(primitiveType.asTypeName().kotlin).isEqualTo(INT)
+            }
+            assertThat(primitiveType.typeElement).isNull()
         }
-    }
 
-    private data class TypeNameNode(
-        val text: String,
-        val bounds: List<TypeNameNode> = emptyList(),
-        val typeArgs: List<TypeNameNode> = emptyList()
-    ) {
-        override fun toString(): String {
-            return buildString {
-                appendLine(text)
-                bounds.forEach {
-                    appendLine(it.toString().prependIndent("> "))
-                }
-                typeArgs.forEach {
-                    appendLine(it.toString().prependIndent("| "))
-                }
-            }.trim()
-        }
+        runProcessorTest(listOf(Source.java(
+            "foo.bar.Foo",
+            """
+            package foo.bar;
+            class Foo {
+              int i;
+            }
+            """.trimIndent()
+        ))) { it.checkPrimitiveType() }
+
+        runProcessorTest(listOf(Source.kotlin(
+            "foo.bar.Foo.kt",
+            """
+            package foo.bar
+            class Foo {
+              val i: Int = TODO()
+            }
+            """.trimIndent()
+        ))) { it.checkPrimitiveType() }
     }
 }
