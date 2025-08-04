@@ -2,8 +2,9 @@
 package androidx.window {
 
   @kotlin.annotation.MustBeDocumented @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.PROPERTY_SETTER, kotlin.annotation.AnnotationTarget.CONSTRUCTOR, kotlin.annotation.AnnotationTarget.FIELD, kotlin.annotation.AnnotationTarget.PROPERTY}) public @interface RequiresWindowSdkExtension {
+    ctor @KotlinOnly public RequiresWindowSdkExtension(@IntRange(from=1L) int version);
     method public abstract int version();
-    property @IntRange(from=1L) public abstract int version;
+    property public abstract int version;
   }
 
   public final class WindowProperties {
@@ -192,8 +193,8 @@ package androidx.window.embedding {
   public abstract class DividerAttributes {
     method public final int getColor();
     method public final int getWidthDp();
-    property @ColorInt public final int color;
-    property @IntRange(from=androidx.window.embedding.DividerAttributes.WIDTH_SYSTEM_DEFAULT.toLong()) public final int widthDp;
+    property public final int color;
+    property public final int widthDp;
     field public static final androidx.window.embedding.DividerAttributes.Companion Companion;
     field public static final androidx.window.embedding.DividerAttributes NO_DIVIDER;
     field public static final int WIDTH_SYSTEM_DEFAULT = -1; // 0xffffffff
@@ -217,13 +218,15 @@ package androidx.window.embedding {
     ctor public DividerAttributes.DragRange.SplitRatioDragRange(@FloatRange(from=0.0, to=1.0, fromInclusive=false, toInclusive=false) float minRatio, @FloatRange(from=0.0, to=1.0, fromInclusive=false, toInclusive=false) float maxRatio);
     method public float getMaxRatio();
     method public float getMinRatio();
-    property @FloatRange(from=0.0, to=1.0, fromInclusive=false, toInclusive=false) public float maxRatio;
-    property @FloatRange(from=0.0, to=1.0, fromInclusive=false, toInclusive=false) public float minRatio;
+    property public float maxRatio;
+    property public float minRatio;
   }
 
   public static final class DividerAttributes.DraggableDividerAttributes extends androidx.window.embedding.DividerAttributes {
     method public androidx.window.embedding.DividerAttributes.DragRange getDragRange();
+    method public boolean isDraggingToFullscreenAllowed();
     property public androidx.window.embedding.DividerAttributes.DragRange dragRange;
+    property public boolean isDraggingToFullscreenAllowed;
   }
 
   @androidx.window.RequiresWindowSdkExtension(version=6) public static final class DividerAttributes.DraggableDividerAttributes.Builder {
@@ -232,6 +235,7 @@ package androidx.window.embedding {
     method @androidx.window.RequiresWindowSdkExtension(version=6) public androidx.window.embedding.DividerAttributes.DraggableDividerAttributes build();
     method @androidx.window.RequiresWindowSdkExtension(version=6) public androidx.window.embedding.DividerAttributes.DraggableDividerAttributes.Builder setColor(@ColorInt int color);
     method @androidx.window.RequiresWindowSdkExtension(version=6) public androidx.window.embedding.DividerAttributes.DraggableDividerAttributes.Builder setDragRange(androidx.window.embedding.DividerAttributes.DragRange dragRange);
+    method @androidx.window.RequiresWindowSdkExtension(version=7) public androidx.window.embedding.DividerAttributes.DraggableDividerAttributes.Builder setDraggingToFullscreenAllowed(boolean allowed);
     method @androidx.window.RequiresWindowSdkExtension(version=6) public androidx.window.embedding.DividerAttributes.DraggableDividerAttributes.Builder setWidthDp(@IntRange(from=androidx.window.embedding.DividerAttributes.WIDTH_SYSTEM_DEFAULT.toLong()) int widthDp);
   }
 
@@ -263,7 +267,7 @@ package androidx.window.embedding {
 
   public static final class EmbeddingAnimationBackground.ColorBackground extends androidx.window.embedding.EmbeddingAnimationBackground {
     method public int getColor();
-    property @ColorInt @IntRange(from=android.graphics.Color.BLACK.toLong(), to=android.graphics.Color.WHITE.toLong()) public int color;
+    property public int color;
   }
 
   public static final class EmbeddingAnimationBackground.Companion {
@@ -273,13 +277,33 @@ package androidx.window.embedding {
 
   public final class EmbeddingAnimationParams {
     method public androidx.window.embedding.EmbeddingAnimationBackground getAnimationBackground();
+    method public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec getChangeAnimation();
+    method public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec getCloseAnimation();
+    method public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec getOpenAnimation();
     property public androidx.window.embedding.EmbeddingAnimationBackground animationBackground;
+    property public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec changeAnimation;
+    property public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec closeAnimation;
+    property public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec openAnimation;
+  }
+
+  public static final class EmbeddingAnimationParams.AnimationSpec {
+    field public static final androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec.Companion Companion;
+    field public static final androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec DEFAULT;
+    field public static final androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec JUMP_CUT;
+  }
+
+  public static final class EmbeddingAnimationParams.AnimationSpec.Companion {
+    property public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec DEFAULT;
+    property public androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec JUMP_CUT;
   }
 
   public static final class EmbeddingAnimationParams.Builder {
     ctor public EmbeddingAnimationParams.Builder();
     method public androidx.window.embedding.EmbeddingAnimationParams build();
     method @androidx.window.RequiresWindowSdkExtension(version=5) public androidx.window.embedding.EmbeddingAnimationParams.Builder setAnimationBackground(androidx.window.embedding.EmbeddingAnimationBackground background);
+    method @androidx.window.RequiresWindowSdkExtension(version=7) public androidx.window.embedding.EmbeddingAnimationParams.Builder setChangeAnimation(androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec spec);
+    method @androidx.window.RequiresWindowSdkExtension(version=7) public androidx.window.embedding.EmbeddingAnimationParams.Builder setCloseAnimation(androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec spec);
+    method @androidx.window.RequiresWindowSdkExtension(version=7) public androidx.window.embedding.EmbeddingAnimationParams.Builder setOpenAnimation(androidx.window.embedding.EmbeddingAnimationParams.AnimationSpec spec);
   }
 
   public final class EmbeddingAspectRatio {
@@ -297,12 +321,15 @@ package androidx.window.embedding {
 
   public final class EmbeddingConfiguration {
     method public androidx.window.embedding.EmbeddingConfiguration.DimAreaBehavior getDimAreaBehavior();
+    method public boolean isAutoSaveEmbeddingState();
     property public androidx.window.embedding.EmbeddingConfiguration.DimAreaBehavior dimAreaBehavior;
+    property public boolean isAutoSaveEmbeddingState;
   }
 
   public static final class EmbeddingConfiguration.Builder {
     ctor public EmbeddingConfiguration.Builder();
     method public androidx.window.embedding.EmbeddingConfiguration build();
+    method @androidx.window.RequiresWindowSdkExtension(version=8) public androidx.window.embedding.EmbeddingConfiguration.Builder setAutoSaveEmbeddingState(boolean saveState);
     method @androidx.window.RequiresWindowSdkExtension(version=5) public androidx.window.embedding.EmbeddingConfiguration.Builder setDimAreaBehavior(androidx.window.embedding.EmbeddingConfiguration.DimAreaBehavior area);
   }
 
@@ -542,9 +569,9 @@ package androidx.window.embedding {
     property public final androidx.window.embedding.SplitAttributes defaultSplitAttributes;
     property public final androidx.window.embedding.EmbeddingAspectRatio maxAspectRatioInLandscape;
     property public final androidx.window.embedding.EmbeddingAspectRatio maxAspectRatioInPortrait;
-    property @IntRange(from=0L) public final int minHeightDp;
-    property @IntRange(from=0L) public final int minSmallestWidthDp;
-    property @IntRange(from=0L) public final int minWidthDp;
+    property public final int minHeightDp;
+    property public final int minSmallestWidthDp;
+    property public final int minWidthDp;
     field public static final androidx.window.embedding.SplitRule.Companion Companion;
     field public static final androidx.window.embedding.EmbeddingAspectRatio SPLIT_MAX_ASPECT_RATIO_LANDSCAPE_DEFAULT;
     field public static final androidx.window.embedding.EmbeddingAspectRatio SPLIT_MAX_ASPECT_RATIO_PORTRAIT_DEFAULT;
@@ -635,6 +662,7 @@ package androidx.window.layout {
   }
 
   public interface WindowInfoTracker {
+    method @androidx.window.RequiresWindowSdkExtension(version=9) public default androidx.window.layout.WindowLayoutInfo getCurrentWindowLayoutInfo(@UiContext android.content.Context context);
     method public static androidx.window.layout.WindowInfoTracker getOrCreate(android.content.Context context);
     method @androidx.window.RequiresWindowSdkExtension(version=6) public default java.util.List<androidx.window.layout.SupportedPosture> getSupportedPostures();
     method public kotlinx.coroutines.flow.Flow<androidx.window.layout.WindowLayoutInfo> windowLayoutInfo(android.app.Activity activity);
