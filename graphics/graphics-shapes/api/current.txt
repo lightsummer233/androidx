@@ -6,8 +6,8 @@ package androidx.graphics.shapes {
     ctor public CornerRounding(optional @FloatRange(from=0.0) float radius, optional @FloatRange(from=0.0, to=1.0) float smoothing);
     method public float getRadius();
     method public float getSmoothing();
-    property @FloatRange(from=0.0) public float radius;
-    property @FloatRange(from=0.0, to=1.0) public float smoothing;
+    property public float radius;
+    property public float smoothing;
     field public static final androidx.graphics.shapes.CornerRounding.Companion Companion;
     field public static final androidx.graphics.shapes.CornerRounding Unrounded;
   }
@@ -118,6 +118,7 @@ package androidx.graphics.shapes {
 
   public fun interface PointTransformer {
     method public long transform(float x, float y);
+    method @BytecodeOnly public long transform-XgqJiTY(float, float);
   }
 
   public final class RoundedPolygon {
@@ -202,6 +203,7 @@ package androidx.graphics.shapes {
   }
 
   public final class SvgPathParser {
+    ctor @BytecodeOnly public SvgPathParser(long, kotlin.jvm.internal.DefaultConstructorMarker!);
     method public static java.util.List<androidx.graphics.shapes.Feature> parseFeatures(String svgPath);
     field public static final androidx.graphics.shapes.SvgPathParser.Companion Companion;
   }
