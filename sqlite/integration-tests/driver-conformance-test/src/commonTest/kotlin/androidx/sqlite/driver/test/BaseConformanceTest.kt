@@ -17,6 +17,7 @@
 package androidx.sqlite.driver.test
 
 import androidx.kruth.assertThat
+import androidx.kruth.assertThrows
 import androidx.sqlite.SQLITE_DATA_BLOB
 import androidx.sqlite.SQLITE_DATA_FLOAT
 import androidx.sqlite.SQLITE_DATA_INTEGER
@@ -475,6 +476,58 @@ abstract class BaseConformanceTest {
                 it.getInt(0)
             }
         assertThat(count).isEqualTo(0)
+    }
+
+    @Test
+    fun foreignKeysCheck() = testWithConnection { connection ->
+        connection.execSQL("CREATE TABLE Parent (pid PRIMARY KEY)")
+        connection.execSQL(
+            """
+            CREATE TABLE Child (
+                cid PRIMARY KEY,
+                pid,
+                FOREIGN KEY(pid) REFERENCES Parent(pid)
+            )"""
+                .trimIndent()
+        )
+        connection.execSQL("INSERT INTO Parent (pid) VALUES ('p1')")
+        connection.execSQL("INSERT INTO Child (cid, pid) VALUES ('c1', 'p1')")
+
+        // Disable FKs checks (a new connection should be off by default, but making sure)
+        connection.execSQL("PRAGMA foreign_keys = OFF")
+
+        connection.execSQL("BEGIN IMMEDIATE TRANSACTION")
+        connection.execSQL("DELETE FROM Parent WHERE pid = 'p1'") // OK, FKs not enabled
+        connection.execSQL("ROLLBACK TRANSACTION")
+
+        connection.execSQL("BEGIN IMMEDIATE TRANSACTION")
+        connection.execSQL("DELETE FROM Parent WHERE pid = 'p1'") // OK, FKs not enabled
+        connection.prepare("PRAGMA foreign_key_check").use { stmt ->
+            assertThat(stmt.step()).isTrue()
+            assertThat(stmt.getText(0)).isEqualTo("Child")
+            assertThat(stmt.getLong(1)).isEqualTo(1)
+            assertThat(stmt.getText(2)).isEqualTo("Parent")
+            assertThat(stmt.getLong(3)).isEqualTo(0)
+        }
+        connection.execSQL("ROLLBACK TRANSACTION")
+
+        // Enable foreign keys checks
+        connection.execSQL("PRAGMA foreign_keys = ON")
+
+        connection.execSQL("BEGIN IMMEDIATE TRANSACTION")
+        assertThrows<SQLiteException> {
+                connection.execSQL("DELETE FROM Parent WHERE pid = 'p1'") // Fail, FKs enabled
+            }
+            .hasMessageThat()
+            .let {
+                if (driverType == TestDriverType.ANDROID_FRAMEWORK) {
+                    // Not all versions of Android use extended error codes
+                    it.contains("FOREIGN KEY constraint failed")
+                } else {
+                    it.isEqualTo("Error code: 787, message: FOREIGN KEY constraint failed")
+                }
+            }
+        connection.execSQL("ROLLBACK TRANSACTION")
     }
 
     private inline fun testWithConnection(block: (SQLiteConnection) -> Unit) {
