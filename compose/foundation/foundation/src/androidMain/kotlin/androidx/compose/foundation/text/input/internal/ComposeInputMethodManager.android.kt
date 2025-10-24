@@ -45,16 +45,13 @@ internal interface ComposeInputMethodManager {
 
     fun hideSoftInput()
 
-    fun updateExtractedText(
-        token: Int,
-        extractedText: ExtractedText
-    )
+    fun updateExtractedText(token: Int, extractedText: ExtractedText)
 
     fun updateSelection(
         selectionStart: Int,
         selectionEnd: Int,
         compositionStart: Int,
-        compositionEnd: Int
+        compositionEnd: Int,
     )
 
     fun updateCursorAnchorInfo(info: CursorAnchorInfo)
@@ -65,10 +62,12 @@ internal interface ComposeInputMethodManager {
      */
     fun sendKeyEvent(event: KeyEvent)
 
-    /**
-     * Signal the IME to start stylus handwriting.
-     */
+    /** Signal the IME to start stylus handwriting. */
     fun startStylusHandwriting()
+
+    fun prepareStylusHandwritingDelegation()
+
+    fun acceptStylusHandwritingDelegation()
 }
 
 /**
@@ -111,8 +110,7 @@ private abstract class ComposeInputMethodManagerImpl(protected val view: View) :
 
     private var imm: InputMethodManager? = null
 
-    private val softwareKeyboardControllerCompat =
-        SoftwareKeyboardControllerCompat(view)
+    private val softwareKeyboardControllerCompat = SoftwareKeyboardControllerCompat(view)
 
     override fun restartInput() {
         requireImm().restartInput(view)
@@ -126,10 +124,7 @@ private abstract class ComposeInputMethodManagerImpl(protected val view: View) :
         softwareKeyboardControllerCompat.hide()
     }
 
-    override fun updateExtractedText(
-        token: Int,
-        extractedText: ExtractedText
-    ) {
+    override fun updateExtractedText(token: Int, extractedText: ExtractedText) {
         requireImm().updateExtractedText(view, token, extractedText)
     }
 
@@ -137,15 +132,10 @@ private abstract class ComposeInputMethodManagerImpl(protected val view: View) :
         selectionStart: Int,
         selectionEnd: Int,
         compositionStart: Int,
-        compositionEnd: Int
+        compositionEnd: Int,
     ) {
-        requireImm().updateSelection(
-            view,
-            selectionStart,
-            selectionEnd,
-            compositionStart,
-            compositionEnd
-        )
+        requireImm()
+            .updateSelection(view, selectionStart, selectionEnd, compositionStart, compositionEnd)
     }
 
     override fun updateCursorAnchorInfo(info: CursorAnchorInfo) {
@@ -153,6 +143,14 @@ private abstract class ComposeInputMethodManagerImpl(protected val view: View) :
     }
 
     override fun startStylusHandwriting() {
+        // stylus handwriting is only supported after Android U.
+    }
+
+    override fun prepareStylusHandwritingDelegation() {
+        // stylus handwriting is only supported after Android U.
+    }
+
+    override fun acceptStylusHandwritingDelegation() {
         // stylus handwriting is only supported after Android U.
     }
 
@@ -166,14 +164,15 @@ private open class ComposeInputMethodManagerImplApi21(view: View) :
     ComposeInputMethodManagerImpl(view) {
 
     /**
-     * Prior to API24, the safest way to delegate IME originated KeyEvents to the window was
-     * through BaseInputConnection.
+     * Prior to API24, the safest way to delegate IME originated KeyEvents to the window was through
+     * BaseInputConnection.
      */
     private var baseInputConnection: BaseInputConnection? = null
 
     override fun sendKeyEvent(event: KeyEvent) {
-        val baseInputConnection = baseInputConnection
-            ?: BaseInputConnection(view, false).also { baseInputConnection = it }
+        val baseInputConnection =
+            baseInputConnection
+                ?: BaseInputConnection(view, false).also { baseInputConnection = it }
         baseInputConnection.sendKeyEvent(event)
     }
 }
@@ -192,5 +191,13 @@ private open class ComposeInputMethodManagerImplApi34(view: View) :
     ComposeInputMethodManagerImplApi24(view) {
     override fun startStylusHandwriting() {
         requireImm().startStylusHandwriting(view)
+    }
+
+    override fun prepareStylusHandwritingDelegation() {
+        requireImm().prepareStylusHandwritingDelegation(view)
+    }
+
+    override fun acceptStylusHandwritingDelegation() {
+        requireImm().acceptStylusHandwritingDelegation(view)
     }
 }

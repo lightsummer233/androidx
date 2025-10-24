@@ -1,8 +1,9 @@
 package com.sdkwithcallbacks
 
 public object MyEnumConverter {
-    public fun fromParcelable(parcelable: ParcelableMyEnum): MyEnum =
-            MyEnum.entries[parcelable.variant_ordinal]
+    private val enumValues: List<MyEnum> = MyEnum.values().toList()
+
+    public fun fromParcelable(parcelable: ParcelableMyEnum): MyEnum = enumValues[parcelable.variant_ordinal]
 
     public fun toParcelable(annotatedValue: MyEnum): ParcelableMyEnum {
         val parcelable = ParcelableMyEnum()

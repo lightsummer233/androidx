@@ -21,7 +21,8 @@
  * Please use that script when creating a new project, rather than copying an existing project and
  * modifying its settings.
  */
-import androidx.build.LibraryType
+import androidx.build.KotlinTarget
+import androidx.build.SoftwareType
 import androidx.build.SdkHelperKt
 import androidx.build.AndroidXConfig
 
@@ -36,18 +37,18 @@ def buildToolsVersion = AndroidXConfig.getDefaultAndroidConfig(project).getBuild
 def compileSdk = AndroidXConfig.getDefaultAndroidConfig(project).getCompileSdk()
 
 dependencies {
-    api(libs.kotlinStdlib)
+    api(project(":privacysandbox:tools:tools"))
+    api(project(":privacysandbox:tools:tools-core"))
     implementation(libs.asm)
     implementation(libs.asmCommons)
     implementation(libs.kotlinMetadataJvm)
-    implementation(libs.kotlinPoet)
-    implementation project(path: ':privacysandbox:tools:tools')
-    implementation project(path: ':privacysandbox:tools:tools-core')
+    implementation("com.squareup:kotlinpoet:2.0.0")
 
     testImplementation(project(":internal-testutils-truth"))
     testImplementation(project(":privacysandbox:tools:tools-apipackager"))
     testImplementation(project(":privacysandbox:tools:tools-testing"))
-    testImplementation(project(":room:room-compiler-processing-testing"))
+    // TODO(b/438455972): Use ToT of compiler-processing-testing
+    testImplementation("androidx.room:room-compiler-processing-testing:2.8.0-rc02")
     testImplementationAarAsJar(project(":privacysandbox:activity:activity-core"))
     testImplementationAarAsJar(project(":privacysandbox:activity:activity-client"))
     testImplementationAarAsJar(project(":privacysandbox:ui:ui-core"))
@@ -64,17 +65,17 @@ dependencies {
 
 // Get AIDL compiler path and framework.aidl path and pass to tests for code generation.
 def aidlCompilerPath = "${SdkHelperKt.getSdkPath(project)}/build-tools/$buildToolsVersion/aidl"
-def frameworkAidlPath = "${SdkHelperKt.getSdkPath(project)}/platforms/$compileSdk/framework.aidl"
+def frameworkAidlPath = "${SdkHelperKt.getSdkPath(project)}/platforms/android-$compileSdk/framework.aidl"
 def testGeneratedSourcesPath = "${project.buildDir}/testGeneratedSources"
-test {
-    inputs.files(aidlCompilerPath)
+tasks.withType(Test).configureEach { test ->
+    test.inputs.files(aidlCompilerPath)
             .withPropertyName("aidl_compiler_path")
             .withPathSensitivity(PathSensitivity.NAME_ONLY)
-    inputs.files(frameworkAidlPath)
+    test.inputs.files(frameworkAidlPath)
             .withPropertyName("framework_aidl_path")
             .withPathSensitivity(PathSensitivity.NAME_ONLY)
-    inputs.dir("src/test/test-data").withPathSensitivity(PathSensitivity.RELATIVE)
-    doFirst {
+    test.inputs.dir("src/test/test-data").withPathSensitivity(PathSensitivity.RELATIVE)
+    test.doFirst {
         systemProperty "aidl_compiler_path", aidlCompilerPath
         systemProperty "framework_aidl_path", frameworkAidlPath
         systemProperty "test_output_dir", testGeneratedSourcesPath
@@ -83,7 +84,8 @@ test {
 
 androidx {
     name = "androidx.privacysandbox.tools:tools-apigenerator"
-    type = LibraryType.OTHER_CODE_PROCESSOR
+    type = SoftwareType.OTHER_CODE_PROCESSOR
     inceptionYear = "2022"
     description = "Generate sources for communication with SDKs in the Privacy Sandbox."
+    kotlinTarget = KotlinTarget.KOTLIN_2_2
 }

@@ -41,38 +41,36 @@ import androidx.tv.material3.tokens.Elevation
  *
  * Choose the best button for an action based on the amount of emphasis it needs. The more important
  * an action is, the higher emphasis its button should be.
- *
  * - See [Button] for high emphasis (important, final actions that complete a flow).
  * - See [OutlinedButton] for a medium-emphasis button with a border.
  *
  * The default text style for internal [Text] components will be set to [Typography.labelLarge].
  *
  * Samples:
- * @sample androidx.tv.samples.ButtonSample
- * @sample androidx.tv.samples.LikeButtonSample
  *
+ * @sample androidx.tv.material3.samples.ButtonSample
+ * @sample androidx.tv.material3.samples.LikeButtonSample
  * @param onClick called when this button is clicked
  * @param modifier the [Modifier] to be applied to this button
  * @param onLongClick called when this button is long clicked (long-pressed).
  * @param enabled controls the enabled state of this button. When `false`, this component will not
- * respond to user input, and it will appear visually disabled and disabled to accessibility
- * services.
+ *   respond to user input, and it will appear visually disabled and disabled to accessibility
+ *   services.
  * @param scale Defines size of the Button relative to its original size.
  * @param glow Shadow to be shown behind the Button.
  * @param shape Defines the Button's shape.
  * @param colors Color to be used for background and content of the Button
  * @param tonalElevation tonal elevation used to apply a color shift to the button to give the it
- * higher emphasis
+ *   higher emphasis
  * @param border Defines a border around the Button.
  * @param contentPadding the spacing values to apply internally between the container and the
- * content
+ *   content
  * @param interactionSource an optional hoisted [MutableInteractionSource] for observing and
- * emitting [Interaction]s for this button. You can use this to change the button's appearance
- * or preview the button in different states. Note that if `null` is provided, interactions will
- * still happen internally.
+ *   emitting [Interaction]s for this button. You can use this to change the button's appearance or
+ *   preview the button in different states. Note that if `null` is provided, interactions will
+ *   still happen internally.
  * @param content the content of the button
  */
-@ExperimentalTvMaterial3Api
 @NonRestartableComposable
 @Composable
 fun Button(
@@ -88,7 +86,7 @@ fun Button(
     border: ButtonBorder = ButtonDefaults.border(),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
-    content: @Composable RowScope.() -> Unit
+    content: @Composable RowScope.() -> Unit,
 ) {
     ButtonImpl(
         onClick = onClick,
@@ -103,7 +101,7 @@ fun Button(
         border = border,
         contentPadding = contentPadding,
         interactionSource = interactionSource,
-        content = content
+        content = content,
     )
 }
 
@@ -116,37 +114,35 @@ fun Button(
  *
  * Choose the best button for an action based on the amount of emphasis it needs. The more important
  * an action is, the higher emphasis its button should be.
- *
  * - See [Button] for high emphasis (important, final actions that complete a flow).
  * - See [OutlinedButton] for a medium-emphasis button with a border.
  *
  * The default text style for internal [Text] components will be set to [Typography.labelLarge].
  *
  * Samples:
- * @sample androidx.tv.samples.OutlinedButtonSample
  *
+ * @sample androidx.tv.material3.samples.OutlinedButtonSample
  * @param onClick called when this button is clicked
  * @param modifier the [Modifier] to be applied to this button
  * @param onLongClick called when this button is long clicked (long-pressed).
  * @param enabled controls the enabled state of this button. When `false`, this component will not
- * respond to user input, and it will appear visually disabled and disabled to accessibility
- * services.
+ *   respond to user input, and it will appear visually disabled and disabled to accessibility
+ *   services.
  * @param scale Defines size of the Button relative to its original size.
  * @param glow Shadow to be shown behind the Button.
  * @param shape Defines the Button's shape.
  * @param colors Color to be used for background and content of the Button
  * @param tonalElevation tonal elevation used to apply a color shift to the button to give the it
- * higher emphasis
+ *   higher emphasis
  * @param border Defines a border around the Button.
  * @param contentPadding the spacing values to apply internally between the container and the
- * content
+ *   content
  * @param interactionSource an optional hoisted [MutableInteractionSource] for observing and
- * emitting [Interaction]s for this button. You can use this to change the button's appearance
- * or preview the button in different states. Note that if `null` is provided, interactions will
- * still happen internally.
+ *   emitting [Interaction]s for this button. You can use this to change the button's appearance or
+ *   preview the button in different states. Note that if `null` is provided, interactions will
+ *   still happen internally.
  * @param content the content of the button
  */
-@ExperimentalTvMaterial3Api
 @NonRestartableComposable
 @Composable
 fun OutlinedButton(
@@ -162,7 +158,7 @@ fun OutlinedButton(
     border: ButtonBorder = OutlinedButtonDefaults.border(),
     contentPadding: PaddingValues = OutlinedButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
-    content: @Composable RowScope.() -> Unit
+    content: @Composable RowScope.() -> Unit,
 ) {
     ButtonImpl(
         onClick = onClick,
@@ -177,11 +173,10 @@ fun OutlinedButton(
         border = border,
         contentPadding = contentPadding,
         interactionSource = interactionSource,
-        content = content
+        content = content,
     )
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ButtonImpl(
     onClick: () -> Unit,
@@ -196,7 +191,7 @@ private fun ButtonImpl(
     border: ButtonBorder,
     contentPadding: PaddingValues,
     interactionSource: MutableInteractionSource?,
-    content: @Composable RowScope.() -> Unit
+    content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
         modifier = modifier.semantics { role = Role.Button },
@@ -209,19 +204,19 @@ private fun ButtonImpl(
         colors = colors.toClickableSurfaceColors(),
         tonalElevation = tonalElevation,
         border = border.toClickableSurfaceBorder(),
-        interactionSource = interactionSource
+        interactionSource = interactionSource,
     ) {
         ProvideTextStyle(value = MaterialTheme.typography.labelLarge) {
             Row(
-                modifier = Modifier
-                    .defaultMinSize(
-                        minWidth = BaseButtonDefaults.MinWidth,
-                        minHeight = BaseButtonDefaults.MinHeight
-                    )
-                    .padding(contentPadding),
+                modifier =
+                    Modifier.defaultMinSize(
+                            minWidth = BaseButtonDefaults.MinWidth,
+                            minHeight = BaseButtonDefaults.MinHeight,
+                        )
+                        .padding(contentPadding),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
-                content = content
+                content = content,
             )
         }
     }

@@ -24,20 +24,9 @@ import org.gradle.api.provider.Provider
 /**
  * Whether to enable constraints for projects in same-version groups
  *
- * This is expected to be true during builds that publish artifacts externally This is expected to
- * be false during most other builds because: Developers may be interested in including only a
- * subset of projects in ANDROIDX_PROJECTS to make Studio run more quickly. If a build contains only
- * a subset of projects, we cannot necessarily add constraints between all pairs of projects in the
- * same group. We want most builds to have high remote cache usage, so we want constraints to be
- * similar across most builds See go/androidx-group-constraints for more information
+ * This is default true.
  */
 const val ADD_GROUP_CONSTRAINTS = "androidx.constraints"
-
-/**
- * Setting this property makes Test tasks succeed even if there are some failing tests. Useful when
- * running tests in CI where build passes test results as XML to test reporter.
- */
-const val TEST_FAILURES_DO_NOT_FAIL_TEST_TASK = "androidx.ignoreTestFailures"
 
 /** Setting this property to false makes test tasks not display detailed output to stdout. */
 const val DISPLAY_TEST_OUTPUT = "androidx.displayTestOutput"
@@ -45,25 +34,8 @@ const val DISPLAY_TEST_OUTPUT = "androidx.displayTestOutput"
 /** Setting this property changes "url" property in publishing maven artifact metadata */
 const val ALTERNATIVE_PROJECT_URL = "androidx.alternativeProjectUrl"
 
-/**
- * Check that version extra meets the specified rules (version is in format major.minor.patch-extra)
- */
-const val VERSION_EXTRA_CHECK_ENABLED = "androidx.versionExtraCheckEnabled"
-
 /** Validate the project structure against Jetpack guidelines */
 const val VALIDATE_PROJECT_STRUCTURE = "androidx.validateProjectStructure"
-
-/**
- * Setting this property enables Compose Compiler metrics - see
- * compose/compiler/design/compiler-metrics.md
- */
-const val ENABLE_COMPOSE_COMPILER_METRICS = "androidx.enableComposeCompilerMetrics"
-
-/**
- * Setting this property enables Compose Compiler reports - see
- * compose/compiler/design/compiler-metrics.md
- */
-const val ENABLE_COMPOSE_COMPILER_REPORTS = "androidx.enableComposeCompilerReports"
 
 /** Returns whether the project should generate documentation. */
 const val ENABLE_DOCUMENTATION = "androidx.enableDocumentation"
@@ -88,9 +60,7 @@ const val PLAYGROUND_SNAPSHOT_BUILD_ID = "androidx.playground.snapshotBuildId"
 /** Build Id used to pull SNAPSHOT version of Metalava for Playground projects */
 const val PLAYGROUND_METALAVA_BUILD_ID = "androidx.playground.metalavaBuildId"
 
-/**
- * Specifies to prepend the current time to each Gradle log message
- */
+/** Specifies to prepend the current time to each Gradle log message */
 const val PRINT_TIMESTAMPS = "androidx.printTimestamps"
 
 /**
@@ -117,14 +87,10 @@ const val VERIFY_UP_TO_DATE = "androidx.verifyUpToDate"
  */
 const val KMP_GITHUB_BUILD = "androidx.github.build"
 
-/**
- * Specifies to give as much memory to Gradle as in a typical CI run
- */
+/** Specifies to give as much memory to Gradle as in a typical CI run */
 const val HIGH_MEMORY = "androidx.highMemory"
 
-/**
- * Negates the HIGH_MEMORY flag
- */
+/** Negates the HIGH_MEMORY flag */
 const val LOW_MEMORY = "androidx.lowMemory"
 
 /**
@@ -142,34 +108,17 @@ const val XCODEGEN_DOWNLOAD_URI = "androidx.benchmark.darwin.xcodeGenDownloadUri
 /** If true, don't restrict usage of compileSdk property. */
 const val ALLOW_CUSTOM_COMPILE_SDK = "androidx.allowCustomCompileSdk"
 
-/** Whether to update gradle signature verification metadata */
-const val UPDATE_SIGNATURES = "androidx.update.signatures"
+/** If true, yarn dependencies are fetched from an offline mirror */
+const val YARN_OFFLINE_MODE = "androidx.yarnOfflineMode"
 
-/**
- * Comma-delimited list of project path prefixes which have been opted-out of the Suppress
- * Compatibility migration.
- */
-const val SUPPRESS_COMPATIBILITY_OPT_OUT = "androidx.suppress.compatibility.optout"
-
-/**
- * Comma-delimited list of project path prefixes which have been opted-in to the Suppress
- * Compatibility migration.
- */
-const val SUPPRESS_COMPATIBILITY_OPT_IN = "androidx.suppress.compatibility.optin"
-
-/**
- * If true, include Jetpack library projects that live outside of `frameworks/support`.
- */
-const val INCLUDE_OPTIONAL_PROJECTS = "androidx.includeOptionalProjects"
+/** Defined by AndroidX Benchmark Plugin, may be used for local experiments with compilation */
+const val FORCE_BENCHMARK_AOT_COMPILATION = "androidx.benchmark.forceaotcompilation"
 
 val ALL_ANDROIDX_PROPERTIES =
     setOf(
         ADD_GROUP_CONSTRAINTS,
         ALTERNATIVE_PROJECT_URL,
-        VERSION_EXTRA_CHECK_ENABLED,
         VALIDATE_PROJECT_STRUCTURE,
-        ENABLE_COMPOSE_COMPILER_METRICS,
-        ENABLE_COMPOSE_COMPILER_REPORTS,
         DISPLAY_TEST_OUTPUT,
         ENABLE_DOCUMENTATION,
         HIGH_MEMORY,
@@ -177,7 +126,6 @@ val ALL_ANDROIDX_PROPERTIES =
         STUDIO_TYPE,
         SUMMARIZE_STANDARD_ERROR,
         USE_MAX_DEP_VERSIONS,
-        TEST_FAILURES_DO_NOT_FAIL_TEST_TASK,
         VALIDATE_NO_UNRECOGNIZED_MESSAGES,
         VERIFY_UP_TO_DATE,
         WRITE_VERSIONED_API_FILES,
@@ -192,23 +140,18 @@ val ALL_ANDROIDX_PROPERTIES =
         ALLOW_MISSING_LINT_CHECKS_PROJECT,
         XCODEGEN_DOWNLOAD_URI,
         ALLOW_CUSTOM_COMPILE_SDK,
-        UPDATE_SIGNATURES,
         FilteredAnchorTask.PROP_TASK_NAME,
         FilteredAnchorTask.PROP_PATH_PREFIX,
-        INCLUDE_OPTIONAL_PROJECTS,
+        YARN_OFFLINE_MODE,
+        FORCE_BENCHMARK_AOT_COMPILATION,
     ) + AndroidConfigImpl.GRADLE_PROPERTIES
-
-val PREFIXED_ANDROIDX_PROPERTIES =
-    setOf(
-        SUPPRESS_COMPATIBILITY_OPT_OUT,
-        SUPPRESS_COMPATIBILITY_OPT_IN,
-    )
 
 /**
  * Whether to enable constraints for projects in same-version groups See the property definition for
  * more details
  */
-fun Project.shouldAddGroupConstraints() = booleanPropertyProvider(ADD_GROUP_CONSTRAINTS)
+fun Project.shouldAddGroupConstraints(): Provider<Boolean> =
+    project.providers.gradleProperty(ADD_GROUP_CONSTRAINTS).map { s -> s.toBoolean() }.orElse(true)
 
 /**
  * Returns alternative project url that will be used as "url" property in publishing maven artifact
@@ -217,13 +160,7 @@ fun Project.shouldAddGroupConstraints() = booleanPropertyProvider(ADD_GROUP_CONS
  * Returns null if there is no alternative project url.
  */
 fun Project.getAlternativeProjectUrl(): String? =
-    project.findProperty(ALTERNATIVE_PROJECT_URL) as? String
-
-/**
- * Check that version extra meets the specified rules (version is in format major.minor.patch-extra)
- */
-fun Project.isVersionExtraCheckEnabled(): Boolean =
-    findBooleanProperty(VERSION_EXTRA_CHECK_ENABLED) ?: true
+    project.providers.gradleProperty(ALTERNATIVE_PROJECT_URL).getOrNull()
 
 /** Validate the project structure against Jetpack guidelines */
 fun Project.isValidateProjectStructureEnabled(): Boolean =
@@ -235,10 +172,7 @@ fun Project.isValidateProjectStructureEnabled(): Boolean =
 fun Project.validateAllAndroidxArgumentsAreRecognized() {
     for (propertyName in project.properties.keys) {
         if (propertyName.startsWith("androidx")) {
-            if (
-                !ALL_ANDROIDX_PROPERTIES.contains(propertyName) &&
-                    PREFIXED_ANDROIDX_PROPERTIES.none { propertyName.startsWith(it) }
-            ) {
+            if (!ALL_ANDROIDX_PROPERTIES.contains(propertyName)) {
                 val message =
                     "Unrecognized Androidx property '$propertyName'.\n" +
                         "\n" +
@@ -273,31 +207,13 @@ fun Project.isDisplayTestOutput(): Boolean = findBooleanProperty(DISPLAY_TEST_OU
 fun Project.isWriteVersionedApiFilesEnabled(): Boolean =
     findBooleanProperty(WRITE_VERSIONED_API_FILES) ?: true
 
-/** Returns whether the project should generate documentation. */
-fun Project.isDocumentationEnabled(): Boolean {
-    if (System.getenv().containsKey("ANDROIDX_PROJECTS")) {
-        val projects = System.getenv()["ANDROIDX_PROJECTS"] as String
-        if (projects != "ALL") return false
-    }
-    return (project.findProperty(ENABLE_DOCUMENTATION) as? String)?.toBoolean() ?: true
-}
-
 /** Returns whether the build is for checking forward compatibility across projects */
-fun Project.usingMaxDepVersions(): Boolean {
-    return project.hasProperty(USE_MAX_DEP_VERSIONS)
+fun Project.usingMaxDepVersions(): Provider<Boolean> {
+    return project.providers.gradleProperty(USE_MAX_DEP_VERSIONS).map { true }.orElse(false)
 }
 
-/**
- * Returns whether we export compose compiler metrics
- */
-fun Project.enableComposeCompilerMetrics() =
-    findBooleanProperty(ENABLE_COMPOSE_COMPILER_METRICS) ?: false
-
-/**
- * Returns whether we export compose compiler reports
- */
-fun Project.enableComposeCompilerReports() =
-    findBooleanProperty(ENABLE_COMPOSE_COMPILER_REPORTS) ?: false
+/** Returns whether we should use the offline mirror for dependencies */
+fun Project.useYarnOffline() = findBooleanProperty(YARN_OFFLINE_MODE) ?: false
 
 /**
  * Returns whether this is an integration test that is allowing lint checks to be skipped to save
@@ -310,29 +226,5 @@ fun Project.allowMissingLintProject() =
 fun Project.isCustomCompileSdkAllowed(): Boolean =
     findBooleanProperty(ALLOW_CUSTOM_COMPILE_SDK) ?: true
 
-fun Project.findBooleanProperty(propName: String) = (findProperty(propName) as? String)?.toBoolean()
-
-fun Project.booleanPropertyProvider(propName: String): Provider<Boolean> {
-    return project.providers.gradleProperty(propName).map { s -> s.toBoolean() }.orElse(false)
-}
-
-/**
- * List of project path prefixes which have been opted-in to the Suppress Compatibility migration.
- */
-fun Project.getSuppressCompatibilityOptInPathPrefixes(): List<String> =
-    aggregatePropertyPrefix(SUPPRESS_COMPATIBILITY_OPT_IN)
-
-/**
- * List of project path prefixes which have been opted out of the Suppress Compatibility migration.
- */
-fun Project.getSuppressCompatibilityOptOutPathPrefixes(): List<String> =
-    aggregatePropertyPrefix(SUPPRESS_COMPATIBILITY_OPT_OUT)
-
-internal fun Project.aggregatePropertyPrefix(prefix: String): List<String> =
-    properties.flatMap { (name, value) ->
-        if (name.startsWith(prefix)) {
-            (value as? String)?.split(",") ?: emptyList()
-        } else {
-            emptyList()
-        }
-    }
+fun Project.findBooleanProperty(propName: String): Boolean? =
+    project.providers.gradleProperty(propName).map { it.toBoolean() }.getOrNull()

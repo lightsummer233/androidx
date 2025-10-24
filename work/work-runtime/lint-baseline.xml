@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<issues format="6" by="lint 8.4.0-alpha09" type="baseline" client="gradle" dependencies="false" name="AGP (8.4.0-alpha09)" variant="all" version="8.4.0-alpha09">
+<issues format="6" by="lint 8.13.0-alpha01" type="baseline" client="gradle" dependencies="false" name="AGP (8.13.0-alpha01)" variant="all" version="8.13.0-alpha01">
+
+    <issue
+        id="NewApi"
+        message="Call requires API level 24 (current min is 23): `Constraints`"
+        errorLine1="    ) : this("
+        errorLine2="        ~~~~">
+        <location
+            file="src/main/java/androidx/work/Constraints.kt"/>
+    </issue>
 
     <issue
         id="BanSynchronizedMethods"
@@ -121,8 +130,8 @@
     <issue
         id="ForegroundServiceType"
         message="To call `Service.startForeground()`, the `&lt;service>` element of manifest file must have the `foregroundServiceType` attribute specified"
-        errorLine1="                    startForeground(notificationId, notification);"
-        errorLine2="                    ~~~~~~~~~~~~~~~">
+        errorLine1="            startForeground(notificationId, notification);"
+        errorLine2="            ~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/androidx/work/impl/foreground/SystemForegroundService.java"/>
     </issue>

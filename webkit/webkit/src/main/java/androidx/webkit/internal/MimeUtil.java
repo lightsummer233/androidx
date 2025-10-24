@@ -19,6 +19,7 @@ package androidx.webkit.internal;
 import java.net.URLConnection;
 
 class MimeUtil {
+    private MimeUtil() {}
 
     public static String getMimeFromFileName(String fileName) {
         if (fileName == null) {
@@ -105,7 +106,7 @@ class MimeUtil {
                 return "text/html";
             case "js":
             case "mjs":
-                return "application/javascript";
+                return "text/javascript";
             case "xml":
                 return "text/xml";
             case "mp4":

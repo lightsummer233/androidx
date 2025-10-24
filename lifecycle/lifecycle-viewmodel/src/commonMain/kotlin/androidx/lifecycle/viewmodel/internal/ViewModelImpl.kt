@@ -20,7 +20,7 @@ package androidx.lifecycle.viewmodel.internal
 
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
-import kotlin.jvm.Volatile
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -33,7 +33,7 @@ import kotlinx.coroutines.CoroutineScope
  */
 internal class ViewModelImpl {
 
-    private val lock = Lock()
+    private val lock = SynchronizedObject()
 
     /**
      * Holds a mapping between [String] keys and [AutoCloseable] resources that have been associated
@@ -42,25 +42,19 @@ internal class ViewModelImpl {
      * The associated resources will be [AutoCloseable.close] right before the [ViewModel.onCleared]
      * is called. This provides automatic resource cleanup upon [ViewModel] release.
      *
-     * The clearing order is:
-     * 1. [keyToCloseables][AutoCloseable.close]
-     * 2. [closeables][AutoCloseable.close]
-     * 3. [ViewModel.onCleared]
+     * For specifics about the clearing sequence, refer to the [ViewModel.clear] method.
      *
-     * **Note:** Manually [Lock] is necessary to prevent issues on Android API 21 and 22.
-     * This avoids potential problems found in older versions of `ConcurrentHashMap`.
+     * **Note:** Manually [SynchronizedObject] is necessary to prevent issues on Android API 21
+     * and 22. This avoids potential problems found in older versions of `ConcurrentHashMap`.
      *
      * @see <a href="https://issuetracker.google.com/37042460">b/37042460</a>
      */
-    private val bagOfTags = mutableMapOf<String, AutoCloseable>()
+    private val keyToCloseables = mutableMapOf<String, AutoCloseable>()
 
-    /**
-     * @see [bagOfTags]
-     */
+    /** @see [keyToCloseables] */
     private val closeables = mutableSetOf<AutoCloseable>()
 
-    @Volatile
-    private var isCleared = false
+    @Volatile private var isCleared = false
 
     constructor()
 
@@ -77,33 +71,26 @@ internal class ViewModelImpl {
         this.closeables += closeables
     }
 
+    /** @see [ViewModel.clear] */
     @MainThread
     fun clear() {
+        if (isCleared) return
+
         isCleared = true
-        lock.withLock {
-            for (value in bagOfTags.values) {
-                // see comment for the similar call in `setTagIfAbsent`
-                closeWithRuntimeException(value)
+        synchronized(lock) {
+            for (closeable in keyToCloseables.values) {
+                closeWithRuntimeException(closeable)
             }
             for (closeable in closeables) {
                 closeWithRuntimeException(closeable)
             }
+            // Clear only resources without keys to prevent accidental recreation of resources.
+            // For example, `viewModelScope` would be recreated leading to unexpected behaviour.
+            closeables.clear()
         }
-        closeables.clear()
     }
 
-    /**
-     * Add a new [AutoCloseable] object that will be closed directly before
-     * [ViewModel.onCleared] is called.
-     *
-     * If `onCleared()` has already been called, the closeable will not be added,
-     * and will instead be closed immediately.
-     *
-     * @param key A key that allows you to retrieve the closeable passed in by using the same
-     *            key with [ViewModel.getCloseable]
-     * @param closeable The object that should be [AutoCloseable.close] directly before
-     *                  [ViewModel.onCleared] is called.
-     */
+    /** @see [ViewModel.addCloseable] */
     fun addCloseable(key: String, closeable: AutoCloseable) {
         // Although no logic should be done after user calls onCleared(), we will
         // ensure that if it has already been called, the closeable attempting to
@@ -113,19 +100,11 @@ internal class ViewModelImpl {
             return
         }
 
-        lock.withLock { bagOfTags.put(key, closeable) }
+        val oldCloseable = synchronized(lock) { keyToCloseables.put(key, closeable) }
+        closeWithRuntimeException(oldCloseable)
     }
 
-    /**
-     * Add a new [AutoCloseable] object that will be closed directly before
-     * [ViewModel.onCleared] is called.
-     *
-     * If `onCleared()` has already been called, the closeable will not be added,
-     * and will instead be closed immediately.
-     *
-     * @param closeable The object that should be [closed][AutoCloseable.close] directly before
-     *                  [ViewModel.onCleared] is called.
-     */
+    /** @see [ViewModel.addCloseable] */
     fun addCloseable(closeable: AutoCloseable) {
         // Although no logic should be done after user calls onCleared(), we will
         // ensure that if it has already been called, the closeable attempting to
@@ -135,25 +114,18 @@ internal class ViewModelImpl {
             return
         }
 
-        lock.withLock { this.closeables += closeable }
+        synchronized(lock) { closeables += closeable }
     }
 
-    /**
-     * Returns the closeable previously added with [ViewModel.addCloseable] with the given [key].
-     *
-     * @param key The key that was used to add the Closeable.
-     */
+    /** @see [ViewModel.getCloseable] */
     fun <T : AutoCloseable> getCloseable(key: String): T? =
-        @Suppress("UNCHECKED_CAST")
-        lock.withLock { bagOfTags[key] as T? }
+        @Suppress("UNCHECKED_CAST") synchronized(lock) { keyToCloseables[key] as T? }
 
-    private fun closeWithRuntimeException(instance: Any) {
-        if (instance is AutoCloseable) {
-            try {
-                instance.close()
-            } catch (e: Exception) {
-                throw RuntimeException(e)
-            }
+    private fun closeWithRuntimeException(closeable: AutoCloseable?) {
+        try {
+            closeable?.close()
+        } catch (e: Exception) {
+            throw RuntimeException(e)
         }
     }
 }

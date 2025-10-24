@@ -18,62 +18,193 @@
 package androidx.lifecycle
 
 import androidx.kruth.assertThat
+import androidx.lifecycle.viewmodel.IgnoreWebTarget
 import kotlin.test.Test
 
+@IgnoreWebTarget
 class ViewModelTest {
 
-    private class CloseableImpl : AutoCloseable {
-        var wasClosed = false
+    // region constructor
+    @Test
+    fun constructor_withCloseables_doesNotClose() {
+        val resource1 = CloseableResource()
+        val resource2 = CloseableResource()
+        TestViewModel(resource1, resource2)
+
+        assertThat(resource1.isClosed).isFalse()
+        assertThat(resource2.isClosed).isFalse()
+    }
+
+    @Test
+    fun constructor_withCloseables_onClear_closesResources() {
+        val resource1 = CloseableResource()
+        val resource2 = CloseableResource()
+        val viewModel = TestViewModel(resource1, resource2)
+
+        viewModel.clear()
+
+        assertThat(resource1.isClosed).isTrue()
+        assertThat(resource2.isClosed).isTrue()
+    }
+
+    @Test
+    fun constructor_withDuplicatedCloseables_onClear_closesResources() {
+        val resource = CloseableResource()
+        val viewModel = TestViewModel(resource)
+        viewModel.addCloseable(resource)
+
+        viewModel.clear()
+
+        assertThat(resource.isClosed).isTrue()
+    }
+
+    // endregion
+
+    // region addCloseable without keys
+    @Test
+    fun addCloseable_doesNotClose() {
+        val viewModel = TestViewModel()
+        val resource = CloseableResource()
+
+        viewModel.addCloseable(resource)
+
+        assertThat(resource.isClosed).isFalse()
+    }
+
+    @Test
+    fun addCloseable_onClear_closesResource() {
+        val viewModel = TestViewModel()
+        val resource = CloseableResource()
+
+        viewModel.addCloseable(resource)
+        viewModel.clear()
+
+        assertThat(resource.isClosed).isTrue()
+    }
+
+    @Test
+    fun addCloseable_afterCleared_closesResource() {
+        val viewModel = TestViewModel()
+        viewModel.clear()
+
+        val resource = CloseableResource()
+        viewModel.addCloseable(resource)
+
+        assertThat(resource.isClosed).isTrue()
+    }
+
+    // endregion
+
+    // region addCloseable with keys
+    @Test
+    fun addCloseable_withKey_doesNotClose() {
+        val viewModel = TestViewModel()
+        val expectedResource = CloseableResource()
+
+        viewModel.addCloseable(key = "key", expectedResource)
+        val actualResource = viewModel.getCloseable<CloseableResource>(key = "key")
+
+        assertThat(actualResource).isEqualTo(expectedResource)
+        assertThat(actualResource!!.isClosed).isFalse()
+    }
+
+    @Test
+    fun addCloseable_withKey_onClear_closesResource() {
+        val viewModel = TestViewModel()
+        val resource = CloseableResource()
+
+        viewModel.addCloseable(key = "totally_not_coroutine_context", resource)
+        viewModel.clear()
+
+        assertThat(resource.isClosed).isTrue()
+    }
+
+    @Test
+    fun addCloseable_withKey_afterCleared_closesResource() {
+        val viewModel = TestViewModel()
+        viewModel.clear()
+
+        val resource = CloseableResource()
+        viewModel.addCloseable(key = "key", resource)
+
+        assertThat(resource.isClosed).isTrue()
+    }
+
+    @Test
+    fun addCloseable_withDuplicatedKey_replacesPrevious() {
+        val viewModel = TestViewModel()
+        val resource1 = CloseableResource()
+        val resource2 = CloseableResource()
+
+        viewModel.addCloseable(key = "key", resource1)
+        viewModel.addCloseable(key = "key", resource2)
+
+        val actualCloseable = viewModel.getCloseable<CloseableResource>(key = "key")
+        assertThat(actualCloseable).isNotEqualTo(resource1)
+        assertThat(actualCloseable).isEqualTo(resource2)
+    }
+
+    @Test
+    fun addCloseable_withDuplicatedKey_closesPrevious() {
+        val viewModel = TestViewModel()
+        val resource1 = CloseableResource()
+        val resource2 = CloseableResource()
+
+        viewModel.addCloseable(key = "key", resource1)
+        viewModel.addCloseable(key = "key", resource2)
+
+        assertThat(resource1.isClosed).isTrue()
+        assertThat(resource2.isClosed).isFalse()
+    }
+
+    // endregion
+
+    @Test
+    fun clear_closesResources_inCleaningSequenceOrder() {
+        val clearedInOrderCloseables = mutableListOf<AutoCloseable>()
+        val closeableInConstructor1 = CloseableResource { clearedInOrderCloseables += this }
+        val closeableInConstructor2 = CloseableResource { clearedInOrderCloseables += this }
+        val closeableWithoutKey1 = CloseableResource { clearedInOrderCloseables += this }
+        val closeableWithoutKey2 = CloseableResource { clearedInOrderCloseables += this }
+        val closeableWithKey1 = CloseableResource { clearedInOrderCloseables += this }
+        val closeableWithKey2 = CloseableResource { clearedInOrderCloseables += this }
+
+        val viewModel = TestViewModel(closeableInConstructor1, closeableInConstructor2)
+        viewModel.addCloseable(closeableWithoutKey1)
+        viewModel.addCloseable(key = "customKey1", closeableWithKey1)
+        viewModel.addCloseable(closeableWithoutKey2)
+        viewModel.addCloseable(key = "customKey2", closeableWithKey2)
+        viewModel.clear()
+
+        // The clearing order is:
+        val expectedCloseables =
+            listOf(
+                // 1. Resources added **with** a key via `addCloseable`.
+                closeableWithKey1,
+                closeableWithKey2,
+
+                // 2. Resources added **without** a key via `constructor`.
+                closeableInConstructor1,
+                closeableInConstructor2,
+
+                // 3. Resources added **without** a key via `addCloseable`.
+                closeableWithoutKey1,
+                closeableWithoutKey2,
+            )
+        assertThat(clearedInOrderCloseables).isEqualTo(expectedCloseables)
+    }
+
+    // region test helpers
+    private class TestViewModel(vararg closeables: AutoCloseable) : ViewModel(*closeables)
+
+    private class CloseableResource(
+        var isClosed: Boolean = false,
+        val onClose: CloseableResource.() -> Unit = {},
+    ) : AutoCloseable {
         override fun close() {
-            wasClosed = true
+            isClosed = true
+            onClose(this)
         }
     }
-
-    private class TestViewModel : ViewModel()
-    private class CloseableTestViewModel(closeable: AutoCloseable) : ViewModel(closeable)
-
-    @Test
-    fun testCloseableWithKey() {
-        val vm = TestViewModel()
-        val impl = CloseableImpl()
-        vm.addCloseable("totally_not_coroutine_context", impl)
-        vm.clear()
-        assertThat(impl.wasClosed).isTrue()
-    }
-
-    @Test
-    fun testCloseableWithKeyAlreadyClearedVM() {
-        val vm = TestViewModel()
-        vm.clear()
-        val impl = CloseableImpl()
-        vm.addCloseable("key", impl)
-        assertThat(impl.wasClosed).isTrue()
-    }
-
-    @Test
-    fun testAddCloseable() {
-        val vm = TestViewModel()
-        val impl = CloseableImpl()
-        vm.addCloseable(impl)
-        vm.clear()
-        assertThat(impl.wasClosed).isTrue()
-    }
-
-    @Test
-    fun testAddCloseableAlreadyClearedVM() {
-        val vm = TestViewModel()
-        vm.clear()
-        val impl = CloseableImpl()
-        // This shouldn't crash, even though vm already cleared
-        vm.addCloseable(impl)
-        assertThat(impl.wasClosed).isTrue()
-    }
-
-    @Test
-    fun testConstructorCloseable() {
-        val impl = CloseableImpl()
-        val vm = CloseableTestViewModel(impl)
-        vm.clear()
-        assertThat(impl.wasClosed).isTrue()
-    }
+    // endregion
 }

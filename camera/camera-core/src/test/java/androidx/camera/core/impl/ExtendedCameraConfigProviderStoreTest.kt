@@ -16,24 +16,20 @@
 
 package androidx.camera.core.impl
 
-import android.os.Build
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
-@Config(minSdk = Build.VERSION_CODES.LOLLIPOP)
 public class ExtendedCameraConfigProviderStoreTest {
 
     @Test
     public fun canRetrieveStoredCameraConfigProvider() {
         val id = Object()
-        val cameraConfigProvider =
-            CameraConfigProvider { _, _ -> CameraConfigs.defaultConfig() }
+        val cameraConfigProvider = CameraConfigProvider { _, _ -> CameraConfigs.defaultConfig() }
 
         ExtendedCameraConfigProviderStore.addConfig(id, cameraConfigProvider)
 
@@ -43,8 +39,7 @@ public class ExtendedCameraConfigProviderStoreTest {
 
     @Test
     public fun returnDefaultEmptyCameraConfigProvider_whenNoDataStored() {
-        assertThat(ExtendedCameraConfigProviderStore.getConfigProvider(Object())).isEqualTo(
-            CameraConfigProvider.EMPTY
-        )
+        assertThat(ExtendedCameraConfigProviderStore.getConfigProvider(Object()))
+            .isEqualTo(CameraConfigProvider.EMPTY)
     }
 }

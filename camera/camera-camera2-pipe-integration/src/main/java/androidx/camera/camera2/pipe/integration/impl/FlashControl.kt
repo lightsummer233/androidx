@@ -16,12 +16,11 @@
 
 package androidx.camera.camera2.pipe.integration.impl
 
-import androidx.annotation.RequiresApi
-import androidx.camera.camera2.pipe.core.Log.debug
-import androidx.camera.camera2.pipe.core.Log.warn
 import androidx.camera.camera2.pipe.integration.adapter.awaitUntil
 import androidx.camera.camera2.pipe.integration.adapter.propagateTo
+import androidx.camera.camera2.pipe.integration.compat.workaround.UseFlashModeTorchFor3aUpdate
 import androidx.camera.camera2.pipe.integration.config.CameraScope
+import androidx.camera.camera2.pipe.integration.impl.TorchControl.TorchMode
 import androidx.camera.core.CameraControl
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCapture.ScreenFlash
@@ -37,94 +36,93 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val DEFAULT_FLASH_MODE = ImageCapture.FLASH_MODE_OFF
 
-/**
- * Implementation of Flash control exposed by [CameraControlInternal].
- */
-@RequiresApi(21) // TODO(b/200306659): Remove and replace with annotation on package-info.java
+/** Implementation of Flash control exposed by [CameraControlInternal]. */
 @CameraScope
-class FlashControl @Inject constructor(
+public class FlashControl
+@Inject
+constructor(
+    private val cameraProperties: CameraProperties,
     private val state3AControl: State3AControl,
     private val threads: UseCaseThreads,
+    private val torchControl: TorchControl,
+    private val useFlashModeTorchFor3aUpdate: UseFlashModeTorchFor3aUpdate,
 ) : UseCaseCameraControl {
-    private var _useCaseCamera: UseCaseCamera? = null
-    override var useCaseCamera: UseCaseCamera?
-        get() = _useCaseCamera
+    private var _requestControl: UseCaseCameraRequestControl? = null
+    override var requestControl: UseCaseCameraRequestControl?
+        get() = _requestControl
         set(value) {
-            _useCaseCamera = value
+            _requestControl = value
             setFlashAsync(_flashMode, false)
         }
 
     override fun reset() {
         _flashMode = DEFAULT_FLASH_MODE
         _screenFlash = null
-        threads.sequentialScope.launch {
-            stopRunningTask()
-        }
+        stopRunningTask()
         setFlashAsync(DEFAULT_FLASH_MODE)
     }
 
-    @Volatile
-    @ImageCapture.FlashMode
-    private var _flashMode: Int = DEFAULT_FLASH_MODE
+    @Volatile @ImageCapture.FlashMode private var _flashMode: Int = DEFAULT_FLASH_MODE
 
     @ImageCapture.FlashMode
-    var flashMode: Int = _flashMode
+    public var flashMode: Int = _flashMode
         get() = _flashMode
         private set
 
-    @Volatile
-    private var _screenFlash: ScreenFlash? = null
+    @Volatile private var _screenFlash: ScreenFlash? = null
 
-    var screenFlash: ScreenFlash? = _screenFlash
+    public var screenFlash: ScreenFlash? = _screenFlash
         get() = _screenFlash
         private set
 
     private var _updateSignal: CompletableDeferred<Unit>? = null
 
-    var updateSignal: Deferred<Unit> = CompletableDeferred(Unit)
-        get() = if (_updateSignal != null) {
-            _updateSignal!!
-        } else {
-            CompletableDeferred(Unit)
-        }
+    public var updateSignal: Deferred<Unit> = CompletableDeferred(Unit)
+        get() =
+            if (_updateSignal != null) {
+                _updateSignal!!
+            } else {
+                CompletableDeferred(Unit)
+            }
         private set
 
-    fun setFlashAsync(
+    public fun setFlashAsync(
         @ImageCapture.FlashMode flashMode: Int,
-        cancelPreviousTask: Boolean = true
+        cancelPreviousTask: Boolean = true,
     ): Deferred<Unit> {
+        Camera2Logger.debug {
+            "setFlashAsync: flashMode = $flashMode, requestControl = $requestControl"
+        }
         val signal = CompletableDeferred<Unit>()
 
-        useCaseCamera?.let {
+        requestControl?.let {
 
             // Update _flashMode immediately so that CameraControlInternal#getFlashMode()
             // returns correct value.
             _flashMode = flashMode
 
-            threads.sequentialScope.launch {
-                if (cancelPreviousTask) {
-                    stopRunningTask()
-                } else {
-                    // Propagate the result to the previous updateSignal
-                    _updateSignal?.let { previousUpdateSignal ->
-                        signal.propagateTo(previousUpdateSignal)
-                    }
+            if (cancelPreviousTask) {
+                stopRunningTask()
+            } else {
+                // Propagate the result to the previous updateSignal
+                _updateSignal?.let { previousUpdateSignal ->
+                    signal.propagateTo(previousUpdateSignal)
                 }
-
-                _updateSignal = signal
-                state3AControl.flashMode = flashMode
-                state3AControl.updateSignal?.propagateTo(signal) ?: run { signal.complete(Unit) }
             }
-        } ?: run {
-            signal.completeExceptionally(
-                CameraControl.OperationCanceledException("Camera is not active.")
-            )
+
+            _updateSignal = signal
+            state3AControl.flashMode = flashMode
+            state3AControl.updateSignal?.propagateTo(signal) ?: run { signal.complete(Unit) }
         }
+            ?: run {
+                signal.completeExceptionally(
+                    CameraControl.OperationCanceledException("Camera is not active.")
+                )
+            }
 
         return signal
     }
@@ -140,40 +138,25 @@ class FlashControl @Inject constructor(
         _updateSignal = null
     }
 
-    fun setScreenFlash(screenFlash: ScreenFlash?) {
+    public fun setScreenFlash(screenFlash: ScreenFlash?) {
         _screenFlash = screenFlash
     }
 
-    suspend fun startScreenFlashCaptureTasks() {
+    public suspend fun startScreenFlashCaptureTasks() {
         val pendingTasks = mutableListOf<Deferred<Unit>>()
 
         // Invoke ScreenFlash#apply and wait later for its listener to be completed
-        applyScreenFlash(
-            TimeUnit.SECONDS.toMillis(ImageCapture.SCREEN_FLASH_UI_APPLY_TIMEOUT_SECONDS)
-        ).let {
-            pendingTasks.add(it)
-        }
+        pendingTasks.add(
+            applyScreenFlash(
+                TimeUnit.SECONDS.toMillis(ImageCapture.SCREEN_FLASH_UI_APPLY_TIMEOUT_SECONDS)
+            )
+        )
 
-        // Enable external flash AE mode if possible
-        val isExternalFlashAeModeSupported = state3AControl.isExternalFlashAeModeSupported()
-        debug {
-            "startScreenFlashCaptureTasks: isExternalFlashAeModeSupported = " +
-                "$isExternalFlashAeModeSupported"
-        }
-        if (isExternalFlashAeModeSupported) {
-            state3AControl.tryExternalFlashAeMode = true
-            state3AControl.updateSignal?.let {
-                debug {
-                    "startScreenFlashCaptureTasks: need to wait for state3AControl.updateSignal"
-                }
-                pendingTasks.add(it)
-                it.invokeOnCompletion {
-                    debug { "startScreenFlashCaptureTasks: state3AControl.updateSignal completed" }
-                }
-            }
-        }
+        // Try to set external flash AE mode if possible
+        setExternalFlashAeModeAsync()?.let { pendingTasks.add(it) }
 
-        // TODO: b/326170400 - Enable torch mode if TorchFlashRequiredFor3aUpdateQuirk added
+        // Set FLASH_MODE_TORCH for quirks
+        setTorchForScreenFlash()?.let { pendingTasks.add(it) }
 
         pendingTasks.awaitAll()
     }
@@ -184,55 +167,131 @@ class FlashControl @Inject constructor(
      */
     private suspend fun applyScreenFlash(timeoutMillis: Long): Deferred<Unit> {
         val onApplyCompletedSignal = CompletableDeferred<Unit>()
-        val screenFlashListener = ScreenFlashListener {
-            onApplyCompletedSignal.complete(Unit)
-        }
+        val screenFlashListener = ScreenFlashListener { onApplyCompletedSignal.complete(Unit) }
 
         withContext(Dispatchers.Main) {
             val expirationTimeMillis = System.currentTimeMillis() + timeoutMillis
-            screenFlash?.apply(
-                expirationTimeMillis,
-                screenFlashListener
-            )
-            debug {
+            screenFlash?.apply(expirationTimeMillis, screenFlashListener)
+            Camera2Logger.debug {
                 "applyScreenFlash: ScreenFlash.apply() invoked" +
                     ", expirationTimeMillis = $expirationTimeMillis"
             }
         }
 
         return threads.scope.async {
-            debug { "applyScreenFlash: Waiting for ScreenFlashListener to be completed" }
+            Camera2Logger.debug {
+                "applyScreenFlash: Waiting for ScreenFlashListener to be completed"
+            }
 
             // Wait for ScreenFlashListener#onCompleted to be invoked,
             // it's ok to give a little more time than expirationTimeMillis in ScreenFlash#apply
 
             if (onApplyCompletedSignal.awaitUntil(timeoutMillis)) {
-                debug { "applyScreenFlash: ScreenFlashListener completed" }
+                Camera2Logger.debug { "applyScreenFlash: ScreenFlashListener completed" }
             } else {
-                warn { "applyScreenFlash: ScreenFlashListener completion timed out" +
-                    " after $timeoutMillis ms" }
+                Camera2Logger.warn {
+                    "applyScreenFlash: ScreenFlashListener completion timed out" +
+                        " after $timeoutMillis ms"
+                }
             }
         }
     }
 
-    suspend fun stopScreenFlashCaptureTasks() {
-        withContext(Dispatchers.Main) {
-            screenFlash?.clear()
-            debug { "screenFlashPostCapture: ScreenFlash.clear() invoked" }
+    /**
+     * Tries to set external flash AE mode if possible.
+     *
+     * @return A [Deferred] that reports the completion of the operation, `null` if not supported.
+     */
+    private fun setExternalFlashAeModeAsync(): Deferred<Unit>? {
+        val isExternalFlashAeModeSupported =
+            cameraProperties.metadata.isExternalFlashAeModeSupported()
+        Camera2Logger.debug {
+            "setExternalFlashAeModeAsync: isExternalFlashAeModeSupported = " +
+                "$isExternalFlashAeModeSupported"
         }
 
-        if (state3AControl.isExternalFlashAeModeSupported()) {
+        if (!isExternalFlashAeModeSupported) {
+            return null
+        }
+
+        state3AControl.tryExternalFlashAeMode = true
+        return state3AControl.updateSignal?.also {
+            Camera2Logger.debug {
+                "setExternalFlashAeModeAsync: need to wait for state3AControl.updateSignal"
+            }
+            it.invokeOnCompletion {
+                Camera2Logger.debug {
+                    "setExternalFlashAeModeAsync: state3AControl.updateSignal completed"
+                }
+            }
+        }
+    }
+
+    /**
+     * Enables the torch mode for screen flash capture when required.
+     *
+     * Since this is required due to a device quirk despite lacking physical flash unit, the
+     * `ignoreFlashUnitAvailability` parameter is set to `true` while invoking
+     * [TorchControl.setTorchAsync].
+     *
+     * @return A [Deferred] that reports the completion of the operation, `null` if not required.
+     */
+    private fun setTorchForScreenFlash(): Deferred<Unit>? {
+        val shouldUseFlashModeTorch = useFlashModeTorchFor3aUpdate.shouldUseFlashModeTorch()
+        Camera2Logger.debug {
+            "setTorchIfRequired: shouldUseFlashModeTorch = $shouldUseFlashModeTorch"
+        }
+
+        if (!shouldUseFlashModeTorch) {
+            return null
+        }
+
+        return torchControl
+            .setTorchAsync(mode = TorchMode.USED_AS_FLASH, ignoreFlashUnitAvailability = true)
+            .also {
+                Camera2Logger.debug {
+                    "setTorchIfRequired: need to wait for torch control to be completed"
+                }
+                it.invokeOnCompletion {
+                    Camera2Logger.debug { "setTorchIfRequired: torch control completed" }
+                }
+            }
+    }
+
+    public suspend fun stopScreenFlashCaptureTasks() {
+        withContext(Dispatchers.Main) {
+            screenFlash?.clear()
+            Camera2Logger.debug { "screenFlashPostCapture: ScreenFlash.clear() invoked" }
+        }
+
+        if (cameraProperties.metadata.isExternalFlashAeModeSupported()) {
             // Disable external flash AE mode, ok to complete whenever
             state3AControl.tryExternalFlashAeMode = false
         }
 
-        // TODO: b/326170400 - Disable torch mode if TorchFlashRequiredFor3aUpdateQuirk added
+        if (useFlashModeTorchFor3aUpdate.shouldUseFlashModeTorch()) {
+            torchControl.setTorchAsync(mode = TorchMode.OFF, ignoreFlashUnitAvailability = true)
+        }
+    }
+
+    /**
+     * Awaits for flash mode to be updated (if required) and returns the initial flash mode value
+     * i.e. the value for which the waiting was started.
+     */
+    public suspend fun awaitFlashModeUpdate(): Int {
+        Camera2Logger.debug { "FlashControl: Waiting for any ongoing update to be completed" }
+        // The flash mode may change while waiting for it to be updated, snapshotting it to ensure
+        // the initial flash mode value (for which waiting started) is returned afterwards.
+        val initialFlashMode = flashMode
+        updateSignal.join()
+        Camera2Logger.debug { "awaitFlashModeUpdate: initialFlashMode = $initialFlashMode" }
+        return initialFlashMode
     }
 
     @Module
-    abstract class Bindings {
+    public abstract class Bindings {
         @Binds
         @IntoSet
-        abstract fun provideControls(flashControl: FlashControl): UseCaseCameraControl
+        public abstract fun provideControls(flashControl: FlashControl): UseCaseCameraControl
     }
 }

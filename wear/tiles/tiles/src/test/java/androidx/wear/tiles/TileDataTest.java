@@ -20,20 +20,20 @@ import static com.google.common.truth.Truth.assertThat;
 
 import android.os.Parcel;
 
+import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.wear.tiles.proto.TileProto.Tile;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.internal.DoNotInstrument;
 
-@RunWith(RobolectricTestRunner.class)
+@RunWith(AndroidJUnit4.class)
 @DoNotInstrument
 public final class TileDataTest {
     @Test
     public void toParcelAndBack() {
         Tile tile = Tile.newBuilder().setResourcesVersion("v123").build();
-        TileData wrapper = new TileData(tile.toByteArray(), TileData.VERSION_PROTOBUF);
+        TileData wrapper = new TileData(tile.toByteArray(), TileData.VERSION_PROTOBUF_1);
 
         Parcel parcel = Parcel.obtain();
         wrapper.writeToParcel(parcel, 0);

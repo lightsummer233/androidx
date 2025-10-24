@@ -16,29 +16,30 @@
 
 package androidx.build.docs
 
-import androidx.build.PROJECT_STRUCTURE_METADATA_FILENAME
 import androidx.build.configureTaskTimeouts
 import androidx.build.dackka.DackkaTask
 import androidx.build.dackka.GenerateMetadataTask
 import androidx.build.defaultAndroidConfig
 import androidx.build.getAndroidJar
-import androidx.build.getBuildId
 import androidx.build.getCheckoutRoot
 import androidx.build.getDistributionDirectory
 import androidx.build.getKeystore
 import androidx.build.getLibraryByName
+import androidx.build.getSupportRootFolder
 import androidx.build.metalava.versionMetadataUsage
-import androidx.build.multiplatformUsage
+import androidx.build.sources.PROJECT_STRUCTURE_METADATA_FILENAME
+import androidx.build.sources.multiplatformUsage
 import androidx.build.versionCatalog
-import androidx.build.workaroundPrebuiltTakingPrecedenceOverProject
+import androidx.build.workaroundAndroidXDependencyResolutions
 import com.android.build.api.attributes.BuildTypeAttr
-import com.android.build.gradle.LibraryExtension
+import com.android.build.api.dsl.LibraryExtension
 import com.android.build.gradle.LibraryPlugin
 import com.google.gson.GsonBuilder
 import java.io.File
 import java.io.FileNotFoundException
 import java.time.Duration
 import java.time.LocalDateTime
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
 import org.gradle.api.Plugin
@@ -67,8 +68,8 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
@@ -88,29 +89,28 @@ import org.gradle.work.DisableCachingByDefault
  * Plugin that allows to build documentation for a given set of prebuilt and tip of tree projects.
  */
 abstract class AndroidXDocsImplPlugin : Plugin<Project> {
-    lateinit var docsType: String
     lateinit var docsSourcesConfiguration: Configuration
     lateinit var multiplatformDocsSourcesConfiguration: Configuration
-    lateinit var samplesSourcesConfiguration: Configuration
     lateinit var versionMetadataConfiguration: Configuration
     lateinit var dependencyClasspath: FileCollection
 
     @get:Inject abstract val archiveOperations: ArchiveOperations
 
     override fun apply(project: Project) {
-        docsType = project.name.removePrefix("docs-")
-        project.plugins.all { plugin ->
+        val docsType = project.name.removePrefix("docs-")
+        project.plugins.configureEach { plugin ->
             when (plugin) {
                 is LibraryPlugin -> {
                     val libraryExtension = project.extensions.getByType<LibraryExtension>()
-                    libraryExtension.compileSdkVersion = project.defaultAndroidConfig.compileSdk
+                    libraryExtension.compileSdk =
+                        project.defaultAndroidConfig.latestStableCompileSdk
                     libraryExtension.buildToolsVersion =
                         project.defaultAndroidConfig.buildToolsVersion
 
                     // Use a local debug keystore to avoid build server issues.
                     val debugSigningConfig = libraryExtension.signingConfigs.getByName("debug")
                     debugSigningConfig.storeFile = project.getKeystore()
-                    libraryExtension.buildTypes.all { buildType ->
+                    libraryExtension.buildTypes.configureEach { buildType ->
                         // Sign all the builds (including release) with debug key
                         buildType.signingConfig = debugSigningConfig
                     }
@@ -121,20 +121,13 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         createConfigurations(project)
         val buildOnServer =
             project.tasks.register<DocsBuildOnServer>("buildOnServer") {
-                buildId = getBuildId()
-                docsType = this@AndroidXDocsImplPlugin.docsType
-                distributionDirectory = project.getDistributionDirectory()
+                requiredFile.set(project.getDistributionDirectory().file("docs-$docsType.zip"))
             }
 
-        val unzippedSamplesSources = project.layout.buildDirectory.dir("unzippedSampleSources")
-        val unzipSamplesTask =
-            configureUnzipTask(
-                project,
-                "unzipSampleSources",
-                unzippedSamplesSources,
-                samplesSourcesConfiguration
-            )
-
+        val unzippedKmpSamplesSourcesDirectory =
+            project.layout.buildDirectory.dir("unzippedMultiplatformSampleSources")
+        val unzippedJvmSamplesSourcesDirectory =
+            project.layout.buildDirectory.dir("unzippedJvmSampleSources")
         val unzippedJvmSourcesDirectory = project.layout.buildDirectory.dir("unzippedJvmSources")
         val unzippedMultiplatformSourcesDirectory =
             project.layout.buildDirectory.dir("unzippedMultiplatformSources")
@@ -142,37 +135,41 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
             project.layout.buildDirectory.file(
                 "project_metadata/$PROJECT_STRUCTURE_METADATA_FILENAME"
             )
-        val unzipJvmSourcesTask =
+        val (unzipJvmSourcesTask, unzipJvmSamplesTask) =
             configureUnzipJvmSourcesTasks(
                 project,
                 unzippedJvmSourcesDirectory,
-                docsSourcesConfiguration
+                unzippedJvmSamplesSourcesDirectory,
+                docsSourcesConfiguration,
             )
         val configureMultiplatformSourcesTask =
             configureMultiplatformInputsTasks(
                 project,
                 unzippedMultiplatformSourcesDirectory,
+                unzippedKmpSamplesSourcesDirectory,
                 multiplatformDocsSourcesConfiguration,
-                mergedProjectMetadata
+                mergedProjectMetadata,
             )
 
         configureDackka(
-            project,
-            unzippedJvmSourcesDirectory,
-            unzippedMultiplatformSourcesDirectory,
-            unzipJvmSourcesTask,
-            configureMultiplatformSourcesTask,
-            unzippedSamplesSources,
-            unzipSamplesTask,
-            dependencyClasspath,
-            buildOnServer,
-            docsSourcesConfiguration,
-            multiplatformDocsSourcesConfiguration,
-            mergedProjectMetadata
+            project = project,
+            unzippedJvmSourcesDirectory = unzippedJvmSourcesDirectory,
+            unzippedMultiplatformSourcesDirectory = unzippedMultiplatformSourcesDirectory,
+            unzipJvmSourcesTask = unzipJvmSourcesTask,
+            configureMultiplatformSourcesTask = configureMultiplatformSourcesTask,
+            unzippedJvmSamplesSources = unzippedJvmSamplesSourcesDirectory,
+            unzipJvmSamplesTask = unzipJvmSamplesTask,
+            unzippedKmpSamplesSources = unzippedKmpSamplesSourcesDirectory,
+            dependencyClasspath = dependencyClasspath,
+            buildOnServer = buildOnServer,
+            docsConfiguration = docsSourcesConfiguration,
+            multiplatformDocsConfiguration = multiplatformDocsSourcesConfiguration,
+            mergedProjectMetadata = mergedProjectMetadata,
+            docsType = docsType,
         )
 
         project.configureTaskTimeouts()
-        project.workaroundPrebuiltTakingPrecedenceOverProject()
+        project.workaroundAndroidXDependencyResolutions()
     }
 
     /**
@@ -183,7 +180,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         project: Project,
         taskName: String,
         destinationDirectory: Provider<Directory>,
-        docsConfiguration: Configuration
+        docsConfiguration: Configuration,
     ): TaskProvider<Sync> {
         return project.tasks.register(taskName, Sync::class.java) { task ->
             val sources = docsConfiguration.incoming.artifactView {}.files
@@ -214,36 +211,63 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
     }
 
     /**
-     * Creates and configures a task that will build a list of select sources from jars and places
-     * them in [destinationDirectory].
+     * Creates and configures a task that builds a list of select sources from jars and places them
+     * in [sourcesDestinationDirectory], partitioning samples into [samplesDestinationDirectory].
      *
      * This is a modified version of [configureUnzipTask], customized for Dackka usage.
      */
     private fun configureUnzipJvmSourcesTasks(
         project: Project,
-        destinationDirectory: Provider<Directory>,
-        docsConfiguration: Configuration
-    ): TaskProvider<Sync> {
+        sourcesDestinationDirectory: Provider<Directory>,
+        samplesDestinationDirectory: Provider<Directory>,
+        docsConfiguration: Configuration,
+    ): Pair<TaskProvider<Sync>, TaskProvider<Sync>> {
+        val pairProvider =
+            docsConfiguration.incoming
+                .artifactView {}
+                .files
+                .elements
+                .map {
+                    it.map { it.asFile }.toSortedSet().partition { "samples" !in it.toString() }
+                }
         return project.tasks.register("unzipJvmSources", Sync::class.java) { task ->
-            val sources = docsConfiguration.incoming.artifactView {}.files
-
             // Store archiveOperations into a local variable to prevent access to the plugin
             // during the task execution, as that breaks configuration caching.
             val localVar = archiveOperations
-            task.into(destinationDirectory)
+            task.into(sourcesDestinationDirectory)
             task.from(
-                sources.elements.map { jars ->
-                    // Now that we publish sample jars, they can get confused with normal source
-                    // jars. We want to handle sample jars separately, so filter by the name.
-                    jars.filter { "samples" !in it.toString() }.map { jar ->
-                        localVar.zipTree(jar).matching { it.exclude("**/META-INF/MANIFEST.MF") }
+                pairProvider
+                    .map { it.first }
+                    .map {
+                        it.map { jar ->
+                            localVar.zipTree(jar).matching { it.exclude("**/META-INF/MANIFEST.MF") }
+                        }
                     }
-                }
             )
             // Files with the same path in different source jars of the same library will lead to
             // some classes/methods not appearing in the docs.
             task.duplicatesStrategy = DuplicatesStrategy.WARN
-        }
+        } to
+            project.tasks.register("unzipSampleSources", Sync::class.java) { task ->
+                // Store archiveOperations into a local variable to prevent access to the plugin
+                // during the task execution, as that breaks configuration caching.
+                val localVar = archiveOperations
+                task.into(samplesDestinationDirectory)
+                task.from(
+                    pairProvider
+                        .map { it.second }
+                        .map {
+                            it.map { jar ->
+                                localVar.zipTree(jar).matching {
+                                    it.exclude("**/META-INF/MANIFEST.MF")
+                                }
+                            }
+                        }
+                )
+                // We expect this to happen when multiple libraries use the same sample, e.g.
+                // paging.
+                task.duplicatesStrategy = DuplicatesStrategy.INCLUDE
+            }
     }
 
     /**
@@ -253,8 +277,9 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
     private fun configureMultiplatformInputsTasks(
         project: Project,
         unzippedMultiplatformSourcesDirectory: Provider<Directory>,
+        unzippedMultiplatformSamplesDirectory: Provider<Directory>,
         multiplatformDocsSourcesConfiguration: Configuration,
-        mergedProjectMetadata: Provider<RegularFile>
+        mergedProjectMetadata: Provider<RegularFile>,
     ): TaskProvider<MergeMultiplatformMetadataTask> {
         val tempMultiplatformMetadataDirectory =
             project.layout.buildDirectory.dir("tmp/multiplatformMetadataFiles")
@@ -262,22 +287,22 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         val unzipMultiplatformSources =
             project.tasks.register(
                 "unzipMultiplatformSources",
-                UnzipMultiplatformSourcesTask::class.java
+                UnzipMultiplatformSourcesTask::class.java,
             ) {
                 it.inputJars.set(
                     multiplatformDocsSourcesConfiguration.incoming.artifactView {}.files
                 )
                 it.metadataOutput.set(tempMultiplatformMetadataDirectory)
                 it.sourceOutput.set(unzippedMultiplatformSourcesDirectory)
+                it.samplesOutput.set(unzippedMultiplatformSamplesDirectory)
             }
         // merge all the metadata files from the individual project dirs
         return project.tasks.register(
             "mergeMultiplatformMetadata",
-            MergeMultiplatformMetadataTask::class.java
+            MergeMultiplatformMetadataTask::class.java,
         ) {
-            it.dependsOn(unzipMultiplatformSources)
             it.mergedProjectMetadata.set(mergedProjectMetadata)
-            it.inputDirectory.set(tempMultiplatformMetadataDirectory)
+            it.inputDirectory.set(unzipMultiplatformSources.flatMap { it.metadataOutput })
         }
     }
 
@@ -307,11 +332,6 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                 it.isCanBeResolved = false
                 it.isCanBeConsumed = false
             }
-        val samplesConfiguration =
-            project.configurations.create("samples") {
-                it.isCanBeResolved = false
-                it.isCanBeConsumed = false
-            }
         val stubsConfiguration =
             project.configurations.create("stubs") {
                 it.isCanBeResolved = false
@@ -324,19 +344,19 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
             attributes {
                 it.attribute(
                     Usage.USAGE_ATTRIBUTE,
-                    project.objects.named<Usage>(Usage.JAVA_RUNTIME)
+                    project.objects.named<Usage>(Usage.JAVA_RUNTIME),
                 )
                 it.attribute(
                     Category.CATEGORY_ATTRIBUTE,
-                    project.objects.named<Category>(Category.DOCUMENTATION)
+                    project.objects.named<Category>(Category.DOCUMENTATION),
                 )
                 it.attribute(
                     DocsType.DOCS_TYPE_ATTRIBUTE,
-                    project.objects.named<DocsType>(DocsType.SOURCES)
+                    project.objects.named<DocsType>(DocsType.SOURCES),
                 )
                 it.attribute(
                     LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-                    project.objects.named<LibraryElements>(LibraryElements.JAR)
+                    project.objects.named<LibraryElements>(LibraryElements.JAR),
                 )
             }
         }
@@ -353,23 +373,18 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     it.attribute(Usage.USAGE_ATTRIBUTE, project.multiplatformUsage)
                     it.attribute(
                         Category.CATEGORY_ATTRIBUTE,
-                        project.objects.named<Category>(Category.DOCUMENTATION)
+                        project.objects.named<Category>(Category.DOCUMENTATION),
                     )
                     it.attribute(
                         DocsType.DOCS_TYPE_ATTRIBUTE,
-                        project.objects.named<DocsType>(DocsType.SOURCES)
+                        project.objects.named<DocsType>(DocsType.SOURCES),
                     )
                     it.attribute(
                         LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
-                        project.objects.named<LibraryElements>(LibraryElements.JAR)
+                        project.objects.named<LibraryElements>(LibraryElements.JAR),
                     )
                 }
                 configuration.extendsFrom(multiplatformDocsConfiguration)
-            }
-        samplesSourcesConfiguration =
-            project.configurations.create("samples-sources") {
-                it.setResolveSources()
-                it.extendsFrom(samplesConfiguration)
             }
 
         versionMetadataConfiguration =
@@ -380,11 +395,11 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                 it.attributes.attribute(Usage.USAGE_ATTRIBUTE, project.versionMetadataUsage)
                 it.attributes.attribute(
                     Category.CATEGORY_ATTRIBUTE,
-                    project.objects.named<Category>(Category.DOCUMENTATION)
+                    project.objects.named<Category>(Category.DOCUMENTATION),
                 )
                 it.attributes.attribute(
                     Bundling.BUNDLING_ATTRIBUTE,
-                    project.objects.named<Bundling>(Bundling.EXTERNAL)
+                    project.objects.named<Bundling>(Bundling.EXTERNAL),
                 )
 
                 it.extendsFrom(docsConfiguration, multiplatformDocsConfiguration)
@@ -396,19 +411,14 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                 it.attribute(Usage.USAGE_ATTRIBUTE, project.objects.named<Usage>(usage))
                 it.attribute(
                     Category.CATEGORY_ATTRIBUTE,
-                    project.objects.named<Category>(Category.LIBRARY)
+                    project.objects.named<Category>(Category.LIBRARY),
                 )
                 it.attribute(
                     BuildTypeAttr.ATTRIBUTE,
-                    project.objects.named<BuildTypeAttr>("release")
+                    project.objects.named<BuildTypeAttr>("release"),
                 )
             }
-            extendsFrom(
-                docsConfiguration,
-                samplesConfiguration,
-                stubsConfiguration,
-                docsWithoutApiSinceConfiguration
-            )
+            extendsFrom(docsConfiguration, stubsConfiguration, docsWithoutApiSinceConfiguration)
         }
 
         // Build a compile & runtime classpaths for needed for documenting the libraries
@@ -421,7 +431,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
             project.configurations.create("docs-runtime-classpath") {
                 it.setResolveClasspathForUsage(Usage.JAVA_RUNTIME)
             }
-        val kotlinDefaultCatalogVersion = androidx.build.KotlinTarget.DEFAULT.catalogVersion
+        val kotlinDefaultCatalogVersion = androidx.build.KotlinTarget.LATEST.catalogVersion
         val kotlinLatest = project.versionCatalog.findVersion(kotlinDefaultCatalogVersion).get()
         listOf(docsCompileClasspath, docsRuntimeClasspath).forEach { config ->
             config.resolutionStrategy {
@@ -437,7 +447,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                 .artifactView {
                     it.attributes.attribute(
                         Attribute.of("artifactType", String::class.java),
-                        "android-classes"
+                        "android-classes",
                     )
                 }
                 .files +
@@ -445,7 +455,7 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     .artifactView {
                         it.attributes.attribute(
                             Attribute.of("artifactType", String::class.java),
-                            "android-classes"
+                            "android-classes",
                         )
                     }
                     .files
@@ -457,13 +467,15 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         unzippedMultiplatformSourcesDirectory: Provider<Directory>,
         unzipJvmSourcesTask: TaskProvider<Sync>,
         configureMultiplatformSourcesTask: TaskProvider<MergeMultiplatformMetadataTask>,
-        unzippedSamplesSources: Provider<Directory>,
-        unzipSamplesTask: TaskProvider<Sync>,
+        unzippedJvmSamplesSources: Provider<Directory>,
+        unzipJvmSamplesTask: TaskProvider<Sync>,
+        unzippedKmpSamplesSources: Provider<Directory>,
         dependencyClasspath: FileCollection,
         buildOnServer: TaskProvider<*>,
         docsConfiguration: Configuration,
         multiplatformDocsConfiguration: Configuration,
-        mergedProjectMetadata: Provider<RegularFile>
+        mergedProjectMetadata: Provider<RegularFile>,
+        docsType: String,
     ) {
         val generatedDocsDir = project.layout.buildDirectory.dir("docs")
 
@@ -496,42 +508,42 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
             project.tasks.register("docs", DackkaTask::class.java) { task ->
                 var taskStartTime: LocalDateTime? = null
                 task.argsJsonFile.set(
-                    File(
-                        project.rootProject.getDistributionDirectory(),
-                        "dackkaArgs-${project.name}.json"
-                    )
+                    project.getDistributionDirectory().file("dackkaArgs-${project.name}.json")
                 )
                 task.apply {
+                    // Remove once there is property version of Copy#destinationDir
+                    // Use samplesDir.set(unzipSamplesTask.flatMap { it.destinationDirectory })
+                    // https://github.com/gradle/gradle/issues/25824
                     dependsOn(unzipJvmSourcesTask)
-                    dependsOn(unzipSamplesTask)
-                    dependsOn(generateMetadataTask)
+                    dependsOn(unzipJvmSamplesTask)
                     dependsOn(configureMultiplatformSourcesTask)
 
                     description =
                         "Generates reference documentation using a Google devsite Dokka" +
-                            " plugin. Places docs in $generatedDocsDir"
+                            " plugin. Places docs in ${generatedDocsDir.get()}"
                     group = JavaBasePlugin.DOCUMENTATION_GROUP
 
                     dackkaClasspath.from(project.files(dackkaConfiguration))
                     destinationDir.set(generatedDocsDir)
-                    frameworkSamplesDir.set(
-                        project.rootProject.layout.projectDirectory.dir("samples")
-                    )
-                    samplesDir.set(unzippedSamplesSources)
+                    frameworkSamplesDir.set(File(project.getSupportRootFolder(), "samples"))
+                    samplesJvmDir.set(unzippedJvmSamplesSources)
+                    samplesKmpDir.set(unzippedKmpSamplesSources)
                     jvmSourcesDir.set(unzippedJvmSourcesDirectory)
                     multiplatformSourcesDir.set(unzippedMultiplatformSourcesDirectory)
                     projectListsDirectory.set(
-                        project.rootProject.layout.projectDirectory.dir("docs-public/package-lists")
+                        File(project.getSupportRootFolder(), "docs-public/package-lists")
                     )
                     dependenciesClasspath.from(
                         dependencyClasspath +
-                            project.getAndroidJar() +
+                            project.getAndroidJar(
+                                project.defaultAndroidConfig.latestStableCompileSdk
+                            ) +
                             project.getExtraCommonDependencies()
                     )
                     excludedPackages.set(hiddenPackages.toSet())
                     excludedPackagesForJava.set(hiddenPackagesJava)
                     excludedPackagesForKotlin.set(emptySet())
-                    libraryMetadataFile.set(getMetadataRegularFile(project))
+                    libraryMetadataFile.set(generateMetadataTask.flatMap { it.destinationFile })
                     projectStructureMetadataFile.set(mergedProjectMetadata)
                     // See go/dackka-source-link for details on these links.
                     baseSourceLink.set("https://cs.android.com/search?q=file:%s+class:%s")
@@ -545,10 +557,31 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
                     hidingAnnotations.set(annotationsToHideApis)
                     nullabilityAnnotations.set(validNullabilityAnnotations)
                     versionMetadataFiles.from(
-                        versionMetadataConfiguration.incoming.artifactView { }.files
+                        versionMetadataConfiguration.incoming.artifactView {}.files
                     )
                     task.doFirst { taskStartTime = LocalDateTime.now() }
                     task.doLast {
+                        val cpus =
+                            try {
+                                ProcessBuilder("lscpu")
+                                    .start()
+                                    .apply { waitFor(100L, TimeUnit.MILLISECONDS) }
+                                    .inputStream
+                                    .bufferedReader()
+                                    .readLines()
+                                    .filter { it.startsWith("CPU(s):") }
+                                    .singleOrNull()
+                                    ?.split(" ")
+                                    ?.last()
+                                    ?.toInt()
+                            } catch (e: java.io.IOException) {
+                                null
+                            } // not running on linux
+                        if (cpus != 64) { // Keep stddev of build metrics low b/334867245
+                            println("$cpus cpus, so not storing build metrics.")
+                            return@doLast
+                        }
+                        println("$cpus cpus, so storing build metrics.")
                         val taskEndTime = LocalDateTime.now()
                         val duration = Duration.between(taskStartTime, taskEndTime).toMillis()
                         metricsFile
@@ -562,22 +595,12 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
         val zipTask =
             project.tasks.register("zipDocs", Zip::class.java) { task ->
                 task.apply {
-                    dependsOn(dackkaTask)
-                    from(generatedDocsDir)
+                    from(dackkaTask.flatMap { it.destinationDir })
 
                     val baseName = "docs-$docsType"
-                    val buildId = getBuildId()
                     archiveBaseName.set(baseName)
-                    archiveVersion.set(buildId)
                     destinationDirectory.set(project.getDistributionDirectory())
                     group = JavaBasePlugin.DOCUMENTATION_GROUP
-
-                    val filePath = "${project.getDistributionDirectory().canonicalPath}/"
-                    val fileName = "$baseName-$buildId.zip"
-                    val destinationFile = filePath + fileName
-                    description =
-                        "Zips Java and Kotlin documentation (generated via Dackka in the" +
-                            " style of d.android.com) into $destinationFile"
                 }
             }
         buildOnServer.configure { it.dependsOn(zipTask) }
@@ -614,30 +637,16 @@ abstract class AndroidXDocsImplPlugin : Plugin<Project> {
 }
 
 @DisableCachingByDefault(because = "Doesn't benefit from caching")
-open class DocsBuildOnServer : DefaultTask() {
-    @Internal lateinit var docsType: String
-    @Internal lateinit var buildId: String
-    @Internal lateinit var distributionDirectory: File
-
-    @[InputFiles PathSensitive(PathSensitivity.RELATIVE)]
-    fun getRequiredFiles(): List<File> {
-        return listOf(
-            File(distributionDirectory, "docs-$docsType-$buildId.zip"),
-        )
-    }
+abstract class DocsBuildOnServer : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val requiredFile: RegularFileProperty
 
     @TaskAction
     fun checkAllBuildOutputs() {
-        val missingFiles = mutableListOf<String>()
-        getRequiredFiles().forEach { file ->
-            if (!file.exists()) {
-                missingFiles.add(file.path)
-            }
-        }
-
-        if (missingFiles.isNotEmpty()) {
-            val missingFileString = missingFiles.reduce { acc, s -> "$acc, $s" }
-            throw FileNotFoundException("buildOnServer required output missing: $missingFileString")
+        val file = requiredFile.get().asFile
+        if (!file.exists()) {
+            throw FileNotFoundException("buildOnServer required output missing: ${file.path}")
         }
     }
 }
@@ -682,16 +691,12 @@ private val hiddenPackages =
         "androidx.preference.internal",
         "androidx.wear.internal.widget.drawer",
         "androidx.webkit.internal",
-        "androidx.work.impl.*"
+        "androidx.work.impl.*",
     )
 
 // Set of packages to exclude from Java refdoc generation
 private val hiddenPackagesJava =
-    setOf(
-        "androidx.*compose.*",
-        "androidx.*glance.*",
-        "androidx\\.tv\\..*",
-    )
+    setOf("androidx.*compose.*", "androidx.*glance.*", "androidx\\.tv\\..*")
 
 // List of annotations which should not be displayed in the docs
 private val hiddenAnnotations: List<String> =
@@ -718,28 +723,36 @@ private val hiddenAnnotations: List<String> =
         // This annotation is intended to target the compiler and is general not useful for devs.
         "java.lang.Override",
         // This annotation is used by the room processor and isn't useful for developers
-        "androidx.room.Ignore"
+        "androidx.room3.Ignore",
+        // This is an internal annotation only used by the kotlin compiler.
+        "kotlin.ExtensionFunctionType",
     )
 
-val validNullabilityAnnotations = listOf(
-    "androidx.annotation.Nullable", "android.annotation.Nullable",
-    "androidx.annotation.NonNull", "android.annotation.NonNull",
-    // Required by media3
-    "org.checkerframework.checker.nullness.qual.Nullable",
-)
+val validNullabilityAnnotations =
+    listOf(
+        "org.jspecify.annotations.NonNull",
+        "org.jspecify.annotations.Nullable",
+        "androidx.annotation.Nullable",
+        "android.annotation.Nullable",
+        "androidx.annotation.NonNull",
+        "android.annotation.NonNull",
+        // Required by media3
+        "org.checkerframework.checker.nullness.qual.Nullable",
+    )
 
 // Annotations which should not be displayed in the Kotlin docs, in addition to hiddenAnnotations
-private val hiddenAnnotationsKotlin: List<String> = listOf("kotlin.ExtensionFunctionType")
+private val hiddenAnnotationsKotlin: List<String> = emptyList()
 
 // Annotations which should not be displayed in the Java docs, in addition to hiddenAnnotations
 private val hiddenAnnotationsJava: List<String> = emptyList()
 
 // Annotations which mean the elements they are applied to should be hidden from the docs
-private val annotationsToHideApis: List<String> = listOf(
-    "androidx.annotation.RestrictTo",
-    // Appears in androidx.test sources
-    "dagger.internal.DaggerGenerated",
-)
+private val annotationsToHideApis: List<String> =
+    listOf(
+        "androidx.annotation.RestrictTo",
+        // Appears in androidx.test sources
+        "dagger.internal.DaggerGenerated",
+    )
 
 /** Data class that matches JSON structure of kotlin source set metadata */
 data class ProjectStructureMetadata(var sourceSets: List<SourceSetMetadata>)
@@ -747,7 +760,7 @@ data class ProjectStructureMetadata(var sourceSets: List<SourceSetMetadata>)
 data class SourceSetMetadata(
     val name: String,
     val analysisPlatform: String,
-    var dependencies: List<String>
+    var dependencies: List<String>,
 )
 
 @CacheableTask
@@ -759,16 +772,50 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
 
     @get:OutputDirectory abstract val sourceOutput: DirectoryProperty
 
+    @get:OutputDirectory abstract val samplesOutput: DirectoryProperty
+
     @get:Inject abstract val fileSystemOperations: FileSystemOperations
+
     @get:Inject abstract val archiveOperations: ArchiveOperations
 
     @TaskAction
     fun execute() {
-        val sources = inputJars.get().associate { it.name to archiveOperations.zipTree(it) }
+        val (sources, samples) =
+            inputJars
+                .get()
+                .associate { it.name to archiveOperations.zipTree(it) }
+                .toSortedMap()
+                // Now that we publish sample jars, they can get confused with normal source
+                // jars. We want to handle sample jars separately, so filter by the name.
+                .partition { name -> "samples" !in name }
+
         fileSystemOperations.sync {
             it.duplicatesStrategy = DuplicatesStrategy.FAIL
             it.from(sources.values)
             it.into(sourceOutput)
+            it.exclude("META-INF/*")
+            // TODO(b/418945918): Remove when the files below are deduped:
+            // benchmark/benchmark-traceprocessor/src/androidMain/kotlin/perfetto/protos/package-info.java
+            // tracing/tracing-driver-wire/src/androidMain/kotlin/perfetto/protos/package-info.java
+            var seenPath = false
+            it.eachFile { file ->
+                val relPath = file.relativePath.pathString
+                if (relPath == "androidMain/perfetto/protos/package-info.java") {
+                    if (seenPath) {
+                        file.exclude()
+                    }
+                    seenPath = true
+                }
+            }
+        }
+
+        fileSystemOperations.sync {
+            // Some libraries share samples, e.g. paging. This can be an issue if and only if the
+            // consumer libraries have pinned samples version or are not in an atomic group.
+            // We don't have anything matching this case now, but should enforce better. b/334825580
+            it.duplicatesStrategy = DuplicatesStrategy.INCLUDE
+            it.from(samples.values)
+            it.into(samplesOutput)
             it.exclude("META-INF/*")
         }
         sources.forEach { (name, fileTree) ->
@@ -780,6 +827,9 @@ abstract class UnzipMultiplatformSourcesTask() : DefaultTask() {
         }
     }
 }
+
+private fun <K, V> Map<K, V>.partition(condition: (K) -> Boolean): Pair<Map<K, V>, Map<K, V>> =
+    this.toList().partition { (k, _) -> condition(k) }.let { it.first.toMap() to it.second.toMap() }
 
 /** Merges multiplatform metadata files created by [CreateMultiplatformMetadata] */
 @CacheableTask
@@ -805,6 +855,10 @@ abstract class MergeMultiplatformMetadataTask : DefaultTask() {
                 mergedMetadata.merge(metadata)
             }
         val gson = GsonBuilder().setPrettyPrinting().create()
+        // Sort sourceSets to ensure that child sourceSets come after their parents, b/404784813
+        // Also ensure deterministic order--mergedMetadata.merge() uses .toSet() to deduplicate.
+        mergedMetadata.sourceSets =
+            mergedMetadata.sourceSets.sortedWith(compareBy({ it.dependencies.size }, { it.name }))
         val json = gson.toJson(mergedMetadata)
         mergedProjectMetadata.get().asFile.apply {
             parentFile.mkdirs()
@@ -839,18 +893,23 @@ private fun Project.getExtraCommonDependencies(): FileCollection =
             File(
                 getPrebuiltsExternalPath(),
                 "org/jetbrains/kotlinx/kotlinx-coroutines-core/1.6.4/" +
-                    "kotlinx-coroutines-core-1.6.4.jar"
+                    "kotlinx-coroutines-core-1.6.4.jar",
             ),
             File(
                 getPrebuiltsExternalPath(),
-                "org/jetbrains/kotlinx/atomicfu/0.17.0/atomicfu-0.17.0.jar"
+                "org/jetbrains/kotlinx/atomicfu/0.17.0/atomicfu-0.17.0.jar",
             ),
-            File(getPrebuiltsExternalPath(), "com/squareup/okio/okio-jvm/3.1.0/okio-jvm-3.1.0.jar")
+            File(getPrebuiltsExternalPath(), "com/squareup/okio/okio-jvm/3.1.0/okio-jvm-3.1.0.jar"),
+            // TODO(b/409256436): Remove when KMP classes (.knm) in Kotlin 2.1 can be loaded
+            File(
+                getPrebuiltsExternalPath(),
+                "org/jetbrains/kotlin/kotlin-stdlib/2.0.20/kotlin-stdlib-2.0.20-common.jar",
+            ),
         ) +
             PLATFORMS.map {
                 File(
                     getPrebuiltsExternalPath(),
-                    "com/squareup/okio/okio-$it/3.1.0/okio-$it-3.1.0.klib"
+                    "com/squareup/okio/okio-$it/3.1.0/okio-$it-3.1.0.klib",
                 )
             }
     )

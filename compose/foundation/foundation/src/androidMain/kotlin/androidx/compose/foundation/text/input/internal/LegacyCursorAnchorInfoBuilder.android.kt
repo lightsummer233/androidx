@@ -20,7 +20,6 @@ import android.graphics.Matrix
 import android.os.Build
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorBoundsInfo
-import androidx.annotation.DoNotInline
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toAndroidRectF
@@ -37,11 +36,11 @@ import androidx.compose.ui.text.style.ResolvedTextDirection
  * @param textFieldValue the text field's [TextFieldValue]
  * @param offsetMapping the offset mapping for the text field's visual transformation
  * @param textLayoutResult the text field's [TextLayoutResult]
- * @param matrix matrix that transforms local coordinates into screen coordinates
- * @param innerTextFieldBounds visible bounds of the text field in local coordinates, or an empty
- *   rectangle if the text field is not visible
- * @param decorationBoxBounds visible bounds of the decoration box in local coordinates, or an empty
- *   rectangle if the decoration box is not visible
+ * @param matrix matrix that transforms text layout coordinates into screen coordinates
+ * @param innerTextFieldBounds visible bounds of the text field in text layout coordinates, or an
+ *   empty rectangle if the text field is not visible
+ * @param decorationBoxBounds visible bounds of the decoration box in text layout coordinates, or an
+ *   empty rectangle if the decoration box is not visible
  * @param includeInsertionMarker whether to include insertion marker info in the CursorAnchorInfo
  * @param includeCharacterBounds whether to include character bounds info in the CursorAnchorInfo
  * @param includeEditorBounds whether to include editor bounds info in the CursorAnchorInfo
@@ -57,7 +56,7 @@ internal fun CursorAnchorInfo.Builder.build(
     includeInsertionMarker: Boolean = true,
     includeCharacterBounds: Boolean = true,
     includeEditorBounds: Boolean = true,
-    includeLineBounds: Boolean = true
+    includeLineBounds: Boolean = true,
 ): CursorAnchorInfo {
     reset()
 
@@ -78,14 +77,14 @@ internal fun CursorAnchorInfo.Builder.build(
         if (compositionStart in 0 until compositionEnd) {
             setComposingText(
                 compositionStart,
-                textFieldValue.text.subSequence(compositionStart, compositionEnd)
+                textFieldValue.text.subSequence(compositionStart, compositionEnd),
             )
             addCharacterBounds(
                 compositionStart,
                 compositionEnd,
                 offsetMapping,
                 textLayoutResult,
-                innerTextFieldBounds
+                innerTextFieldBounds,
             )
         }
     }
@@ -98,7 +97,7 @@ internal fun CursorAnchorInfo.Builder.build(
         CursorAnchorInfoApi34Helper.addVisibleLineBounds(
             this,
             textLayoutResult,
-            innerTextFieldBounds
+            innerTextFieldBounds,
         )
     }
 
@@ -109,7 +108,7 @@ private fun CursorAnchorInfo.Builder.setInsertionMarker(
     selectionStart: Int,
     offsetMapping: OffsetMapping,
     textLayoutResult: TextLayoutResult,
-    innerTextFieldBounds: Rect
+    innerTextFieldBounds: Rect,
 ): CursorAnchorInfo.Builder {
     if (selectionStart < 0) return this
 
@@ -127,8 +126,8 @@ private fun CursorAnchorInfo.Builder.setInsertionMarker(
         flags = flags or CursorAnchorInfo.FLAG_HAS_INVISIBLE_REGION
     if (isRtl) flags = flags or CursorAnchorInfo.FLAG_IS_RTL
 
-    // Sets the location of the text insertion point (zero width cursor) as a rectangle in local
-    // coordinates.
+    // Sets the location of the text insertion point (zero width cursor) as a rectangle in text
+    // layout coordinates.
     setInsertionMarkerLocation(x, cursorRect.top, cursorRect.bottom, cursorRect.bottom, flags)
 
     return this
@@ -139,16 +138,15 @@ private fun CursorAnchorInfo.Builder.addCharacterBounds(
     endOffset: Int,
     offsetMapping: OffsetMapping,
     textLayoutResult: TextLayoutResult,
-    innerTextFieldBounds: Rect
+    innerTextFieldBounds: Rect,
 ): CursorAnchorInfo.Builder {
     val startOffsetTransformed = offsetMapping.originalToTransformed(startOffset)
     val endOffsetTransformed = offsetMapping.originalToTransformed(endOffset)
     val array = FloatArray((endOffsetTransformed - startOffsetTransformed) * 4)
     textLayoutResult.multiParagraph.fillBoundingBoxes(
-        TextRange(
-            startOffsetTransformed,
-            endOffsetTransformed
-        ), array, 0
+        TextRange(startOffsetTransformed, endOffsetTransformed),
+        array,
+        0,
     )
 
     for (offset in startOffset until endOffset) {
@@ -164,7 +162,7 @@ private fun CursorAnchorInfo.Builder.addCharacterBounds(
                 array[arrayIndex] /* left */,
                 array[arrayIndex + 1] /* top */,
                 array[arrayIndex + 2] /* right */,
-                array[arrayIndex + 3] /* bottom */
+                array[arrayIndex + 3], /* bottom */
             )
 
         var flags = 0
@@ -173,7 +171,7 @@ private fun CursorAnchorInfo.Builder.addCharacterBounds(
         }
         if (
             !innerTextFieldBounds.containsInclusive(rect.left, rect.top) ||
-            !innerTextFieldBounds.containsInclusive(rect.right, rect.bottom)
+                !innerTextFieldBounds.containsInclusive(rect.right, rect.bottom)
         ) {
             flags = flags or CursorAnchorInfo.FLAG_HAS_INVISIBLE_REGION
         }
@@ -189,10 +187,9 @@ private fun CursorAnchorInfo.Builder.addCharacterBounds(
 @RequiresApi(33)
 internal object CursorAnchorInfoApi33Helper {
     @JvmStatic
-    @DoNotInline
     fun setEditorBoundsInfo(
         builder: CursorAnchorInfo.Builder,
-        decorationBoxBounds: Rect
+        decorationBoxBounds: Rect,
     ): CursorAnchorInfo.Builder =
         builder.setEditorBoundsInfo(
             EditorBoundsInfo.Builder()
@@ -205,21 +202,27 @@ internal object CursorAnchorInfoApi33Helper {
 @RequiresApi(34)
 internal object CursorAnchorInfoApi34Helper {
     @JvmStatic
-    @DoNotInline
     fun addVisibleLineBounds(
         builder: CursorAnchorInfo.Builder,
         textLayoutResult: TextLayoutResult,
-        innerTextFieldBounds: Rect
+        innerTextFieldBounds: Rect,
     ): CursorAnchorInfo.Builder {
         if (!innerTextFieldBounds.isEmpty) {
-            val firstLine = textLayoutResult.getLineForVerticalPosition(innerTextFieldBounds.top)
-            val lastLine = textLayoutResult.getLineForVerticalPosition(innerTextFieldBounds.bottom)
+            val lastLineNumber = (textLayoutResult.lineCount - 1).coerceAtLeast(0)
+            val firstLine =
+                textLayoutResult
+                    .getLineForVerticalPosition(innerTextFieldBounds.top)
+                    .coerceIn(0, lastLineNumber)
+            val lastLine =
+                textLayoutResult
+                    .getLineForVerticalPosition(innerTextFieldBounds.bottom)
+                    .coerceIn(0, lastLineNumber)
             for (index in firstLine..lastLine) {
                 builder.addVisibleLineBounds(
                     textLayoutResult.getLineLeft(index),
                     textLayoutResult.getLineTop(index),
                     textLayoutResult.getLineRight(index),
-                    textLayoutResult.getLineBottom(index)
+                    textLayoutResult.getLineBottom(index),
                 )
             }
         }

@@ -19,12 +19,18 @@ package androidx.appsearch.platformstorage.converter;
 import android.annotation.SuppressLint;
 import android.os.Build;
 
-import androidx.annotation.NonNull;
+import androidx.annotation.DoNotInline;
 import androidx.annotation.RequiresApi;
+import androidx.annotation.RequiresExtension;
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.app.Features;
 import androidx.appsearch.app.SearchSuggestionSpec;
+import androidx.appsearch.platformstorage.util.AppSearchVersionUtil;
 import androidx.core.util.Preconditions;
 
+import org.jspecify.annotations.NonNull;
+
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -34,7 +40,8 @@ import java.util.Map;
  * @exportToFramework:hide
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+@RequiresExtension(extension = Build.VERSION_CODES.TIRAMISU,
+        version = AppSearchVersionUtil.TExtensionVersions.U_BASE)
 public final class SearchSuggestionSpecToPlatformConverter {
     private SearchSuggestionSpecToPlatformConverter() {
     }
@@ -43,10 +50,10 @@ public final class SearchSuggestionSpecToPlatformConverter {
     // Most jetpackSearchSuggestionSpec.get calls cause WrongConstant lint errors because the
     // methods are not defined as returning the same constants as the corresponding setter
     // expects, but they do
-    @SuppressLint("WrongConstant")
-    @NonNull
-    public static android.app.appsearch.SearchSuggestionSpec toPlatformSearchSuggestionSpec(
-            @NonNull SearchSuggestionSpec jetpackSearchSuggestionSpec) {
+    @SuppressLint({"WrongConstant", "ObsoleteSdkInt"})
+    public static android.app.appsearch.@NonNull SearchSuggestionSpec
+            toPlatformSearchSuggestionSpec(
+                    @NonNull SearchSuggestionSpec jetpackSearchSuggestionSpec) {
         Preconditions.checkNotNull(jetpackSearchSuggestionSpec);
 
         android.app.appsearch.SearchSuggestionSpec.Builder platformBuilder =
@@ -62,6 +69,39 @@ public final class SearchSuggestionSpecToPlatformConverter {
             platformBuilder.addFilterDocumentIds(documentIdFilters.getKey(),
                     documentIdFilters.getValue());
         }
+
+        Map<String, List<String>> jetpackFilterProperties =
+                jetpackSearchSuggestionSpec.getFilterProperties();
+        if (!jetpackFilterProperties.isEmpty()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                throw new UnsupportedOperationException(Features.SEARCH_SPEC_ADD_FILTER_PROPERTIES
+                        + " is not available on this AppSearch implementation.");
+            }
+            for (Map.Entry<String, List<String>> entry : jetpackFilterProperties.entrySet()) {
+                ApiHelperForV.addFilterProperties(
+                        platformBuilder, entry.getKey(), entry.getValue());
+            }
+        }
+        if (!jetpackSearchSuggestionSpec.getSearchStringParameters().isEmpty()) {
+            // TODO(b/332620561): Remove this once search parameter strings APIs is supported.
+            throw new UnsupportedOperationException(
+                    Features.SEARCH_SPEC_SEARCH_STRING_PARAMETERS
+                            + " is not available on this AppSearch implementation.");
+        }
         return platformBuilder.build();
+    }
+
+    @SuppressLint("ObsoleteSdkInt")
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private static class ApiHelperForV {
+        private ApiHelperForV() {}
+
+        @DoNotInline
+        static void addFilterProperties(
+                android.app.appsearch.SearchSuggestionSpec.Builder platformBuilder,
+                String schema,
+                Collection<String> propertyPaths) {
+            platformBuilder.addFilterProperties(schema, propertyPaths);
+        }
     }
 }

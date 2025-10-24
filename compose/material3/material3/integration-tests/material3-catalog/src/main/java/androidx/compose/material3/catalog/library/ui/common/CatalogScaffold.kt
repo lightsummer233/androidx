@@ -17,7 +17,6 @@
 package androidx.compose.material3.catalog.library.ui.common
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -59,7 +58,7 @@ fun CatalogScaffold(
     onBackClick: () -> Unit = {},
     favorite: Boolean,
     onFavoriteClick: () -> Unit,
-    content: @Composable (PaddingValues) -> Unit
+    content: @Composable (PaddingValues) -> Unit,
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -82,24 +81,18 @@ fun CatalogScaffold(
                 onIssueClick = { context.openUrl(issueUrl) },
                 onTermsClick = { context.openUrl(termsUrl) },
                 onPrivacyClick = { context.openUrl(privacyUrl) },
-                onLicensesClick = { context.openUrl(licensesUrl) }
+                onLicensesClick = { context.openUrl(licensesUrl) },
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        content = content
+        content = content,
     )
 
     if (openThemePicker) {
         ModalBottomSheet(
             onDismissRequest = { openThemePicker = false },
             sheetState = sheetState,
-            windowInsets = WindowInsets(0),
-            content = {
-                ThemePicker(
-                    theme = theme,
-                    onThemeChange = onThemeChange,
-                )
-            },
+            content = { ThemePicker(theme = theme, onThemeChange = onThemeChange) },
         )
     }
 }

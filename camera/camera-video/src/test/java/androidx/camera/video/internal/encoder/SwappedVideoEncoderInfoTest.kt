@@ -16,7 +16,6 @@
 
 package androidx.camera.video.internal.encoder
 
-import android.os.Build
 import android.util.Range
 import androidx.camera.testing.impl.fakes.FakeVideoEncoderInfo
 import com.google.common.truth.Truth.assertThat
@@ -24,23 +23,17 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
-@Config(minSdk = Build.VERSION_CODES.LOLLIPOP)
 class SwappedVideoEncoderInfoTest {
 
     @Test
     fun canNotSwapWidthHeight_throwException() {
-        val videoEncoder = FakeVideoEncoderInfo(
-            canSwapWidthHeight = false
-        )
+        val videoEncoder = FakeVideoEncoderInfo(canSwapWidthHeight = false)
 
-        assertThrows(IllegalArgumentException::class.java) {
-            SwappedVideoEncoderInfo(videoEncoder)
-        }
+        assertThrows(IllegalArgumentException::class.java) { SwappedVideoEncoderInfo(videoEncoder) }
     }
 
     @Test
@@ -48,12 +41,13 @@ class SwappedVideoEncoderInfoTest {
         val anyLength = 10
         val widths = Range.create(2, 400)
         val heights = Range.create(4, 300)
-        val videoEncoderInfo = FakeVideoEncoderInfo(
-            supportedWidths = widths,
-            supportedHeights = heights,
-            widthAlignment = 2,
-            heightAlignment = 4,
-        )
+        val videoEncoderInfo =
+            FakeVideoEncoderInfo(
+                supportedWidths = widths,
+                supportedHeights = heights,
+                widthAlignment = 2,
+                heightAlignment = 4,
+            )
 
         val swappedVideoEncoderInfo = SwappedVideoEncoderInfo(videoEncoderInfo)
 

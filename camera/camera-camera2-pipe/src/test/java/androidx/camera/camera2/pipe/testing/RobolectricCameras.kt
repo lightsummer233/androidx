@@ -25,28 +25,24 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.annotation.RequiresApi
 import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.compat.Camera2CameraMetadata
 import androidx.test.core.app.ApplicationProvider
-import com.google.common.truth.Truth
+import com.google.common.truth.Truth.assertThat
 import kotlinx.atomicfu.atomic
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowApplication
 import org.robolectric.shadows.ShadowCameraCharacteristics
 import org.robolectric.shadows.ShadowCameraManager
 
 /** Utility class for creating, configuring, and interacting with Robolectric's [CameraManager]. */
-@RequiresApi(21)
 public object RobolectricCameras {
     private val cameraIds = atomic(0)
 
@@ -106,9 +102,9 @@ public object RobolectricCameras {
                 cameraId,
                 false,
                 characteristics,
-                FakeCameraMetadataProvider(),
+                FakeCamera2MetadataProvider(),
                 emptyMap(),
-                emptySet()
+                emptySet(),
             )
 
         val callback = CameraStateCallback(cameraId)
@@ -139,12 +135,13 @@ public object RobolectricCameras {
         val cameraId: CameraId,
         val characteristics: CameraCharacteristics,
         val metadata: CameraMetadata,
-        val cameraDevice: CameraDevice
+        val cameraDevice: CameraDevice,
     )
 
     private class CameraStateCallback(private val cameraId: CameraId) :
         CameraDevice.StateCallback() {
         var camera: CameraDevice? = null
+
         override fun onOpened(cameraDevice: CameraDevice) {
             check(cameraDevice.id == cameraId.value)
             this.camera = cameraDevice
@@ -163,9 +160,7 @@ public object RobolectricCameras {
 }
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
-@Config(minSdk = Build.VERSION_CODES.LOLLIPOP)
 class RobolectricCamerasTest {
-    private val context = ApplicationProvider.getApplicationContext() as Context
     private val mainLooper = shadowOf(Looper.getMainLooper())
 
     @Test
@@ -176,13 +171,13 @@ class RobolectricCamerasTest {
             )
         val fakeCamera = RobolectricCameras.open(fakeCameraId)
 
-        Truth.assertThat(fakeCamera).isNotNull()
-        Truth.assertThat(fakeCamera.cameraId).isEqualTo(fakeCameraId)
-        Truth.assertThat(fakeCamera.cameraDevice).isNotNull()
-        Truth.assertThat(fakeCamera.characteristics).isNotNull()
-        Truth.assertThat(fakeCamera.characteristics[CameraCharacteristics.LENS_FACING]).isNotNull()
-        Truth.assertThat(fakeCamera.metadata).isNotNull()
-        Truth.assertThat(fakeCamera.metadata[CameraCharacteristics.LENS_FACING]).isNotNull()
+        assertThat(fakeCamera).isNotNull()
+        assertThat(fakeCamera.cameraId).isEqualTo(fakeCameraId)
+        assertThat(fakeCamera.cameraDevice).isNotNull()
+        assertThat(fakeCamera.characteristics).isNotNull()
+        assertThat(fakeCamera.characteristics[CameraCharacteristics.LENS_FACING]).isNotNull()
+        assertThat(fakeCamera.metadata).isNotNull()
+        assertThat(fakeCamera.metadata[CameraCharacteristics.LENS_FACING]).isNotNull()
     }
 
     @After

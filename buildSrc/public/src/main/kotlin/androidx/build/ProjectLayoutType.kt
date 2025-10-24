@@ -16,6 +16,7 @@
 
 package androidx.build
 
+import androidx.build.gradle.extraPropertyOrNull
 import org.gradle.api.Project
 
 enum class ProjectLayoutType {
@@ -26,11 +27,11 @@ enum class ProjectLayoutType {
         /** Returns the project layout type for the project (PLAYGROUND or ANDROIDX) */
         @JvmStatic
         fun from(project: Project): ProjectLayoutType {
-            val value = project.findProperty(STUDIO_TYPE)?.toString()
+            val value = project.extraPropertyOrNull(STUDIO_TYPE)
             return when (value) {
-                "playground" -> ProjectLayoutType.PLAYGROUND
+                "playground" -> PLAYGROUND
                 null,
-                "androidx" -> ProjectLayoutType.ANDROIDX
+                "androidx" -> ANDROIDX
                 else -> error("Invalid project type $value")
             }
         }
@@ -38,7 +39,7 @@ enum class ProjectLayoutType {
         /** @return `true` if running in a Playground (Github) setup, `false` otherwise. */
         @JvmStatic
         fun isPlayground(project: Project): Boolean {
-            return ProjectLayoutType.from(project) == ProjectLayoutType.PLAYGROUND
+            return ProjectLayoutType.from(project) == PLAYGROUND
         }
     }
 }

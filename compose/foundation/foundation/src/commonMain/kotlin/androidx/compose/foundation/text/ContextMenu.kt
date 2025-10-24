@@ -16,6 +16,7 @@
 
 package androidx.compose.foundation.text
 
+import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState
 import androidx.compose.foundation.text.selection.SelectionManager
 import androidx.compose.foundation.text.selection.TextFieldSelectionManager
 import androidx.compose.runtime.Composable
@@ -23,11 +24,15 @@ import androidx.compose.runtime.Composable
 @Composable
 internal expect fun ContextMenuArea(
     manager: TextFieldSelectionManager,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 )
 
 @Composable
 internal expect fun ContextMenuArea(
-    manager: SelectionManager,
-    content: @Composable () -> Unit
+    selectionState: TextFieldSelectionState,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
 )
+
+@Composable
+internal expect fun ContextMenuArea(manager: SelectionManager, content: @Composable () -> Unit)

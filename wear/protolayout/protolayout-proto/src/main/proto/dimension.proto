@@ -12,21 +12,23 @@ option java_outer_classname = "DimensionProto";
 
 // A type for linear dimensions, measured in dp.
 message DpProp {
-
   oneof optional_value {
-    // The static value, in dp. If a dynamic value is also set and the renderer supports
-    // dynamic values for the corresponding field, this static value will be
-    // ignored. If the static value is not specified, zero will be used instead.
+    // The static value, in dp. If a dynamic value is also set and the renderer
+    // supports dynamic values for the corresponding field, this static value
+    // will be ignored. If the static value is not specified, zero will be used
+    // instead.
     float value = 1;
   }
 
-  // The dynamic value, in dp. Note that when setting this value, the static value is
-  // still required to be set to support older renderers that only read the
-  // static value. If {@code dynamicValue} has an invalid result, the provided
-  // static value will be used instead.
+  // The dynamic value, in dp. Note that when setting this value, the static
+  // value is still required to be set to support older renderers that only read
+  // the static value. If {@code dynamicValue} has an invalid result, the
+  // provided static value will be used instead.
   androidx.wear.protolayout.expression.proto.DynamicFloat dynamic_value = 2;
 
   oneof optional_value_for_layout {
+    // The fixed value to reserve the space when used on a layout-changing data
+    // bind.
     float value_for_layout = 3;
   }
 
@@ -65,11 +67,12 @@ message ArcLineLength {
   }
 }
 
-// The length of an ArcSpacer.
-message ArcSpacerLength {
+// The length of an arc element.
+message AngularDimension {
   oneof inner {
     DegreesProp degrees = 1;
     ExpandedAngularDimensionProp expanded_angular_dimension = 2;
+    DpProp dp = 3;
   }
 }
 
@@ -88,23 +91,28 @@ message ExpandedAngularDimensionProp {
 
 // A type for angular dimensions, measured in degrees.
 message DegreesProp {
-
   oneof optional_value {
-    // The static value, in degrees. If a dynamic value is also set and the renderer
-    // supports dynamic values for the corresponding field, this static value will be
-    // ignored. If the static value is not specified, zero will be used instead.
+    // The static value, in degrees. If a dynamic value is also set and the
+    // renderer supports dynamic values for the corresponding field, this static
+    // value will be ignored. If the static value is not specified, zero will be
+    // used instead.
     float value = 1;
   }
 
-  // The dynamic value, in degrees. Note that when setting this value, the static value is
-  // still required to be set to support older renderers that only read the
-  // static value. If {@code dynamicValue} has an invalid result, the provided
-  // static value will be used instead.
+  // The dynamic value, in degrees. Note that when setting this value, the
+  // static value is still required to be set to support older renderers that
+  // only read the static value. If {@code dynamicValue} has an invalid result,
+  // the provided static value will be used instead.
   androidx.wear.protolayout.expression.proto.DynamicFloat dynamic_value = 2;
 
   oneof optional_value_for_layout {
+    // The fixed value to reserve the space when used on a layout-changing data
+    // bind.
     float value_for_layout = 3;
   }
+
+  // Angular alignment of the actual content within the space reserved by
+  // value_for_layout. If not specified, defaults to center alignment.
   AngularAlignment angular_alignment_for_layout = 4;
 }
 
@@ -180,11 +188,13 @@ message ExtensionDimension {
   }
 }
 
-// Provide a length measurement proportional to the element's bounding box.
+// Provide a position representation proportional to the bounding box width/height.
 message BoundingBoxRatio {
-  // The ratio relative to the bounding box width/height, with the bounding box
-  // top / start as 0 and bottom / end as 1. Values outside [0, 1] are also valid.
-  // Dynamic value is supported. If not set, default to the middle of the element.
+  // The ratio proportional to the bounding box width/height. Value 0 represents
+  // the location at the top / start of the bounding box, value 1 represents
+  // the location at the bottom / end of the bounding box, and value 0.5
+  // represents the middle of the bounding box. Values outside [0, 1] are also
+  // valid. Dynamic value is supported.
   FloatProp ratio = 1;
 }
 
@@ -195,6 +205,18 @@ message PivotDimension {
     DpProp offset_dp = 1;
     // Location proportion to bounding box, with the bounding box top / start as
     // 0 and bottom / end as 1. Values outside [0, 1] are also valid.
+    BoundingBoxRatio location_ratio = 2;
+  }
+}
+
+// A dimension that represents an offset relative to an elements position.
+message OffsetDimension {
+  oneof inner {
+    // Location in dp, with the default being the point at the top left of the
+    // element.
+    DpProp offset_dp = 1;
+    // Location proportional to the bounding box, with the bounding box's
+    // top/left as 0 and bottom/right as 1.
     BoundingBoxRatio location_ratio = 2;
   }
 }
