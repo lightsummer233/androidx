@@ -24,6 +24,7 @@ import androidx.health.services.client.ExerciseClient
 import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.data.BatchingMode
 import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.DebouncedGoal
 import androidx.health.services.client.data.ExerciseCapabilities
 import androidx.health.services.client.data.ExerciseConfig
 import androidx.health.services.client.data.ExerciseGoal
@@ -41,6 +42,7 @@ import androidx.health.services.client.impl.ipc.internal.ConnectionManager
 import androidx.health.services.client.impl.request.AutoPauseAndResumeConfigRequest
 import androidx.health.services.client.impl.request.BatchingModeConfigRequest
 import androidx.health.services.client.impl.request.CapabilitiesRequest
+import androidx.health.services.client.impl.request.DebouncedGoalRequest
 import androidx.health.services.client.impl.request.ExerciseGoalRequest
 import androidx.health.services.client.impl.request.FlushRequest
 import androidx.health.services.client.impl.request.PrepareExerciseRequest
@@ -52,21 +54,18 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import java.util.concurrent.Executor
 
-/**
- * [ExerciseClient] implementation that is backed by Health Services.
- *
- */
+/** [ExerciseClient] implementation that is backed by Health Services. */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 internal class ServiceBackedExerciseClient(
     private val context: Context,
-    connectionManager: ConnectionManager = HsConnectionManager.getInstance(context)
+    connectionManager: ConnectionManager = HsConnectionManager.getInstance(context),
 ) :
     ExerciseClient,
     Client<IExerciseApiService>(
         CLIENT_CONFIGURATION,
         connectionManager,
         { binder -> IExerciseApiService.Stub.asInterface(binder) },
-        { service -> service.apiVersion }
+        { service -> service.apiVersion },
     ) {
 
     private val requestedDataTypesLock = Any()
@@ -86,7 +85,7 @@ internal class ServiceBackedExerciseClient(
                         }
                         super.onSuccess()
                     }
-                }
+                },
             )
         }
 
@@ -102,7 +101,7 @@ internal class ServiceBackedExerciseClient(
                         }
                         super.onSuccess()
                     }
-                }
+                },
             )
         }
 
@@ -139,19 +138,14 @@ internal class ServiceBackedExerciseClient(
         setUpdateCallback(ContextCompat.getMainExecutor(context), callback)
     }
 
-    override fun setUpdateCallback(
-        executor: Executor,
-        callback: ExerciseUpdateCallback
-    ) {
+    override fun setUpdateCallback(executor: Executor, callback: ExerciseUpdateCallback) {
         val listenerStub =
             ExerciseUpdateListenerStub.ExerciseUpdateListenerCache.INSTANCE.create(
                 callback,
                 executor,
                 requestedDataTypesProvider = {
-                    synchronized(requestedDataTypesLock) {
-                        requestedDataTypes.toSet()
-                    }
-                }
+                    synchronized(requestedDataTypesLock) { requestedDataTypes.toSet() }
+                },
             )
         val future =
             registerListener(listenerStub.listenerKey) { service, result: SettableFuture<Void?> ->
@@ -168,7 +162,8 @@ internal class ServiceBackedExerciseClient(
                     callback.onRegistrationFailed(t)
                 }
             },
-            executor)
+            executor,
+        )
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -186,20 +181,19 @@ internal class ServiceBackedExerciseClient(
 
     override fun addGoalToActiveExerciseAsync(
         exerciseGoal: ExerciseGoal<*>
-    ): ListenableFuture<Void> =
-        execute { service, resultFuture ->
-            service.addGoalToActiveExercise(
-                ExerciseGoalRequest(packageName, exerciseGoal),
-                StatusCallback(resultFuture)
-            )
-        }
+    ): ListenableFuture<Void> = execute { service, resultFuture ->
+        service.addGoalToActiveExercise(
+            ExerciseGoalRequest(packageName, exerciseGoal),
+            StatusCallback(resultFuture),
+        )
+    }
 
     override fun removeGoalFromActiveExerciseAsync(
         exerciseGoal: ExerciseGoal<*>
     ): ListenableFuture<Void> = execute { service, resultFuture ->
         service.removeGoalFromActiveExercise(
             ExerciseGoalRequest(packageName, exerciseGoal),
-            StatusCallback(resultFuture)
+            StatusCallback(resultFuture),
         )
     }
 
@@ -208,7 +202,7 @@ internal class ServiceBackedExerciseClient(
     ): ListenableFuture<Void> = execute { service, resultFuture ->
         service.overrideAutoPauseAndResumeForActiveExercise(
             AutoPauseAndResumeConfigRequest(packageName, enabled),
-            StatusCallback(resultFuture)
+            StatusCallback(resultFuture),
         )
     }
 
@@ -219,10 +213,10 @@ internal class ServiceBackedExerciseClient(
             { service, resultFuture ->
                 service.overrideBatchingModesForActiveExercise(
                     BatchingModeConfigRequest(packageName, batchingModes),
-                    StatusCallback(resultFuture)
+                    StatusCallback(resultFuture),
                 )
             },
-            /* minApiVersion= */ 4
+            /* minApiVersion= */ 4,
         )
     }
 
@@ -230,7 +224,7 @@ internal class ServiceBackedExerciseClient(
         Futures.transform(
             execute { service -> service.getCapabilities(CapabilitiesRequest(packageName)) },
             { response -> response!!.exerciseCapabilities },
-            ContextCompat.getMainExecutor(context)
+            ContextCompat.getMainExecutor(context),
         )
 
     override fun updateExerciseTypeConfigAsync(
@@ -240,10 +234,38 @@ internal class ServiceBackedExerciseClient(
             { service, resultFuture ->
                 service.updateExerciseTypeConfigForActiveExercise(
                     UpdateExerciseTypeConfigRequest(packageName, exerciseTypeConfig),
-                    StatusCallback(resultFuture)
+                    StatusCallback(resultFuture),
                 )
             },
-            3
+            3,
+        )
+    }
+
+    override fun addDebouncedGoalToActiveExerciseAsync(
+        debouncedGoal: DebouncedGoal<*>
+    ): ListenableFuture<Void> {
+        return executeWithVersionCheck(
+            { service, resultFuture ->
+                service.addDebouncedGoalToActiveExercise(
+                    DebouncedGoalRequest(packageName, debouncedGoal),
+                    StatusCallback(resultFuture),
+                )
+            },
+            /* minApiVersion = */ 7,
+        )
+    }
+
+    override fun removeDebouncedGoalFromActiveExerciseAsync(
+        debouncedGoal: DebouncedGoal<*>
+    ): ListenableFuture<Void> {
+        return executeWithVersionCheck(
+            { service, resultFuture ->
+                service.removeDebouncedGoalFromActiveExercise(
+                    DebouncedGoalRequest(packageName, debouncedGoal),
+                    StatusCallback(resultFuture),
+                )
+            },
+            /* minApiVersion = */ 7,
         )
     }
 

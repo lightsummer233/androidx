@@ -1,8 +1,9 @@
 package com.sdkwithvalues
 
 public object RequestFlagConverter {
-    public fun fromParcelable(parcelable: ParcelableRequestFlag): RequestFlag =
-            RequestFlag.entries[parcelable.variant_ordinal]
+    private val enumValues: List<RequestFlag> = RequestFlag.values().toList()
+
+    public fun fromParcelable(parcelable: ParcelableRequestFlag): RequestFlag = enumValues[parcelable.variant_ordinal]
 
     public fun toParcelable(annotatedValue: RequestFlag): ParcelableRequestFlag {
         val parcelable = ParcelableRequestFlag()

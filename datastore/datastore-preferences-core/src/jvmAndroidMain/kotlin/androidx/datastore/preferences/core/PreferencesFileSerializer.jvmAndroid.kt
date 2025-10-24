@@ -33,7 +33,7 @@ import kotlin.jvm.Throws
  * [DataStore][androidx.datastore.core.DataStore] using the
  * [DataStoreFactory#create][androidx.datastore.core.DataStoreFactory.create] function.
  */
-internal object PreferencesFileSerializer : Serializer<Preferences> {
+object PreferencesFileSerializer : Serializer<Preferences> {
     internal const val fileExtension = "preferences_pb"
 
     override val defaultValue: Preferences
@@ -91,7 +91,7 @@ internal object PreferencesFileSerializer : Serializer<Preferences> {
     private fun addProtoEntryToPreferences(
         name: String,
         value: Value,
-        mutablePreferences: MutablePreferences
+        mutablePreferences: MutablePreferences,
     ) {
         return when (value.valueCase) {
             Value.ValueCase.BOOLEAN ->

@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package androidx.wear.protolayout.material;
 
 import static androidx.wear.protolayout.ColorBuilders.argb;
@@ -20,13 +21,14 @@ import static androidx.wear.protolayout.DimensionBuilders.dp;
 import static androidx.wear.protolayout.LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER;
 import static androidx.wear.protolayout.LayoutElementBuilders.HORIZONTAL_ALIGN_END;
 import static androidx.wear.protolayout.LayoutElementBuilders.HORIZONTAL_ALIGN_START;
+import static androidx.wear.protolayout.material.ProgressIndicatorDefaults.GAP_END_ANGLE;
+import static androidx.wear.protolayout.material.ProgressIndicatorDefaults.GAP_START_ANGLE;
 
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 
 import android.content.Context;
 import android.graphics.Color;
 
-import androidx.annotation.NonNull;
 import androidx.wear.protolayout.ActionBuilders.LaunchAction;
 import androidx.wear.protolayout.DeviceParametersBuilders;
 import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters;
@@ -40,6 +42,8 @@ import androidx.wear.protolayout.ModifiersBuilders.Clickable;
 import androidx.wear.protolayout.ModifiersBuilders.Modifiers;
 
 import com.google.common.collect.ImmutableMap;
+
+import org.jspecify.annotations.NonNull;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -60,10 +64,9 @@ public class TestCasesGenerator {
      * as it should point on the same size independent image. These test cases are meant to be
      * tested in RTL and LTR modes.
      */
-    @NonNull
-    static ImmutableMap<String, Layout> generateTestCases(
+    static @NonNull ImmutableMap<String, Layout> generateTestCases(
             @NonNull Context context,
-            @NonNull DeviceParametersBuilders.DeviceParameters deviceParameters,
+            DeviceParametersBuilders.@NonNull DeviceParameters deviceParameters,
             @NonNull String goldenSuffix) {
         Clickable clickable =
                 new Clickable.Builder()
@@ -74,6 +77,7 @@ public class TestCasesGenerator {
         String labelText = "Secondary label";
         String largeChipText = "Action";
         HashMap<String, LayoutElement> testCases = new HashMap<>();
+
         testCases.put(
                 "default_icon_button_golden" + NORMAL_SCALE_SUFFIX,
                 new Button.Builder(context, clickable).setIconContent(ICON_ID).build());
@@ -109,6 +113,7 @@ public class TestCasesGenerator {
         testCases.put(
                 "default_image_button_golden" + NORMAL_SCALE_SUFFIX,
                 new Button.Builder(context, clickable).setImageContent(AVATAR).build());
+
         testCases.put(
                 "default_chip_maintext_golden" + goldenSuffix,
                 new Chip.Builder(context, clickable, deviceParameters)
@@ -218,6 +223,12 @@ public class TestCasesGenerator {
                         .build());
         testCases.put(
                 "compactchip_custom_default_golden" + goldenSuffix,
+                new CompactChip.Builder(context, clickable, deviceParameters)
+                        .setTextContent("Action")
+                        .setChipColors(new ChipColors(Color.YELLOW, Color.BLACK))
+                        .build());
+        testCases.put(
+                "compactchip_custom_default_deprecated_golden" + goldenSuffix,
                 new CompactChip.Builder(context, "Action", clickable, deviceParameters)
                         .setChipColors(new ChipColors(Color.YELLOW, Color.BLACK))
                         .build());
@@ -242,6 +253,11 @@ public class TestCasesGenerator {
                 new CompactChip.Builder(context, "Action", clickable, deviceParameters)
                         .setIconContent(ICON_ID_SMALL)
                         .setChipColors(new ChipColors(Color.YELLOW, Color.BLACK))
+                        .build());
+        testCases.put(
+                "compactchip_icon_only_golden" + goldenSuffix,
+                new CompactChip.Builder(context, clickable, deviceParameters)
+                        .setIconContent(ICON_ID_SMALL)
                         .build());
 
         testCases.put(
@@ -288,8 +304,8 @@ public class TestCasesGenerator {
         testCases.put(
                 "default_gap_circularprogressindicator",
                 new CircularProgressIndicator.Builder()
-                        .setStartAngle(ProgressIndicatorDefaults.GAP_START_ANGLE)
-                        .setEndAngle(ProgressIndicatorDefaults.GAP_END_ANGLE)
+                        .setStartAngle(GAP_START_ANGLE)
+                        .setEndAngle(GAP_END_ANGLE)
                         .build());
         testCases.put(
                 "default_full_90_circularprogressindicator",
@@ -298,8 +314,8 @@ public class TestCasesGenerator {
                 "default_gap_90_circularprogressindicator",
                 new CircularProgressIndicator.Builder()
                         .setProgress(0.25f)
-                        .setStartAngle(ProgressIndicatorDefaults.GAP_START_ANGLE)
-                        .setEndAngle(ProgressIndicatorDefaults.GAP_END_ANGLE)
+                        .setStartAngle(GAP_START_ANGLE)
+                        .setEndAngle(GAP_END_ANGLE)
                         .build());
         testCases.put(
                 "custom_gap_45_circularprogressindicator",
@@ -335,18 +351,18 @@ public class TestCasesGenerator {
                 "default_text_golden" + goldenSuffix, new Text.Builder(context, "Testing").build());
         testCases.put(
                 "not_scaled_text_golden" + NORMAL_SCALE_SUFFIX,
-                new Text.Builder(context, "Testing").setIsScalable(false).build());
+                new Text.Builder(context, "Testing").setScalable(false).build());
         testCases.put(
                 "scaled_with_not_scaled_text_golden" + goldenSuffix,
                 new Row.Builder()
                         .addContent(
                                 new Text.Builder(context, "Scaled")
-                                        .setIsScalable(true)
+                                        .setScalable(true)
                                         .setTypography(Typography.TYPOGRAPHY_CAPTION1)
                                         .build())
                         .addContent(
                                 new Text.Builder(context, " NotScaled")
-                                        .setIsScalable(false)
+                                        .setScalable(false)
                                         .setTypography(Typography.TYPOGRAPHY_CAPTION1)
                                         .build())
                         .build());
@@ -358,8 +374,7 @@ public class TestCasesGenerator {
      * Generates test cases for text only material components. The text is provided in English and
      * suitable for LTR tests. {@code _en} will be appended to the {@code goldenSuffix}.
      */
-    @NonNull
-    static ImmutableMap<String, Layout> generateTextTestCasesLtrOnly(
+    static @NonNull ImmutableMap<String, Layout> generateTextTestCasesLtrOnly(
             @NonNull Context context,
             @NonNull DeviceParameters deviceParameters,
             @NonNull String goldenSuffix) {
@@ -377,8 +392,7 @@ public class TestCasesGenerator {
      * Generates test cases for text only material components. The text is provided in Arabic and
      * suitable for RTL tests. {@code _ar} will be appended to the {@code goldenSuffix}.
      */
-    @NonNull
-    static ImmutableMap<String, Layout> generateTextTestCasesRtlOnly(
+    static @NonNull ImmutableMap<String, Layout> generateTextTestCasesRtlOnly(
             @NonNull Context context,
             @NonNull DeviceParameters deviceParameters,
             @NonNull String goldenSuffix) {
@@ -389,7 +403,7 @@ public class TestCasesGenerator {
                 "التسمية الأولية",
                 "نص اختباري.",
                 "نص طويل جدًا لا يمكن احتواؤه في المربع الأصلي الخاص به، لذا يجب تغيير حجمه بشكل"
-                    + " صحيح قبل السطر الأخير");
+                        + " صحيح قبل السطر الأخير");
     }
 
     /**
@@ -397,21 +411,23 @@ public class TestCasesGenerator {
      * different for different user font sizes. Note that some of the golden will have the same name
      * as it should point on the same size independent image.
      */
-    @NonNull
-    @SuppressWarnings("deprecation")
-    private static ImmutableMap<String, Layout> generateTextTestCasesForLanguage(
+    @SuppressWarnings("deprecation") // TEXT_OVERFLOW_ELLIPSIZE_END
+    private static @NonNull ImmutableMap<String, Layout> generateTextTestCasesForLanguage(
             @NonNull Context context,
             @NonNull DeviceParameters deviceParameters,
             @NonNull String goldenSuffix,
             @NonNull String primaryLabel,
             @NonNull String shortText,
             @NonNull String longText) {
+
         HashMap<String, LayoutElement> testCases = new HashMap<>();
+
         Clickable clickable =
                 new Clickable.Builder()
                         .setOnClick(new LaunchAction.Builder().build())
                         .setId("action_id")
                         .build();
+
         testCases.put(
                 "custom_text_golden" + goldenSuffix,
                 new Text.Builder(context, shortText)
@@ -419,27 +435,18 @@ public class TestCasesGenerator {
                         .setColor(argb(Color.YELLOW))
                         .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
                         .setTypography(Typography.TYPOGRAPHY_BODY2)
-                        .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
                         .build());
         testCases.put(
-                "overflow_text_golden" + goldenSuffix,
-                new Text.Builder(context, longText)
-                        .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_START)
-                        .build());
-        testCases.put(
-                "overflow_text_center_golden" + goldenSuffix,
-                new Text.Builder(context, longText)
-                        .setMultilineAlignment(LayoutElementBuilders.TEXT_ALIGN_CENTER)
-                        .build());
+                "overflow_text_golden" + goldenSuffix, new Text.Builder(context, longText).build());
         testCases.put(
                 "overflow_ellipsize_maxlines_notreached" + goldenSuffix,
                 new Box.Builder()
                         .setWidth(dp(100))
-                        .setHeight(dp(42))
+                        .setHeight(dp(43))
                         .setModifiers(buildBackgroundColorModifier(Color.YELLOW))
                         .addContent(
                                 new Text.Builder(context, longText)
-                                        // Line height = 20sp
+                                        // Line height = 20sp, last line would be around ~23
                                         .setTypography(Typography.TYPOGRAPHY_BODY1)
                                         .setOverflow(LayoutElementBuilders.TEXT_OVERFLOW_ELLIPSIZE)
                                         .setMaxLines(6)
@@ -470,6 +477,7 @@ public class TestCasesGenerator {
                         .setChipColors(
                                 new ChipColors(Color.YELLOW, Color.GREEN, Color.BLACK, Color.GRAY))
                         .build());
+
         return collectTestCases(testCases);
     }
 

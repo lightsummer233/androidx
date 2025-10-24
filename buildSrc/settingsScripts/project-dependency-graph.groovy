@@ -31,6 +31,7 @@ import java.util.regex.Pattern
 class ProjectDependencyGraph {
     private Settings settings;
     private boolean isPlayground;
+    private boolean constraintsEnabled
     /**
      * A map of project path to a set of project paths referenced directly by this project.
      */
@@ -41,18 +42,25 @@ class ProjectDependencyGraph {
      */
     private Map<String, Set<String>> projectConsumers = new HashMap<String, Set<String>>()
 
+    private Set<String> publishedLibraryProjects = new HashSet<>()
+
     /**
      * A map of all project paths to their project directory.
      */
     private Map<String, File> allProjects = new HashMap<String, File>()
 
-    ProjectDependencyGraph(Settings settings, boolean isPlayground) {
+    ProjectDependencyGraph(Settings settings, boolean isPlayground, boolean constraintsEnabled) {
         this.settings = settings
         this.isPlayground = isPlayground
+        this.constraintsEnabled = constraintsEnabled
     }
 
     Set<String> allProjectPaths() {
         return allProjects.keySet()
+    }
+
+    Map<String, Set<String>> allProjectConsumers() {
+        return projectConsumers
     }
 
     /**
@@ -136,7 +144,30 @@ class ProjectDependencyGraph {
                     "and update the project dependencies.")
         }
         def implicitReferences = findImplicitReferences(projectPath)
-        return references + implicitReferences
+        def constraintReferences = findConstraintReferences(projectPath)
+        return references + implicitReferences + constraintReferences
+    }
+
+    /**
+     * Finds sibling projects that will be needed for constraint publishing. This is necessary
+     * for when androidx.constraints=true is set and automatic atomic group constraints are enabled
+     * meaning that :foo:foo and :foo:foo-bar projects are required even if they don't reference
+     * each other.
+     *
+     * @param projectPath The project path whose sibling projects will be found
+     * @return The set of sibling projects that will be needed for constraint publishing
+     */
+    private Set<String> findConstraintReferences(String projectPath) {
+        Set<String> constraintReferences = new HashSet()
+        if (!constraintsEnabled || !publishedLibraryProjects.contains(projectPath)) return constraintReferences
+        def lastColon = projectPath.lastIndexOf(":")
+        if (lastColon == -1) return constraintReferences
+        allProjectPaths().forEach {
+            if (it.startsWith(projectPath.substring(0, lastColon)) && publishedLibraryProjects.contains(it)) {
+                constraintReferences.add(it)
+            }
+        }
+        return constraintReferences
     }
 
 
@@ -197,18 +228,21 @@ class ProjectDependencyGraph {
     }
 
     /**
-     * Parses the build.gradle file in the given projectDir to find its project dependencies.
+     * Parses the build file in the given projectDir to find its project dependencies.
      *
      * @param projectPath The Gradle projectPath of the project
      * @param projectDir The project directory on the file system
      * @return Set of project paths that are dependent by the given project
      */
     private Set<String> extractReferencesFromBuildFile(String projectPath, File projectDir) {
-        File buildGradle = new File(projectDir, "build.gradle")
+        File buildFile = buildFileNames.findResult { buildFileName ->
+            File candidate = new File(projectDir, buildFileName)
+            return candidate.exists() ? candidate : null
+        }
         Set<String> links = new HashSet<String>()
-        if (buildGradle.exists()) {
+        if (buildFile != null) {
             def buildGradleProperty = settings.services.get(ObjectFactory).fileProperty()
-                    .fileValue(buildGradle)
+                    .fileValue(buildFile)
             def contents = settings.providers.fileContents(buildGradleProperty)
                     .getAsText().get()
             for (line in contents.lines()) {
@@ -223,7 +257,7 @@ class ProjectDependencyGraph {
                 if (multilineProjectReference.matcher(line).find()) {
                     throw new IllegalStateException(
                             "Multi-line project() references are not supported." +
-                                    "Please fix $file.absolutePath"
+                                    "Please fix $buildFile.absolutePath"
                     )
                 }
                 Matcher targetProject = testProjectTarget.matcher(line)
@@ -236,12 +270,18 @@ class ProjectDependencyGraph {
                     links.add(matcherInspection.group(1))
                 }
                 if (composePlugin.matcher(line).find()) {
-                    links.add(":compose:compiler:compiler")
                     links.add(":compose:lint:internal-lint-checks")
                 }
-                if (iconGenerator.matcher(line).find()) {
-                    links.add(":compose:material:material:icons:generator")
+                if (publishedLibrary.matcher(line).find()) {
+                    publishedLibraryProjects.add(projectPath)
                 }
+                Matcher publishProject = publishProjectReference.matcher(line)
+                if (publishProject.find()) {
+                    links.add(publishProject.group(1))
+                }
+
+                // Validate certain common DSL setters
+                validateAndroidDsl(line, buildFile)
             }
         } else if (!projectDir.exists()) {
             // Remove file existence checking when https://github.com/gradle/gradle/issues/25531 is
@@ -249,11 +289,69 @@ class ProjectDependencyGraph {
             // This option is supported so that development/simplify_build_failure.sh can try
             // deleting entire projects at once to identify the cause of a build failure
             if (System.getenv("ALLOW_MISSING_PROJECTS") == null) {
-                throw new Exception("Path " + buildGradle + " does not exist;" +
+                throw new Exception("Path " + buildFile + " does not exist;" +
                         "cannot include project " + projectPath + " ($projectDir)")
             }
         }
         return links
+    }
+
+    private static void validateAndroidDsl(String line, File buildFile) {
+        Matcher matcherCompileSdk = compileSdk.matcher(line)
+        if (matcherCompileSdk) {
+            String middlePart = matcherCompileSdk.group(1)
+            if (middlePart !in [" = ", "Extension = ", "Minor = "]) {
+                String compileSdkValue = matcherCompileSdk.group(2)
+                if (middlePart.contains("Extension")) {
+                    throw new Exception("Invalid way to set compileSdkExtension " +
+                            "in $buildFile.absolutePath.\n" +
+                            "It is compileSdk$middlePart$compileSdkValue, " +
+                            "but should be compileSdkExtension = $compileSdkValue"
+                    )
+                } else if (middlePart.contains("Minor")) {
+                    throw new Exception("Invalid way to set compileSdkMinor " +
+                            "in $buildFile.absolutePath.\n" +
+                            "It is compileSdk$middlePart$compileSdkValue, " +
+                            "but should be compileSdkMinor = $compileSdkValue"
+                    )
+                } else {
+                    throw new Exception("Invalid way to set compileSdk " +
+                            "in $buildFile.absolutePath.\n" +
+                            "It is compileSdk$middlePart$compileSdkValue, " +
+                            "but should be compileSdk = $compileSdkValue"
+                    )
+                }
+            }
+        }
+        Matcher matcherMinSdk = minSdk.matcher(line)
+        if (matcherMinSdk) {
+            String middlePart = matcherMinSdk.group(1)
+            if (middlePart !in [" = ", "ForFtlOverride = "]) {
+                throw new Exception("Invalid way to set minSdk " +
+                        "in $buildFile.absolutePath.\n" +
+                        "It is minSdk$middlePart${matcherMinSdk.group(2)}, " +
+                        "but should be minSdk = ${matcherMinSdk.group(2)}"
+                )
+            }
+        }
+        Matcher matcherNamespace = namespace.matcher(line)
+        if (matcherNamespace) {
+            String middlePart = matcherNamespace.group(1)
+            String quotes = matcherNamespace.group(2)
+            if (middlePart != "= " || quotes != "\"") {
+                String namespaceValue = matcherNamespace.group(3)
+                throw new Exception("Invalid way to set namespace " +
+                        "in $buildFile.absolutePath.\n" +
+                        "It is namespace $middlePart$quotes$namespaceValue$quotes, " +
+                        "but should be namespace = \"$namespaceValue\""
+                )
+            }
+        }
+        Matcher matcherRepositories = repositories.matcher(line)
+        if (matcherRepositories) {
+            throw new Exception("$buildFile.absolutePath file should not set up repositories. " +
+                    "This list is controlled at a global build level.")
+        }
     }
 
     private static Pattern projectReferencePattern = Pattern.compile(
@@ -263,11 +361,26 @@ class ProjectDependencyGraph {
     private static Pattern multilineProjectReference = Pattern.compile("project\\(\$")
     private static Pattern inspection = Pattern.compile("packageInspector\\(project, \"(.*)\"\\)")
     private static Pattern composePlugin = Pattern.compile("id\\(\"AndroidXComposePlugin\"\\)")
-    private static Pattern iconGenerator = Pattern.compile("IconGenerationTask\\.register")
+    private static Pattern publishedLibrary = Pattern.compile(
+            "(type = SoftwareType\\.(PUBLISHED_LIBRARY|GRADLE_PLUGIN|ANNOTATION_PROCESSOR|ANNOTATION_PROCESSOR_UTILS|OTHER_CODE_PROCESSOR" +
+                    "|STANDALONE_PUBLISHED_LINT|PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS" +
+                    "|PUBLISHED_TEST_LIBRARY|PUBLISHED_PROTO_LIBRARY|PUBLISHED_KOTLIN_ONLY_TEST_LIBRARY)|" +
+                    "publish = Publish\\.SNAPSHOT_AND_RELEASE)"
+    )
+    private static Pattern publishProjectReference = Pattern.compile("\"(.*):publish\"")
+    private static Pattern compileSdk = Pattern.compile("compileSdk(\\D*)([0-9]+)\$")
+    private static Pattern minSdk = Pattern.compile("minSdk(\\D*)([0-9]+)\$")
+    private static Pattern namespace = Pattern.compile("namespace (.*)(['\"])([^'^\"]*)['\"]\$")
+    private static Pattern repositories = Pattern.compile("repositories \\{")
+    private static List<String> buildFileNames = ["build.gradle", "build.gradle.kts"]
 }
 
-ProjectDependencyGraph createProjectDependencyGraph(Settings settings) {
-    return new ProjectDependencyGraph(settings, false /** isPlayground **/)
+ProjectDependencyGraph createProjectDependencyGraph(Settings settings, boolean constraintsEnabled) {
+    return new ProjectDependencyGraph(settings, false /** isPlayground **/, constraintsEnabled)
 }
 // export a function to create ProjectDependencyGraph
 ext.createProjectDependencyGraph = this.&createProjectDependencyGraph
+
+ext.allProjectsConsumers = { ProjectDependencyGraph graph ->
+    graph.allProjectConsumers()
+}

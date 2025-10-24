@@ -28,13 +28,23 @@ import com.android.tools.lint.detector.api.Scope
 import com.android.tools.lint.detector.api.Severity
 import com.android.tools.lint.detector.api.UastLintUtils
 import com.android.tools.lint.detector.api.isKotlin
+import com.intellij.psi.PsiAnnotationOwner
 import com.intellij.psi.PsiClassType
+import com.intellij.psi.PsiTypeParameter
 import com.intellij.psi.PsiVariable
 import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.impl.source.PsiImmediateClassType
-import org.jetbrains.kotlin.asJava.elements.KtLightTypeParameter
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.resolution.KaCall
+import org.jetbrains.kotlin.analysis.api.resolution.KaCallableMemberCall
+import org.jetbrains.kotlin.analysis.api.resolution.singleCallOrNull
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaTypeNullability
+import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNullableType
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.uast.UAnnotated
@@ -46,20 +56,22 @@ import org.jetbrains.uast.UReferenceExpression
 import org.jetbrains.uast.USimpleNameReferenceExpression
 import org.jetbrains.uast.getUastParentOfType
 import org.jetbrains.uast.isNullLiteral
-import org.jetbrains.uast.resolveToUElement
 import org.jetbrains.uast.toUElement
+import org.jetbrains.uast.toUElementOfType
 
 /**
- * Lint check for ensuring that [androidx.lifecycle.MutableLiveData] values are never null when
- * the type is defined as non-nullable in Kotlin.
+ * Lint check for ensuring that [androidx.lifecycle.MutableLiveData] values are never null when the
+ * type is defined as non-nullable in Kotlin.
  */
 class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
 
     companion object {
-        val ISSUE = Issue.Companion.create(
-            id = "NullSafeMutableLiveData",
-            briefDescription = "LiveData value assignment nullability mismatch",
-            explanation = """This check ensures that LiveData values are not null when explicitly \
+        val ISSUE =
+            Issue.Companion.create(
+                id = "NullSafeMutableLiveData",
+                briefDescription = "LiveData value assignment nullability mismatch",
+                explanation =
+                    """This check ensures that LiveData values are not null when explicitly \
                 declared as non-nullable.
 
                 Kotlin interoperability does not support enforcing explicit null-safety when using \
@@ -67,14 +79,15 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
                 be null even when its type is explicitly declared as non-nullable. This can lead \
                 to runtime exceptions from reading a null LiveData value that is assumed to be \
                 non-nullable.""",
-            category = Category.INTEROPERABILITY_KOTLIN,
-            severity = Severity.FATAL,
-            implementation = Implementation(
-                NonNullableMutableLiveDataDetector::class.java,
-                Scope.JAVA_FILE_SCOPE
-            ),
-            androidSpecific = true
-        )
+                category = Category.INTEROPERABILITY_KOTLIN,
+                severity = Severity.FATAL,
+                implementation =
+                    Implementation(
+                        NonNullableMutableLiveDataDetector::class.java,
+                        Scope.JAVA_FILE_SCOPE,
+                    ),
+                androidSpecific = true,
+            )
     }
 
     val typesMap = HashMap<String, KtTypeReference>()
@@ -100,9 +113,8 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
                 // Given the field `val liveDataField: MutableLiveData<Boolean> = MutableLiveData()`
                 // reference: `MutableLiveData<Boolean>`
                 // argument: `Boolean`
-                val typeReference = element.sourcePsi
-                    ?.children
-                    ?.firstOrNull { it is KtTypeReference } as? KtTypeReference
+                val typeReference =
+                    element.sourcePsi?.children?.firstNotNullOfOrNull { it as? KtTypeReference }
                 val typeArgument = typeReference?.typeElement?.typeArgumentsAsTypes?.singleOrNull()
                 if (typeArgument != null) {
                     return typeArgument
@@ -112,28 +124,50 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
                 // Given the field `val liveDataField = MutableLiveData<Boolean>()`
                 // expression: `MutableLiveData<Boolean>()`
                 // argument: `Boolean`
-                val expression = element.sourcePsi
-                    ?.children
-                    ?.firstOrNull { it is KtCallExpression } as? KtCallExpression
+                val expression =
+                    element.sourcePsi?.children?.firstNotNullOfOrNull { it as? KtCallExpression }
                 return expression?.typeArguments?.singleOrNull()?.typeReference
             }
 
             override fun visitCallExpression(node: UCallExpression) {
-                if (!isKotlin(node.sourcePsi) || !methods.contains(node.methodName) ||
-                    !context.evaluator.isMemberInSubClassOf(
-                            node.resolve()!!, "androidx.lifecycle.LiveData", false
+                var isGeneric = false
+                val ktCallExpression =
+                    node.sourcePsi as? KtCallExpression
+                        ?: node.sourcePsi as? KtNameReferenceExpression
+                        ?: return
+                analyze(ktCallExpression) {
+                    val ktCall = ktCallExpression.resolveToCall()?.singleCallOrNull<KaCall>()
+                    val callee = (ktCall as? KaCallableMemberCall<*, *>)?.partiallyAppliedSymbol
+                    val receiver = callee?.extensionReceiver ?: callee?.dispatchReceiver
+                    var receiverType = receiver?.type as? KaClassType
+                    while (!isGeneric && receiverType != null) {
+                        val typeArgument = receiverType.typeArguments.singleOrNull()?.type
+                        if (typeArgument is KaTypeParameterType) {
+                            isGeneric = true
+                        }
+                        receiverType = typeArgument as? KaClassType
+                    }
+                }
+                if (isGeneric) return
+
+                if (
+                    !isKotlin(node.lang) ||
+                        !methods.contains(node.methodName) ||
+                        !context.evaluator.isMemberInSubClassOf(
+                            node.resolve()!!,
+                            "androidx.lifecycle.LiveData",
+                            false,
                         )
-                ) return
+                )
+                    return
 
                 val receiverType = node.receiverType as? PsiClassType
                 var liveDataType =
                     if (receiverType != null && receiverType.hasParameters()) {
-                        val receiver =
-                            (node.receiver as? USimpleNameReferenceExpression)?.resolve()
+                        val receiver = (node.receiver as? USimpleNameReferenceExpression)?.resolve()
                         val variable = (receiver as? PsiVariable)
-                        val assignment = variable?.let {
-                            UastLintUtils.findLastAssignment(it, node)
-                        }
+                        val assignment =
+                            variable?.let { UastLintUtils.findLastAssignment(it, node) }
                         val constructorExpression = assignment?.sourcePsi as? KtCallExpression
                         constructorExpression?.typeArguments?.singleOrNull()?.typeReference
                     } else {
@@ -151,14 +185,17 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
                 // node.sourcePsi : `value`
                 // dot: `.`
                 // variable: `liveDataField`
-                val dot = generateSequence(node.sourcePsi?.prevSibling) {
-                    it.prevSibling
-                }.firstOrNull { it !is PsiWhiteSpace }
-                val variable = generateSequence(generateSequence(dot?.prevSibling) {
-                    it.prevSibling
-                }.firstOrNull { it !is PsiWhiteSpace }) {
-                    it.firstChild
-                }.firstOrNull { it !is PsiWhiteSpace }
+                val dot =
+                    generateSequence(node.sourcePsi?.prevSibling) { it.prevSibling }
+                        .firstOrNull { it !is PsiWhiteSpace }
+                val variable =
+                    generateSequence(
+                            generateSequence(dot?.prevSibling) { it.prevSibling }
+                                .firstOrNull { it !is PsiWhiteSpace }
+                        ) {
+                            it.firstChild
+                        }
+                        .firstOrNull { it !is PsiWhiteSpace }
                 return variable?.text
             }
         }
@@ -175,6 +212,11 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
             return null
         }
         val cls = classType.resolve().getUastParentOfType<UClass>()
+        if (cls != null && !isKotlin(cls.lang)) {
+            // If the type argument refers to a Java type,
+            // we won't get KtTypeReference anyway, so bail out early.
+            return null
+        }
         val parentPsiType = cls?.superClassType as PsiClassType
         if (parentPsiType.hasParameters()) {
             val parentTypeReference = cls.uastSuperTypes[0]
@@ -187,7 +229,7 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
     fun checkNullability(
         liveDataType: KtTypeReference,
         context: JavaContext,
-        node: UCallExpression
+        node: UCallExpression,
     ) {
         // ignore generic types
         if (node.isGenericTypeDefinition()) return
@@ -197,8 +239,13 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
             if (context.getLocation(liveDataType).file == context.file) {
                 // Quick Fixes can only be applied to current file
                 fixes.add(
-                    fix().name("Change `LiveData` type to nullable")
-                        .replace().with("?").range(context.getLocation(liveDataType)).end().build()
+                    fix()
+                        .name("Change `LiveData` type to nullable")
+                        .replace()
+                        .with("?")
+                        .range(context.getLocation(liveDataType))
+                        .end()
+                        .build()
                 )
             }
             val argument = node.valueArguments[0]
@@ -208,12 +255,17 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
                     context,
                     argument,
                     "Cannot set non-nullable LiveData value to `null`",
-                    fixes
+                    fixes,
                 )
             } else if (argument.isNullable(context)) {
                 fixes.add(
-                    fix().name("Add non-null asserted (!!) call")
-                        .replace().with("!!").range(context.getLocation(argument)).end().build()
+                    fix()
+                        .name("Add non-null asserted (!!) call")
+                        .replace()
+                        .with("!!")
+                        .range(context.getLocation(argument))
+                        .end()
+                        .build()
                 )
                 checkNullability(context, argument, "Expected non-nullable value", fixes)
             }
@@ -223,7 +275,7 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
     private fun UCallExpression.isGenericTypeDefinition(): Boolean {
         val classType = typeArguments.singleOrNull() as? PsiImmediateClassType
         val resolveGenerics = classType?.resolveGenerics()
-        return resolveGenerics?.element is KtLightTypeParameter
+        return resolveGenerics?.element is PsiTypeParameter
     }
 
     /**
@@ -238,14 +290,16 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
         context: JavaContext,
         element: UElement,
         message: String,
-        fixes: List<LintFix>
+        fixes: List<LintFix>,
     ) {
         if (fixes.isEmpty()) {
             context.report(ISSUE, context.getLocation(element), message)
         } else {
             context.report(
-                ISSUE, context.getLocation(element), message,
-                fix().alternatives(*fixes.toTypedArray())
+                ISSUE,
+                context.getLocation(element),
+                message,
+                fix().alternatives(*fixes.toTypedArray()),
             )
         }
     }
@@ -258,6 +312,22 @@ class NonNullableMutableLiveDataDetector : Detector(), UastScanner {
  * @return `true` if instance is nullable, `false` otherwise.
  */
 internal fun UElement.isNullable(context: JavaContext): Boolean {
+    val ktExpression = sourcePsi as? KtExpression
+    if (ktExpression != null) {
+        analyze(ktExpression) {
+            val nullability = ktExpression.expressionType?.nullability
+            // NB: to avoid unnecessary smartcast lookup for definitely non-null type
+            if (nullability == KaTypeNullability.NON_NULLABLE) {
+                return false
+            } else {
+                val smartCastNullity = ktExpression.smartCastInfo?.smartCastType?.nullability
+                if (smartCastNullity == KaTypeNullability.NON_NULLABLE) {
+                    return false
+                }
+                // For unknown (platform-type) or still nullable, fall back to @Nullable lookup.
+            }
+        }
+    }
     if (this is UCallExpression) {
         val psiMethod = resolve() ?: return false
         val sourceMethod = psiMethod.toUElement()?.sourcePsi
@@ -269,7 +339,12 @@ internal fun UElement.isNullable(context: JavaContext): Boolean {
         val isSuspendMethod = !context.evaluator.isSuspend(psiMethod)
         return psiMethod.hasAnnotation(NULLABLE_ANNOTATION) && isSuspendMethod
     } else if (this is UReferenceExpression) {
-        return (resolveToUElement() as? UAnnotated)?.findAnnotation(NULLABLE_ANNOTATION) != null
+        val resolved = resolve()
+        return if (resolved is PsiAnnotationOwner) {
+            resolved.findAnnotation(NULLABLE_ANNOTATION) != null
+        } else {
+            resolved.toUElementOfType<UAnnotated>()?.findAnnotation(NULLABLE_ANNOTATION) != null
+        }
     }
     return false
 }

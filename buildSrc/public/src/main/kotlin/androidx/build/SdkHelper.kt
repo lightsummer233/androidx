@@ -21,36 +21,17 @@ import java.util.Properties
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.file.FileTree
-import org.gradle.api.plugins.ExtraPropertiesExtension
-
-/** Writes the appropriate SDK path to local.properties file in specified location. */
-fun Project.writeSdkPathToLocalPropertiesFile() {
-    val sdkPath = project.getSdkPath()
-    if (sdkPath.exists()) {
-        val props = File(project.rootDir, "local.properties")
-        // Gradle always separates directories with '/' regardless of the OS, so convert here.
-        val gradlePath = sdkPath.absolutePath.replace(File.separator, "/")
-        val contents = "sdk.dir=$gradlePath\ncmake.dir=$gradlePath/native-build-tools"
-        props.printWriter().use { out -> out.println(contents) }
-    } else {
-        throw Exception(
-            "Unable to find SDK prebuilts at $sdkPath. If you are not using a " +
-                "standard repo-based checkout, please follow the checkout instructions at " +
-                "go/androidx-onboarding."
-        )
-    }
-}
 
 /** Returns a file tree representing the platform SDK suitable for use as a dependency. */
 fun Project.getSdkDependency(): FileTree =
-    fileTree("${getSdkPath()}/platforms/${project.defaultAndroidConfig.compileSdk}/") {
+    fileTree("${getSdkPath()}/platforms/android-${project.defaultAndroidConfig.compileSdk}/") {
         it.include("android.jar")
     }
 
 /** Returns the root project's platform-specific SDK path as a file. */
 fun Project.getSdkPath(): File {
     if (
-        rootProject.plugins.hasPlugin("AndroidXPlaygroundRootPlugin") ||
+        ProjectLayoutType.from(project) == ProjectLayoutType.PLAYGROUND ||
             System.getenv("COMPOSE_DESKTOP_GITHUB_BUILD") != null
     ) {
         // This is not full checkout, use local settings instead.
@@ -99,7 +80,7 @@ private fun getSdkPathFromEnvironmentVariable(): File {
 
 /** Sets the path to the canonical root project directory, e.g. {@code frameworks/support}. */
 fun Project.setSupportRootFolder(rootDir: File?) {
-    val extension = project.rootProject.property("ext") as ExtraPropertiesExtension
+    val extension = project.extensions.extraProperties
     return extension.set("supportRootFolder", rootDir)
 }
 
@@ -110,7 +91,7 @@ fun Project.setSupportRootFolder(rootDir: File?) {
  * because it is generalized to also work for the "ui" project and playground projects.
  */
 fun Project.getSupportRootFolder(): File {
-    val extension = project.rootProject.property("ext") as ExtraPropertiesExtension
+    val extension = project.extensions.extraProperties
     return extension.get("supportRootFolder") as File
 }
 

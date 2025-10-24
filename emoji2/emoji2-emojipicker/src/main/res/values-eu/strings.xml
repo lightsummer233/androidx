@@ -30,6 +30,7 @@
     <string name="emoji_empty_non_recent_category" msgid="288822832574892625">"Ez dago emotikonorik erabilgarri"</string>
     <string name="emoji_empty_recent_category" msgid="7863877827879290200">"Ez duzu erabili emojirik oraingoz"</string>
     <string name="emoji_bidirectional_switcher_content_desc" msgid="5084600168354220605">"noranzko biko emoji-aldatzailea"</string>
+    <string name="emoji_bidirectional_switcher_clicked_desc" msgid="5055290162204827523">"emojiaren norabidea aldatu da"</string>
     <string name="emoji_variant_selector_content_desc" msgid="2898934883418401376">"emojien aldaeren hautatzailea"</string>
     <string name="emoji_variant_content_desc_template" msgid="6381933050671041489">"%1$s eta %2$s"</string>
     <string name="emoji_skin_tone_shadow_content_desc" msgid="1759906883307507376">"itzala"</string>
@@ -38,4 +39,5 @@
     <string name="emoji_skin_tone_medium_content_desc" msgid="8880212664699697283">"azalaren tarteko tonua"</string>
     <string name="emoji_skin_tone_medium_dark_content_desc" msgid="5500271767005002413">"azalaren tonu ilunxkoa"</string>
     <string name="emoji_skin_tone_dark_content_desc" msgid="943874297162865134">"azalaren tonu iluna"</string>
+    <string name="emoji_content_desc" msgid="655318124835479020">"\"<xliff:g id="EMOJI">%1$s</xliff:g>\" motako emojiak"</string>
 </resources>

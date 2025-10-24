@@ -16,6 +16,7 @@
 
 package androidx.compose.material.ripple
 
+import androidx.collection.mutableObjectListOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.LinearEasing
@@ -34,6 +35,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -44,21 +46,25 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutAwareModifierNode
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.requireDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.isUnspecified
+import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * Creates a Ripple node using the values provided.
  *
- * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s
- * by drawing ripple animations and state layers.
+ * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s by
+ * drawing ripple animations and state layers.
  *
- * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and
- * responds to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values
- * depending on the [Interaction].
+ * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and responds
+ * to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values depending on
+ * the [Interaction].
  *
  * This Ripple node is a low level building block for building IndicationNodeFactory implementations
  * that use a Ripple - higher level design system libraries such as material and material3 provide
@@ -72,23 +78,22 @@ import kotlinx.coroutines.launch
  * will result in multiple ripple nodes being attached to the node.
  *
  * @param interactionSource the [InteractionSource] used to determine the state of the ripple.
- * @param bounded if true, ripples are clipped by the bounds of the target layout. Unbounded
- * ripples always animate from the target layout center, bounded ripples animate from the touch
- * position.
+ * @param bounded if true, ripples are clipped by the bounds of the target layout. Unbounded ripples
+ *   always animate from the target layout center, bounded ripples animate from the touch position.
  * @param radius the radius for the ripple. If [Dp.Unspecified] is provided then the size will be
- * calculated based on the target layout size.
+ *   calculated based on the target layout size.
  * @param color the color of the ripple. This color is usually the same color used by the text or
- * iconography in the component. This color will then have [rippleAlpha] applied to calculate the
- * final color used to draw the ripple.
+ *   iconography in the component. This color will then have [rippleAlpha] applied to calculate the
+ *   final color used to draw the ripple.
  * @param rippleAlpha the [RippleAlpha] that will be applied to the [color] depending on the state
- * of the ripple.
+ *   of the ripple.
  */
 public fun createRippleModifierNode(
     interactionSource: InteractionSource,
     bounded: Boolean,
     radius: Dp,
     color: ColorProducer,
-    rippleAlpha: () -> RippleAlpha
+    rippleAlpha: () -> RippleAlpha,
 ): DelegatableNode {
     return createPlatformRippleNode(interactionSource, bounded, radius, color, rippleAlpha)
 }
@@ -96,12 +101,12 @@ public fun createRippleModifierNode(
 /**
  * Creates and [remember]s a Ripple using values provided by [RippleTheme].
  *
- * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s
- * by drawing ripple animations and state layers.
+ * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s by
+ * drawing ripple animations and state layers.
  *
- * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and
- * responds to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values
- * depending on the [Interaction].
+ * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and responds
+ * to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values depending on
+ * the [Interaction].
  *
  * If you are using MaterialTheme in your hierarchy, a Ripple will be used as the default
  * [Indication] inside components such as [androidx.compose.foundation.clickable] and
@@ -112,15 +117,14 @@ public fun createRippleModifierNode(
  * You can also explicitly create a Ripple and provide it to components in order to change the
  * parameters from the default, such as to create an unbounded ripple with a fixed size.
  *
- * @param bounded If true, ripples are clipped by the bounds of the target layout. Unbounded
- * ripples always animate from the target layout center, bounded ripples animate from the touch
- * position.
+ * @param bounded If true, ripples are clipped by the bounds of the target layout. Unbounded ripples
+ *   always animate from the target layout center, bounded ripples animate from the touch position.
  * @param radius the radius for the ripple. If [Dp.Unspecified] is provided then the size will be
- * calculated based on the target layout size.
+ *   calculated based on the target layout size.
  * @param color the color of the ripple. This color is usually the same color used by the text or
- * iconography in the component. This color will then have [RippleTheme.rippleAlpha] applied to
- * calculate the final color used to draw the ripple. If [Color.Unspecified] is provided the color
- * used will be [RippleTheme.defaultColor] instead.
+ *   iconography in the component. This color will then have [RippleTheme.rippleAlpha] applied to
+ *   calculate the final color used to draw the ripple. If [Color.Unspecified] is provided the color
+ *   used will be [RippleTheme.defaultColor] instead.
  */
 @Deprecated(
     "rememberRipple has been deprecated - it returns an old Indication " +
@@ -130,39 +134,35 @@ public fun createRippleModifierNode(
         "system library, use createRippleNode to create your own custom ripple implementation " +
         "that queries your own theme values. For a migration guide and background " +
         "information, please visit developer.android.com",
-    level = DeprecationLevel.ERROR
+    level = DeprecationLevel.ERROR,
 )
 @Suppress("DEPRECATION", "TYPEALIAS_EXPANSION_DEPRECATION")
 @Composable
 public fun rememberRipple(
     bounded: Boolean = true,
     radius: Dp = Dp.Unspecified,
-    color: Color = Color.Unspecified
+    color: Color = Color.Unspecified,
 ): Indication {
     val colorState = rememberUpdatedState(color)
-    return remember(bounded, radius) {
-        PlatformRipple(bounded, radius, colorState)
-    }
+    return remember(bounded, radius) { PlatformRipple(bounded, radius, colorState) }
 }
 
-/**
- * Creates the platform specific [RippleNode] implementation.
- */
+/** Creates the platform specific [RippleNode] implementation. */
 internal expect fun createPlatformRippleNode(
     interactionSource: InteractionSource,
     bounded: Boolean,
     radius: Dp,
     color: ColorProducer,
-    rippleAlpha: () -> RippleAlpha
+    rippleAlpha: () -> RippleAlpha,
 ): DelegatableNode
 
 /**
- * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s
- * by drawing ripple animations and state layers.
+ * A Ripple is a Material implementation of [Indication] that expresses different [Interaction]s by
+ * drawing ripple animations and state layers.
  *
- * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and
- * responds to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values
- * depending on the [Interaction].
+ * A Ripple responds to [PressInteraction.Press] by starting a new [RippleAnimation], and responds
+ * to other [Interaction]s by showing a fixed [StateLayer] with varying alpha values depending on
+ * the [Interaction].
  *
  * If you are using MaterialTheme in your hierarchy, a Ripple will be used as the default
  * [Indication] inside components such as [androidx.compose.foundation.clickable] and
@@ -181,7 +181,7 @@ internal expect fun createPlatformRippleNode(
 internal abstract class Ripple(
     private val bounded: Boolean,
     private val radius: Dp,
-    private val color: State<Color>
+    private val color: State<Color>,
 ) : Indication {
     @Suppress("DEPRECATION_ERROR")
     @Deprecated("Super method is deprecated")
@@ -190,24 +190,18 @@ internal abstract class Ripple(
         interactionSource: InteractionSource
     ): androidx.compose.foundation.IndicationInstance {
         val theme = LocalRippleTheme.current
-        val color = rememberUpdatedState(
-            if (color.value.isSpecified) {
-                color.value
-            } else {
-                @Suppress("DEPRECATION_ERROR")
-                theme.defaultColor()
-            }
-        )
-        @Suppress("DEPRECATION_ERROR")
-        val rippleAlpha = rememberUpdatedState(theme.rippleAlpha())
+        val color =
+            rememberUpdatedState(
+                if (color.value.isSpecified) {
+                    color.value
+                } else {
+                    @Suppress("DEPRECATION_ERROR") theme.defaultColor()
+                }
+            )
+        @Suppress("DEPRECATION_ERROR") val rippleAlpha = rememberUpdatedState(theme.rippleAlpha())
 
-        val instance = rememberUpdatedRippleInstance(
-            interactionSource,
-            bounded,
-            radius,
-            color,
-            rippleAlpha
-        )
+        val instance =
+            rememberUpdatedRippleInstance(interactionSource, bounded, radius, color, rippleAlpha)
 
         LaunchedEffect(instance, interactionSource) {
             interactionSource.interactions.collect { interaction ->
@@ -229,7 +223,7 @@ internal abstract class Ripple(
         bounded: Boolean,
         radius: Dp,
         color: State<Color>,
-        rippleAlpha: State<RippleAlpha>
+        rippleAlpha: State<RippleAlpha>,
     ): RippleIndicationInstance
 
     // To force stability on this Ripple we need equals and hashcode, there's no value in
@@ -254,38 +248,35 @@ internal abstract class Ripple(
 }
 
 /**
- * Platform-specific implementation of [Ripple]. This is needed as expect classes cannot
- * (currently) have default implementations, otherwise we would make [Ripple] the expect class.
+ * Platform-specific implementation of [Ripple]. This is needed as expect classes cannot (currently)
+ * have default implementations, otherwise we would make [Ripple] the expect class.
  */
 @Suppress("DEPRECATION")
 @Deprecated("Replaced by the new RippleNode implementation")
 @Stable
-internal expect class PlatformRipple(
-    bounded: Boolean,
-    radius: Dp,
-    color: State<Color>
-) : Ripple {
+internal expect class PlatformRipple(bounded: Boolean, radius: Dp, color: State<Color>) : Ripple {
 
-    @Composable override fun rememberUpdatedRippleInstance(
+    @Composable
+    override fun rememberUpdatedRippleInstance(
         interactionSource: InteractionSource,
         bounded: Boolean,
         radius: Dp,
         color: State<Color>,
-        rippleAlpha: State<RippleAlpha>
+        rippleAlpha: State<RippleAlpha>,
     ): RippleIndicationInstance
 }
 
 /**
- * Abstract [androidx.compose.foundation.IndicationInstance] that provides common functionality
- * used by [PlatformRipple] implementations. Implementing classes should call [drawStateLayer] to
- * draw the [StateLayer], so they only need to handle showing the ripple effect when pressed, and
- * not other [Interaction]s.
+ * Abstract [androidx.compose.foundation.IndicationInstance] that provides common functionality used
+ * by [PlatformRipple] implementations. Implementing classes should call [drawStateLayer] to draw
+ * the [StateLayer], so they only need to handle showing the ripple effect when pressed, and not
+ * other [Interaction]s.
  */
 @Suppress("DEPRECATION_ERROR")
 @Deprecated("Replaced by the new RippleNode implementation")
 internal abstract class RippleIndicationInstance(
     private val bounded: Boolean,
-    rippleAlpha: State<RippleAlpha>
+    rippleAlpha: State<RippleAlpha>,
 ) : androidx.compose.foundation.IndicationInstance {
     private val stateLayer = StateLayer(bounded) { rippleAlpha.value }
 
@@ -299,11 +290,12 @@ internal abstract class RippleIndicationInstance(
 
     fun DrawScope.drawStateLayer(radius: Dp, color: Color) {
         with(stateLayer) {
-            val targetRadius = if (radius.isUnspecified) {
-                getRippleEndRadius(bounded, size)
-            } else {
-                radius.toPx()
-            }
+            val targetRadius =
+                if (radius.isUnspecified) {
+                    getRippleEndRadius(bounded, size)
+                } else {
+                    radius.toPx()
+                }
             drawStateLayer(targetRadius, color)
         }
     }
@@ -319,58 +311,100 @@ internal abstract class RippleNode(
     protected val bounded: Boolean,
     private val radius: Dp,
     private val color: ColorProducer,
-    protected val rippleAlpha: () -> RippleAlpha
-) : Modifier.Node(), CompositionLocalConsumerModifierNode, DrawModifierNode {
+    protected val rippleAlpha: () -> RippleAlpha,
+) :
+    Modifier.Node(),
+    CompositionLocalConsumerModifierNode,
+    DrawModifierNode,
+    LayoutAwareModifierNode {
     final override val shouldAutoInvalidate: Boolean = false
 
     private var stateLayer: StateLayer? = null
 
-    // Calculated inside draw(). This won't happen in Robolectric, so default to 0f to avoid crashes
-    var targetRadius: Float = 0f
+    // The following are calculated inside onRemeasured(). These must be initialized before adding
+    // a ripple.
+
+    protected var targetRadius: Float = 0f
+    // The size is needed for Android to update ripple bounds if the size changes
+    protected var rippleSize: Size = Size.Zero
         private set
 
     val rippleColor: Color
         get() = color()
 
-    final override fun onAttach() {
+    // Track interactions that were emitted before we have been placed - we need to wait until we
+    // have a valid size in order to set the radius and size correctly.
+    private var hasValidSize = false
+    private val pendingInteractions = mutableObjectListOf<PressInteraction>()
+
+    override fun onRemeasured(size: IntSize) {
+        hasValidSize = true
+        val density = requireDensity()
+        rippleSize = size.toSize()
+        targetRadius =
+            with(density) {
+                if (radius.isUnspecified) {
+                    // Explicitly calculate the radius instead of using RippleDrawable.RADIUS_AUTO
+                    // on
+                    // Android since the latest spec does not match with the existing radius
+                    // calculation
+                    // in the framework.
+                    getRippleEndRadius(bounded, rippleSize)
+                } else {
+                    radius.toPx()
+                }
+            }
+        // Flush any pending interactions that were waiting for measurement
+        pendingInteractions.forEach { handlePressInteraction(it) }
+        pendingInteractions.clear()
+    }
+
+    override fun onAttach() {
         coroutineScope.launch {
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
-                    is PressInteraction.Press -> addRipple(interaction)
-                    is PressInteraction.Release -> removeRipple(interaction.press)
-                    is PressInteraction.Cancel -> removeRipple(interaction.press)
+                    is PressInteraction -> {
+                        if (hasValidSize) {
+                            handlePressInteraction(interaction)
+                        } else {
+                            // Handle these later when we have a valid size
+                            pendingInteractions += interaction
+                        }
+                    }
                     else -> updateStateLayer(interaction, this)
                 }
             }
         }
     }
 
+    private fun handlePressInteraction(pressInteraction: PressInteraction) {
+        when (pressInteraction) {
+            is PressInteraction.Press -> addRipple(pressInteraction, rippleSize, targetRadius)
+            is PressInteraction.Release -> removeRipple(pressInteraction.press)
+            is PressInteraction.Cancel -> removeRipple(pressInteraction.press)
+        }
+    }
+
     override fun ContentDrawScope.draw() {
-        targetRadius = if (radius.isUnspecified) {
-            // Explicitly calculate the radius instead of using RippleDrawable.RADIUS_AUTO on
-            // Android since the latest spec does not match with the existing radius calculation in
-            // the framework.
-            getRippleEndRadius(bounded, size)
-        } else {
-            radius.toPx()
-        }
         drawContent()
-        stateLayer?.run {
-            drawStateLayer(targetRadius, rippleColor)
-        }
+        stateLayer?.run { drawStateLayer(targetRadius, rippleColor) }
         drawRipples()
     }
 
     abstract fun DrawScope.drawRipples()
 
-    abstract fun addRipple(interaction: PressInteraction.Press)
+    abstract fun addRipple(interaction: PressInteraction.Press, size: Size, targetRadius: Float)
+
     abstract fun removeRipple(interaction: PressInteraction.Press)
+
     private fun updateStateLayer(interaction: Interaction, scope: CoroutineScope) {
-        val stateLayer = stateLayer ?: StateLayer(bounded, rippleAlpha).also { instance ->
-            // Invalidate when adding the state layer so we can start drawing it
-            invalidateDraw()
-            stateLayer = instance
-        }
+        val stateLayer =
+            stateLayer
+                ?: StateLayer(bounded, rippleAlpha).also { instance ->
+                    // Invalidate when adding the state layer so we can start drawing it
+                    invalidateDraw()
+                    stateLayer = instance
+                }
         stateLayer.handleInteraction(interaction, scope)
     }
 }
@@ -379,29 +413,24 @@ internal abstract class RippleNode(
  * Represents the layer underneath the press ripple, that displays an overlay for states such as
  * [DragInteraction.Start].
  *
- * Typically, there should be both an 'incoming' and an 'outgoing' layer, so that when
- * transitioning between two states, the incoming of the new state, and the outgoing of the old
- * state can be displayed. However, because:
+ * Typically, there should be both an 'incoming' and an 'outgoing' layer, so that when transitioning
+ * between two states, the incoming of the new state, and the outgoing of the old state can be
+ * displayed. However, because:
  *
  * a) the duration of these outgoing transitions are so short (mostly 15ms, which is less than 1
- * frame at 60fps), and hence are barely noticeable if they happen at the same time as an
- * incoming transition
- * b) two layers cause a lot of extra work, and related performance concerns
+ * frame at 60fps), and hence are barely noticeable if they happen at the same time as an incoming
+ * transition b) two layers cause a lot of extra work, and related performance concerns
  *
  * We skip managing two layers, and instead only show one layer. The details for the
  * [AnimationSpec]s used are as follows:
  *
- * No state -> a state = incoming transition for the new state
- * A state -> a different state = incoming transition for the new state
- * A state -> no state = outgoing transition for the old state
+ * No state -> a state = incoming transition for the new state A state -> a different state =
+ * incoming transition for the new state A state -> no state = outgoing transition for the old state
  *
  * @see incomingStateLayerAnimationSpecFor
  * @see outgoingStateLayerAnimationSpecFor
  */
-private class StateLayer(
-    private val bounded: Boolean,
-    private val rippleAlpha: () -> RippleAlpha
-) {
+private class StateLayer(private val bounded: Boolean, private val rippleAlpha: () -> RippleAlpha) {
     private val animatedAlpha = Animatable(0f)
 
     private val interactions: MutableList<Interaction> = mutableListOf()
@@ -439,23 +468,20 @@ private class StateLayer(
         if (currentInteraction != newInteraction) {
             if (newInteraction != null) {
                 val rippleAlpha = rippleAlpha()
-                val targetAlpha = when (interaction) {
-                    is HoverInteraction.Enter -> rippleAlpha.hoveredAlpha
-                    is FocusInteraction.Focus -> rippleAlpha.focusedAlpha
-                    is DragInteraction.Start -> rippleAlpha.draggedAlpha
-                    else -> 0f
-                }
+                val targetAlpha =
+                    when (newInteraction) {
+                        is HoverInteraction.Enter -> rippleAlpha.hoveredAlpha
+                        is FocusInteraction.Focus -> rippleAlpha.focusedAlpha
+                        is DragInteraction.Start -> rippleAlpha.draggedAlpha
+                        else -> 0f
+                    }
                 val incomingAnimationSpec = incomingStateLayerAnimationSpecFor(newInteraction)
 
-                scope.launch {
-                    animatedAlpha.animateTo(targetAlpha, incomingAnimationSpec)
-                }
+                scope.launch { animatedAlpha.animateTo(targetAlpha, incomingAnimationSpec) }
             } else {
                 val outgoingAnimationSpec = outgoingStateLayerAnimationSpecFor(currentInteraction)
 
-                scope.launch {
-                    animatedAlpha.animateTo(0f, outgoingAnimationSpec)
-                }
+                scope.launch { animatedAlpha.animateTo(0f, outgoingAnimationSpec) }
             }
             currentInteraction = newInteraction
         }
@@ -468,9 +494,7 @@ private class StateLayer(
             val modulatedColor = color.copy(alpha = alpha)
 
             if (bounded) {
-                clipRect {
-                    drawCircle(modulatedColor, radius)
-                }
+                clipRect { drawCircle(modulatedColor, radius) }
             } else {
                 drawCircle(modulatedColor, radius)
             }
@@ -480,7 +504,7 @@ private class StateLayer(
 
 /**
  * @return the [AnimationSpec] used when transitioning to [interaction], either from a previous
- * state, or no state.
+ *   state, or no state.
  */
 private fun incomingStateLayerAnimationSpecFor(interaction: Interaction): AnimationSpec<Float> {
     return when (interaction) {
@@ -491,9 +515,7 @@ private fun incomingStateLayerAnimationSpecFor(interaction: Interaction): Animat
     }
 }
 
-/**
- * @return the [AnimationSpec] used when transitioning away from [interaction], to no state.
- */
+/** @return the [AnimationSpec] used when transitioning away from [interaction], to no state. */
 private fun outgoingStateLayerAnimationSpecFor(interaction: Interaction?): AnimationSpec<Float> {
     return when (interaction) {
         is HoverInteraction.Enter -> DefaultTweenSpec
@@ -503,7 +525,5 @@ private fun outgoingStateLayerAnimationSpecFor(interaction: Interaction?): Anima
     }
 }
 
-/**
- * Default / fallback [AnimationSpec].
- */
+/** Default / fallback [AnimationSpec]. */
 private val DefaultTweenSpec = TweenSpec<Float>(durationMillis = 15, easing = LinearEasing)

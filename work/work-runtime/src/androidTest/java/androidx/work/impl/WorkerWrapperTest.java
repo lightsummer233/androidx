@@ -25,6 +25,7 @@ import static androidx.work.WorkInfo.State.FAILED;
 import static androidx.work.WorkInfo.State.RUNNING;
 import static androidx.work.WorkInfo.State.SUCCEEDED;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
@@ -37,6 +38,8 @@ import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.isOneOf;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import static java.util.concurrent.TimeUnit.HOURS;
 import static java.util.concurrent.TimeUnit.MINUTES;
@@ -46,8 +49,6 @@ import android.content.Context;
 import android.net.Uri;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.core.util.Consumer;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -66,6 +67,7 @@ import androidx.work.ListenableWorker;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.ProgressUpdater;
+import androidx.work.Tracer;
 import androidx.work.WorkInfo;
 import androidx.work.WorkRequest;
 import androidx.work.Worker;
@@ -97,11 +99,16 @@ import androidx.work.worker.UsedWorker;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
+import kotlinx.coroutines.Dispatchers;
+
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.Arrays;
@@ -113,8 +120,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-
-import kotlinx.coroutines.Dispatchers;
 
 @RunWith(AndroidJUnit4.class)
 public class WorkerWrapperTest extends DatabaseTest {
@@ -131,10 +136,14 @@ public class WorkerWrapperTest extends DatabaseTest {
     private Executor mSynchronousExecutor = new SynchronousExecutor();
     private final ExecutorService mExecutorService = Executors.newSingleThreadExecutor();
     private TestWorkerExceptionHandler mWorkerExceptionHandler;
+    private Tracer mTracer;
 
     @Before
     public void setUp() {
         mContext = ApplicationProvider.getApplicationContext();
+        mTracer = mock(Tracer.class);
+        // Turn on tracing so we can ensure trace sections are correctly emitted.
+        when(mTracer.isEnabled()).thenReturn(true);
         mWorkerExceptionHandler = new TestWorkerExceptionHandler();
         mConfiguration = new Configuration.Builder()
                 .setExecutor(new SynchronousExecutor())
@@ -142,6 +151,7 @@ public class WorkerWrapperTest extends DatabaseTest {
                 .setClock(mTestClock)
                 .setWorkerInitializationExceptionHandler(mWorkerExceptionHandler)
                 .setWorkerExecutionExceptionHandler(mWorkerExceptionHandler)
+                .setTracer(mTracer)
                 .build();
         mWorkTaskExecutor = new InstantWorkTaskExecutor();
         mWorkSpecDao = mDatabase.workSpecDao();
@@ -174,6 +184,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         FutureListener listener = createAndAddFutureListener(workerWrapper);
         assertThat(listener.mResult, is(false));
         assertThat(mWorkSpecDao.getState(work.getStringId()), is(SUCCEEDED));
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -186,6 +197,7 @@ public class WorkerWrapperTest extends DatabaseTest {
                 .launch();
         WorkSpec latestWorkSpec = mWorkSpecDao.getWorkSpec(work.getStringId());
         assertThat(latestWorkSpec.runAttemptCount, is(1));
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -198,6 +210,7 @@ public class WorkerWrapperTest extends DatabaseTest {
                 .launch();
         WorkSpec latestWorkSpec = mWorkSpecDao.getWorkSpec(work.getStringId());
         assertThat(latestWorkSpec.runAttemptCount, is(1));
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -240,6 +253,7 @@ public class WorkerWrapperTest extends DatabaseTest {
                 .withWorker(usedWorker)
                 .build();
         workerWrapper.launch();
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -265,6 +279,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         FutureListener listener = createAndAddFutureListener(workerWrapper);
         assertThat(listener.mResult, is(false));
         assertThat(mWorkSpecDao.getState(work.getStringId()), is(CANCELLED));
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -332,6 +347,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         WorkerWrapper workerWrapper = createBuilder(work.getStringId()).build();
         FutureListener listener = createAndAddFutureListener(workerWrapper);
         assertThat(listener.mResult, is(true));
+        assertBeginEndTraceSpans(work.getWorkSpec());
     }
 
     @Test
@@ -360,6 +376,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         List<Data> arguments = mWorkSpecDao.getInputsFromPrerequisites(work.getStringId());
         assertThat(arguments.size(), is(1));
         assertThat(arguments, contains(ChainedArgumentWorker.getChainedArguments()));
+        assertBeginEndTraceSpans(prerequisiteWork.getWorkSpec());
     }
 
     @Test
@@ -488,6 +505,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(mWorkSpecDao.getState(work.getStringId()),
                 isOneOf(ENQUEUED, RUNNING, SUCCEEDED));
         assertThat(mWorkSpecDao.getState(cancelledWork.getStringId()), is(CANCELLED));
+        assertBeginEndTraceSpans(prerequisiteWork.getWorkSpec());
     }
 
     @Test
@@ -550,6 +568,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         WorkSpec workSpec = mWorkSpecDao.getWorkSpec(retryWork.getStringId());
         // The run attempt count should remain the same
         assertThat(workSpec.runAttemptCount, is(1));
+        assertBeginEndTraceSpans(workSpec);
     }
 
     @Test
@@ -570,6 +589,7 @@ public class WorkerWrapperTest extends DatabaseTest {
 
         WorkSpec updatedWorkSpec = mWorkSpecDao.getWorkSpec(periodicWork.getStringId());
         assertThat(updatedWorkSpec.calculateNextRunTime(), greaterThan(periodStartTimeMillis));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -590,6 +610,7 @@ public class WorkerWrapperTest extends DatabaseTest {
 
         WorkSpec updatedWorkSpec = mWorkSpecDao.getWorkSpec(periodicWork.getStringId());
         assertThat(updatedWorkSpec.calculateNextRunTime(), greaterThan(periodStartTimeMillis));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -610,6 +631,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(listener.mResult, is(false));
         assertThat(periodicWorkSpecAfterFirstRun.runAttemptCount, is(0));
         assertThat(periodicWorkSpecAfterFirstRun.state, is(ENQUEUED));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -630,6 +652,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(listener.mResult, is(false));
         assertThat(periodicWorkSpecAfterFirstRun.runAttemptCount, is(0));
         assertThat(periodicWorkSpecAfterFirstRun.state, is(ENQUEUED));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -650,6 +673,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(listener.mResult, is(true));
         assertThat(periodicWorkSpecAfterFirstRun.runAttemptCount, is(1));
         assertThat(periodicWorkSpecAfterFirstRun.state, is(ENQUEUED));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
 
@@ -672,6 +696,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         FutureListener listener = createAndAddFutureListener(workerWrapper);
         // Should get rescheduled
         assertThat(listener.mResult, is(true));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -693,6 +718,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         FutureListener listener = createAndAddFutureListener(workerWrapper);
         // Should get rescheduled because flex should be respected.
         assertThat(listener.mResult, is(true));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -819,6 +845,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(afterRunWorkSpec.getNextScheduleTimeOverride(), equalTo(secondOverride));
         assertThat(afterRunWorkSpec.calculateNextRunTime(),
                 equalTo(secondOverride));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -873,6 +900,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(afterRunWorkSpec.getNextScheduleTimeOverride(), equalTo(secondOverrideMillis));
         assertThat(afterRunWorkSpec.calculateNextRunTime(),
                 equalTo(secondOverrideMillis));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
     @Test
@@ -920,6 +948,7 @@ public class WorkerWrapperTest extends DatabaseTest {
         // Normal next period is scheduled.
         assertThat(afterRunWorkSpec.calculateNextRunTime(),
                 equalTo(mTestClock.currentTimeMillis + intervalDurationMillis));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
 
@@ -971,10 +1000,10 @@ public class WorkerWrapperTest extends DatabaseTest {
         // Backoff timing is respected
         assertThat(afterRunWorkSpec.calculateNextRunTime(),
                 equalTo(mTestClock.currentTimeMillis + backoffLinearDurationMillis));
+        assertBeginEndTraceSpans(periodicWork.getWorkSpec());
     }
 
-    @NonNull
-    private FutureListener runWorker(PeriodicWorkRequest periodicWork, Worker worker) {
+    private @NonNull FutureListener runWorker(PeriodicWorkRequest periodicWork, Worker worker) {
         WorkerWrapper workerWrapper =
                 createBuilder(periodicWork.getStringId()).withWorker(worker).build();
         FutureListener listener = createAndAddFutureListener(workerWrapper);
@@ -1133,21 +1162,21 @@ public class WorkerWrapperTest extends DatabaseTest {
 
         InterruptionAwareWorker worker = (InterruptionAwareWorker)
                 mConfiguration.getWorkerFactory().createWorkerWithDefaultFallback(
-                mContext.getApplicationContext(),
-                InterruptionAwareWorker.class.getName(),
-                new WorkerParameters(
-                        work.getId(),
-                        Data.EMPTY,
-                        Collections.<String>emptyList(),
-                        new WorkerParameters.RuntimeExtras(),
-                        1,
-                        0,
-                        mExecutorService,
-                        Dispatchers.getDefault(),
-                        mWorkTaskExecutor,
-                        mConfiguration.getWorkerFactory(),
-                        mMockProgressUpdater,
-                        mMockForegroundUpdater));
+                        mContext.getApplicationContext(),
+                        InterruptionAwareWorker.class.getName(),
+                        new WorkerParameters(
+                                work.getId(),
+                                Data.EMPTY,
+                                Collections.<String>emptyList(),
+                                new WorkerParameters.RuntimeExtras(),
+                                1,
+                                0,
+                                mExecutorService,
+                                Dispatchers.getDefault(),
+                                mWorkTaskExecutor,
+                                mConfiguration.getWorkerFactory(),
+                                mMockProgressUpdater,
+                                mMockForegroundUpdater));
         assertThat(worker, is(notNullValue()));
         assertThat(worker.isStopped(), is(false));
 
@@ -1209,7 +1238,7 @@ public class WorkerWrapperTest extends DatabaseTest {
     public void testWorkerThatThrowsAnExceptionInConstruction() {
         OneTimeWorkRequest work =
                 new OneTimeWorkRequest.Builder(ExceptionInConstructionWorker.class)
-                .setInputData(new Data.Builder().putString("foo", "bar").build()).build();
+                        .setInputData(new Data.Builder().putString("foo", "bar").build()).build();
         insertWork(work);
         WorkerWrapper workerWrapper = createBuilder(work.getStringId()).build();
         FutureListener listener = createAndAddFutureListener(workerWrapper);
@@ -1251,9 +1280,8 @@ public class WorkerWrapperTest extends DatabaseTest {
                         .setInputData(new Data.Builder().putString("foo", "bar").build()).build();
         insertWork(work);
         WorkerFactory factory = new WorkerFactory() {
-            @Nullable
             @Override
-            public ListenableWorker createWorker(@NonNull Context appContext,
+            public @Nullable ListenableWorker createWorker(@NonNull Context appContext,
                     @NonNull String workerClassName, @NonNull WorkerParameters workerParameters) {
                 throw new IllegalStateException("Thrown in WorkerFactory Exception");
             }
@@ -1286,7 +1314,6 @@ public class WorkerWrapperTest extends DatabaseTest {
     @SuppressLint("NewApi")
     @Test
     @MediumTest
-    @SdkSuppress(minSdkVersion = 21)
     public void testInterruptionsAfterCompletion() {
         // Suppressing this test prior to API 21, because creating a spy() ends up loading
         // android.net.Network class which does not exist before API 21.
@@ -1319,7 +1346,6 @@ public class WorkerWrapperTest extends DatabaseTest {
 
     @Test
     @MediumTest
-    @SdkSuppress(minSdkVersion = 21)
     public void testInterruptionsBeforeCompletion() {
         // Suppressing this test prior to API 21, because creating a spy() ends up loading
         // android.net.Network class which does not exist before API 21.
@@ -1357,6 +1383,18 @@ public class WorkerWrapperTest extends DatabaseTest {
         assertThat(mWorkSpecDao.getState(work.getStringId()), is(FAILED));
     }
 
+    @Test
+    @SmallTest
+    public void testWorkRequest_truncatedTraceTag() {
+        char[] aLongTag = new char[256];
+        Arrays.fill(aLongTag, 'W');
+        OneTimeWorkRequest work =
+                new OneTimeWorkRequest.Builder(TestWorker.class)
+                        .setTraceTag(new String(aLongTag))
+                        .build();
+        assertThat(work.getWorkSpec().getTraceTag().length(), is(127));
+    }
+
     private WorkerWrapper.Builder createBuilder(String workSpecId) {
         return new WorkerWrapper.Builder(
                 mContext,
@@ -1369,8 +1407,8 @@ public class WorkerWrapperTest extends DatabaseTest {
         );
     }
 
-    @Nullable
-    private LatchWorker getLatchWorker(WorkRequest work, ExecutorService executorService) {
+    private @Nullable LatchWorker getLatchWorker(WorkRequest work,
+            ExecutorService executorService) {
         return (LatchWorker) mConfiguration.getWorkerFactory().createWorkerWithDefaultFallback(
                 mContext.getApplicationContext(),
                 LatchWorker.class.getName(),
@@ -1394,6 +1432,17 @@ public class WorkerWrapperTest extends DatabaseTest {
         FutureListener listener = new FutureListener(future);
         future.addListener(listener, mSynchronousExecutor);
         return listener;
+    }
+
+    private void assertBeginEndTraceSpans(WorkSpec workSpec) {
+        ArgumentCaptor<String> traceSpan = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Integer> cookie = ArgumentCaptor.forClass(Integer.class);
+        verify(mTracer).beginAsyncSection(traceSpan.capture(), cookie.capture());
+        assertThat(workSpec.workerClassName, containsString(traceSpan.getValue()));
+        assertThat(workSpec.hashCode(), is(cookie.getValue()));
+        verify(mTracer).beginAsyncSection(traceSpan.capture(), cookie.capture());
+        assertThat(workSpec.workerClassName, containsString(traceSpan.getValue()));
+        assertThat(workSpec.hashCode(), is(cookie.getValue()));
     }
 
     private static class FutureListener implements Runnable {
@@ -1426,5 +1475,5 @@ public class WorkerWrapperTest extends DatabaseTest {
             this.mWorkerParameters = params.getWorkerParameters();
             this.mThrowable = params.getThrowable();
         }
-    };
+    }
 }

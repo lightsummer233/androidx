@@ -26,6 +26,7 @@ import com.google.android.gms.nearby.uwb.RangingParameters
 import com.google.android.gms.nearby.uwb.RangingPosition
 import com.google.android.gms.nearby.uwb.RangingSessionCallback
 import com.google.android.gms.nearby.uwb.UwbAddress
+import com.google.android.gms.nearby.uwb.UwbAvailabilityObserver
 import com.google.android.gms.nearby.uwb.UwbClient
 import com.google.android.gms.nearby.uwb.UwbComplexChannel
 import com.google.android.gms.nearby.uwb.UwbDevice
@@ -39,16 +40,19 @@ public class TestUwbClient(
     val complexChannel: UwbComplexChannel,
     val localAddress: UwbAddress,
     val rangingCapabilities: RangingCapabilities,
-    val isAvailable: Boolean
+    val isAvailable: Boolean,
 ) : UwbClient {
     var stopRangingCalled = false
         private set
+
     private lateinit var callback: RangingSessionCallback
     private var startedRanging = false
+
     companion object {
-        val rangingPosition = RangingPosition(
-            RangingMeasurement(1, 1.0F), null, null, 20, -50)
+        val rangingPosition =
+            RangingPosition(RangingMeasurement(1, 1.0F), null, null, 20, -50, null)
     }
+
     override fun getApiKey(): ApiKey<zze> {
         TODO("Not yet implemented")
     }
@@ -89,9 +93,17 @@ public class TestUwbClient(
         TODO("Not yet implemented")
     }
 
+    override fun subscribeToUwbAvailability(p0: UwbAvailabilityObserver): Task<Void> {
+        TODO("Not yet implemented")
+    }
+
+    override fun unsubscribeFromUwbAvailability(): Task<Void> {
+        TODO("Not yet implemented")
+    }
+
     override fun startRanging(
         parameters: RangingParameters,
-        sessionCallback: RangingSessionCallback
+        sessionCallback: RangingSessionCallback,
     ): Task<Void> {
         if (startedRanging) {
             throw ApiException(Status(UwbStatusCodes.RANGING_ALREADY_STARTED))

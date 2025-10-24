@@ -21,7 +21,7 @@ import static androidx.wear.protolayout.DimensionBuilders.dp;
 import static androidx.wear.protolayout.DimensionBuilders.expand;
 import static androidx.wear.protolayout.DimensionBuilders.wrap;
 import static androidx.wear.protolayout.material.ProgressIndicatorDefaults.DEFAULT_PADDING;
-import static androidx.wear.protolayout.material.layouts.LayoutDefaults.EDGE_CONTENT_LAYOUT_CONTENT_AND_SECONDARY_LABEL_SPACING_DP;
+import static androidx.wear.protolayout.material.layouts.LayoutDefaults.DEFAULT_VERTICAL_SPACER_HEIGHT;
 import static androidx.wear.protolayout.material.layouts.LayoutDefaults.EDGE_CONTENT_LAYOUT_MARGIN_HORIZONTAL_ROUND_DP;
 import static androidx.wear.protolayout.material.layouts.LayoutDefaults.EDGE_CONTENT_LAYOUT_MARGIN_HORIZONTAL_SQUARE_DP;
 import static androidx.wear.protolayout.material.layouts.LayoutDefaults.EDGE_CONTENT_LAYOUT_PADDING_ABOVE_MAIN_CONTENT_DP;
@@ -38,10 +38,10 @@ import static androidx.wear.protolayout.materialcore.Helper.getMetadataTagBytes;
 import static androidx.wear.protolayout.materialcore.Helper.getTagBytes;
 import static androidx.wear.protolayout.materialcore.Helper.isRoundDevice;
 
+import static java.lang.Math.min;
+
 import androidx.annotation.Dimension;
 import androidx.annotation.IntDef;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.RestrictTo.Scope;
 import androidx.wear.protolayout.DeviceParametersBuilders.DeviceParameters;
@@ -59,6 +59,9 @@ import androidx.wear.protolayout.expression.Fingerprint;
 import androidx.wear.protolayout.material.CircularProgressIndicator;
 import androidx.wear.protolayout.proto.LayoutElementProto;
 
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.Arrays;
@@ -68,7 +71,8 @@ import java.util.List;
  * ProtoLayout layout that represents the suggested layout style for Material ProtoLayout, which has
  * content around the edge of the screen (e.g. a ProgressIndicator) and the given content inside of
  * it with the recommended margin and padding applied. Optional primary or secondary label can be
- * added above and below the additional content, respectively.
+ * added above and below the additional content, respectively. Visuals and design samples can be
+ * found <a href="https://developer.android.com/design/ui/wear/guides/surfaces/tiles-layouts#layout-templates">here</a>.
  *
  * <p>When accessing the contents of a container for testing, note that this element can't be simply
  * casted back to the original type, i.e.:
@@ -90,7 +94,6 @@ import java.util.List;
  *   EdgeContentLayout.fromLayoutElement(box.getContents().get(0));
  * }</pre>
  */
-// TODO(b/274916652): Link visuals once they are available.
 public class EdgeContentLayout implements LayoutElement {
     /**
      * Prefix tool tag for Metadata in Modifiers, so we know that Box is actually a
@@ -158,7 +161,7 @@ public class EdgeContentLayout implements LayoutElement {
             })
     @interface ContentBits {}
 
-    @NonNull private final Box mImpl;
+    private final @NonNull Box mImpl;
 
     EdgeContentLayout(@NonNull Box layoutElement) {
         this.mImpl = layoutElement;
@@ -166,18 +169,19 @@ public class EdgeContentLayout implements LayoutElement {
 
     /** Builder class for {@link EdgeContentLayout}. */
     public static final class Builder implements LayoutElement.Builder {
-        @NonNull private final DeviceParameters mDeviceParameters;
-        @Nullable private LayoutElement mEdgeContent = null;
-        @Nullable private LayoutElement mPrimaryLabelText = null;
-        @Nullable private LayoutElement mSecondaryLabelText = null;
-        @Nullable private LayoutElement mContent = null;
+        private final @NonNull DeviceParameters mDeviceParameters;
+        private @Nullable LayoutElement mEdgeContent = null;
+        private @Nullable LayoutElement mPrimaryLabelText = null;
+        private @Nullable LayoutElement mSecondaryLabelText = null;
+        private @Nullable LayoutElement mContent = null;
         private byte mMetadataContentByte = 0;
-        private boolean mIsEdgeContentBehind = false;
+        // Default for non responsive behaviour is false (for backwards compatibility) and for
+        // responsive behaviour, only true is used.
+        private @Nullable Boolean mIsEdgeContentBehind = null;
         private boolean mIsResponsiveInsetEnabled = false;
-        @Nullable private Float mEdgeContentThickness = null;
-        @NonNull
-        private DpProp mVerticalSpacerHeight =
-                EDGE_CONTENT_LAYOUT_CONTENT_AND_SECONDARY_LABEL_SPACING_DP;
+        private @Nullable Float mEdgeContentThickness = null;
+        private @NonNull DpProp mVerticalSpacerHeight =
+                DEFAULT_VERTICAL_SPACER_HEIGHT;
 
         /**
          * Creates a builder for the {@link EdgeContentLayout}. Custom content inside of it can
@@ -208,10 +212,10 @@ public class EdgeContentLayout implements LayoutElement {
          * @throws IllegalStateException if this and
          * {@link #setEdgeContentBehindAllOtherContent(boolean)} are used together.
          */
-        @NonNull
-        public Builder setResponsiveContentInsetEnabled(boolean enabled) {
-            if (mIsEdgeContentBehind) {
-                // We don't allow mixing this method with responsiveness.
+        public @NonNull Builder setResponsiveContentInsetEnabled(boolean enabled) {
+            if (mIsEdgeContentBehind != null && !mIsEdgeContentBehind) {
+                // We don't allow mixing above content with responsiveness, as content should always
+                // be behind.
                 throw new IllegalStateException(
                         "Setters setResponsiveContentInsetEnabled and "
                                 + "setEdgeContentBehindAllOtherContent can't be used together. "
@@ -220,11 +224,11 @@ public class EdgeContentLayout implements LayoutElement {
             }
 
             this.mIsResponsiveInsetEnabled = enabled;
-            if (enabled) {
-                mMetadataContentByte = (byte) (mMetadataContentByte | CONTENT_INSET_USED);
-            } else {
-                mMetadataContentByte = (byte) (mMetadataContentByte & ~CONTENT_INSET_USED);
-            }
+            mMetadataContentByte =
+                    (byte)
+                            (enabled
+                                    ? (mMetadataContentByte | CONTENT_INSET_USED)
+                                    : (mMetadataContentByte & ~CONTENT_INSET_USED));
             return this;
         }
 
@@ -240,8 +244,7 @@ public class EdgeContentLayout implements LayoutElement {
          * <p>Note that, calling this method when responsiveness is not set with
          * {@link #setResponsiveContentInsetEnabled}, will be ignored.
          */
-        @NonNull
-        public Builder setEdgeContentThickness(@Dimension(unit = DP) float thickness) {
+        public @NonNull Builder setEdgeContentThickness(@Dimension(unit = DP) float thickness) {
             this.mEdgeContentThickness = thickness;
             return this;
         }
@@ -252,8 +255,7 @@ public class EdgeContentLayout implements LayoutElement {
          * <p>If this content is something other that {@link CircularProgressIndicator}, please add
          * its thickness with {@link #setEdgeContentThickness} for best results.
          */
-        @NonNull
-        public Builder setEdgeContent(@NonNull LayoutElement edgeContent) {
+        public @NonNull Builder setEdgeContent(@NonNull LayoutElement edgeContent) {
             this.mEdgeContent = edgeContent;
             mMetadataContentByte = (byte) (mMetadataContentByte | EDGE_CONTENT_PRESENT);
             return this;
@@ -270,8 +272,8 @@ public class EdgeContentLayout implements LayoutElement {
          * - If responsive behaviour is not set or called, label will be above the additional
          * content, centered in the remaining space.
          */
-        @NonNull
-        public Builder setPrimaryLabelTextContent(@NonNull LayoutElement primaryLabelText) {
+        public @NonNull Builder setPrimaryLabelTextContent(
+                @NonNull LayoutElement primaryLabelText) {
             this.mPrimaryLabelText = primaryLabelText;
             mMetadataContentByte = (byte) (mMetadataContentByte | PRIMARY_LABEL_PRESENT);
             return this;
@@ -284,16 +286,15 @@ public class EdgeContentLayout implements LayoutElement {
          * <p>Note that when {@link #setResponsiveContentInsetEnabled} is set to {@code true}, the
          * label will also have an inset to prevent it from going off the screen.
          */
-        @NonNull
-        public Builder setSecondaryLabelTextContent(@NonNull LayoutElement secondaryLabelText) {
+        public @NonNull Builder setSecondaryLabelTextContent(
+                @NonNull LayoutElement secondaryLabelText) {
             this.mSecondaryLabelText = secondaryLabelText;
             mMetadataContentByte = (byte) (mMetadataContentByte | SECONDARY_LABEL_PRESENT);
             return this;
         }
 
         /** Sets the additional content to this layout, inside of the screen. */
-        @NonNull
-        public Builder setContent(@NonNull LayoutElement content) {
+        public @NonNull Builder setContent(@NonNull LayoutElement content) {
             this.mContent = content;
             mMetadataContentByte = (byte) (mMetadataContentByte | CONTENT_PRESENT);
             return this;
@@ -302,14 +303,13 @@ public class EdgeContentLayout implements LayoutElement {
         /**
          * Sets the space size between the additional content and secondary label if there is any.
          * If one of those is not present, spacer is not used. If not set,
-         * {@link LayoutDefaults#EDGE_CONTENT_LAYOUT_CONTENT_AND_SECONDARY_LABEL_SPACING_DP} will
+         * {@link LayoutDefaults#DEFAULT_VERTICAL_SPACER_HEIGHT} will
          * be used.
          *
          * <p>Note that, this method should be used together with
          * {@link #setResponsiveContentInsetEnabled}, otherwise it will be ignored.
          */
-        @NonNull
-        public Builder setContentAndSecondaryLabelSpacing(@NonNull DpProp height) {
+        public @NonNull Builder setContentAndSecondaryLabelSpacing(@NonNull DpProp height) {
             this.mVerticalSpacerHeight = height;
             return this;
         }
@@ -320,14 +320,14 @@ public class EdgeContentLayout implements LayoutElement {
          * false}, meaning that the edge content will be placed above all other content.
          *
          * <p>Note that, if {@link #setResponsiveContentInsetEnabled} is set to {@code true}, edge
-         * content will always go behind all other content and this method call will be ignored.
+         * content will always go behind all other content and this method call will throw as those
+         * shouldn't be mixed.
          *
-         * @throws IllegalStateException if this and {@link #setResponsiveContentInsetEnabled}
-         * are used together.
+         * @throws IllegalStateException if this and {@link #setResponsiveContentInsetEnabled} are
+         *     used together.
          */
-        @NonNull
-        public Builder setEdgeContentBehindAllOtherContent(boolean isBehind) {
-            if (mIsResponsiveInsetEnabled) {
+        public @NonNull Builder setEdgeContentBehindAllOtherContent(boolean isBehind) {
+            if (mIsResponsiveInsetEnabled && !isBehind) {
                 // We don't allow mixing this method with responsiveness.
                 throw new IllegalStateException(
                         "Setters setResponsiveContentInsetEnabled and "
@@ -341,11 +341,13 @@ public class EdgeContentLayout implements LayoutElement {
         }
 
         /** Constructs and returns {@link EdgeContentLayout} with the provided content and look. */
-        @NonNull
         @Override
-        public EdgeContentLayout build() {
-            if (mIsResponsiveInsetEnabled && mIsEdgeContentBehind) {
-                // We don't allow mixing this method with responsiveness.
+        public @NonNull EdgeContentLayout build() {
+            if (mIsResponsiveInsetEnabled
+                    && mIsEdgeContentBehind != null
+                    && !mIsEdgeContentBehind) {
+                // We don't allow mixing requesting for edge content to be above with
+                // responsiveness.
                 throw new IllegalStateException(
                         "Setters setResponsiveContentInsetEnabled and "
                                 + "setEdgeContentBehindAllOtherContent can't be used together. "
@@ -356,8 +358,7 @@ public class EdgeContentLayout implements LayoutElement {
             return mIsResponsiveInsetEnabled ? responsiveLayoutBuild() : legacyLayoutBuild();
         }
 
-        @NonNull
-        private EdgeContentLayout responsiveLayoutBuild() {
+        private @NonNull EdgeContentLayout responsiveLayoutBuild() {
             // Calculate what is the inset box max size, i.e., the size that all content can occupy
             // without the edge content.
             // Use provided thickness if set. Otherwise, see if we can get it from
@@ -369,8 +370,6 @@ public class EdgeContentLayout implements LayoutElement {
             DpProp contentWidth = dp(
                     mDeviceParameters.getScreenHeightDp() - edgeContentSize);
 
-            // TODO(b/321681652): Confirm with the UX if we can put 6dp as outer margin so it
-            //  matches CPI.
             float outerMargin =
                     mEdgeContent instanceof CircularProgressIndicator
                             && ((CircularProgressIndicator) mEdgeContent).isOuterMarginApplied()
@@ -486,8 +485,10 @@ public class EdgeContentLayout implements LayoutElement {
             return 2 * (EDGE_CONTENT_LAYOUT_RESPONSIVE_OUTER_MARGIN_DP + edgeContentThickness);
         }
 
-        @NonNull
-        private EdgeContentLayout legacyLayoutBuild() {
+        private @NonNull EdgeContentLayout legacyLayoutBuild() {
+            if (mIsEdgeContentBehind == null) {
+                mIsEdgeContentBehind = false;
+            }
             float thicknessDp =
                     mEdgeContent instanceof CircularProgressIndicator
                             ? ((CircularProgressIndicator) mEdgeContent).getStrokeWidth().getValue()
@@ -500,8 +501,8 @@ public class EdgeContentLayout implements LayoutElement {
             float contentHeightDp = mDeviceParameters.getScreenHeightDp() - indicatorWidth;
             float contentWidthDp = mDeviceParameters.getScreenWidthDp() - indicatorWidth;
 
-            DpProp contentHeight = dp(Math.min(contentHeightDp, contentWidthDp));
-            DpProp contentWidth = dp(Math.min(contentHeightDp, contentWidthDp));
+            DpProp contentHeight = dp(min(contentHeightDp, contentWidthDp));
+            DpProp contentWidth = dp(min(contentHeightDp, contentWidthDp));
 
             Modifiers modifiers =
                     new Modifiers.Builder()
@@ -594,14 +595,12 @@ public class EdgeContentLayout implements LayoutElement {
     }
 
     /** Returns metadata tag set to this EdgeContentLayout. */
-    @NonNull
-    byte[] getMetadataTag() {
+    byte @NonNull [] getMetadataTag() {
         return getMetadataTagBytes(checkNotNull(checkNotNull(mImpl.getModifiers()).getMetadata()));
     }
 
     /** Returns the inner content from this layout. */
-    @Nullable
-    public LayoutElement getContent() {
+    public @Nullable LayoutElement getContent() {
         if (!areElementsPresent(CONTENT_PRESENT)) {
             return null;
         }
@@ -611,7 +610,8 @@ public class EdgeContentLayout implements LayoutElement {
             // By tag we know that content exists. It will be at position 0 if there is no primary
             // label, or at position 2 (primary label, spacer - content) otherwise.
             int contentPosition = areElementsPresent(PRIMARY_LABEL_PRESENT) ? 2 : 0;
-            return ((Box) getInnerContent(contentPosition)).getContents().get(0);
+            Box box = (Box) getInnerContent(contentPosition);
+            return box.getContents().get(0);
         }
     }
 
@@ -624,8 +624,7 @@ public class EdgeContentLayout implements LayoutElement {
     }
 
     /** Get the primary label content from this layout. */
-    @Nullable
-    public LayoutElement getPrimaryLabelTextContent() {
+    public @Nullable LayoutElement getPrimaryLabelTextContent() {
         if (!areElementsPresent(PRIMARY_LABEL_PRESENT)) {
             return null;
         }
@@ -637,8 +636,7 @@ public class EdgeContentLayout implements LayoutElement {
     }
 
     /** Get the secondary label content from this layout. */
-    @Nullable
-    public LayoutElement getSecondaryLabelTextContent() {
+    public @Nullable LayoutElement getSecondaryLabelTextContent() {
         if (!areElementsPresent(SECONDARY_LABEL_PRESENT)) {
             return null;
         }
@@ -657,7 +655,7 @@ public class EdgeContentLayout implements LayoutElement {
     @Dimension(unit = Dimension.DP)
     public float getContentAndSecondaryLabelSpacing() {
         if (!isResponsiveContentInsetEnabled()) {
-            return EDGE_CONTENT_LAYOUT_CONTENT_AND_SECONDARY_LABEL_SPACING_DP.getValue();
+            return DEFAULT_VERTICAL_SPACER_HEIGHT.getValue();
         }
 
         List<LayoutElement> innerColumnContents = getInnerColumnContentsForResponsive();
@@ -672,12 +670,11 @@ public class EdgeContentLayout implements LayoutElement {
                 }
             }
         }
-        return EDGE_CONTENT_LAYOUT_CONTENT_AND_SECONDARY_LABEL_SPACING_DP.getValue();
+        return DEFAULT_VERTICAL_SPACER_HEIGHT.getValue();
     }
 
     /** Returns the edge content from this layout. */
-    @Nullable
-    public LayoutElement getEdgeContent() {
+    public @Nullable LayoutElement getEdgeContent() {
         return areElementsPresent(EDGE_CONTENT_PRESENT)
                 ? mImpl.getContents().get(getEdgeContentPosition()) : null;
     }
@@ -722,18 +719,10 @@ public class EdgeContentLayout implements LayoutElement {
      * and secondary label.
      */
     private List<LayoutElement> getInnerColumnContentsForResponsive() {
-        return ((Column)
-                ((Box)
-                        getAllContent()
-                                .getContents()
-                                .get(areElementsPresent(PRIMARY_LABEL_PRESENT)
-                                        // There's a primary label and then spacer after it
-                                        // before other content in this Column.
-                                        ? 2
-                                        : 0))
-                        .getContents()
-                        .get(0))
-                .getContents();
+        List<LayoutElement> allContent = getAllContent().getContents();
+        Box box = (Box) allContent.get(allContent.size() - 1);
+        Column column = (Column) box.getContents().get(0);
+        return column.getContents();
     }
 
     /**
@@ -741,8 +730,7 @@ public class EdgeContentLayout implements LayoutElement {
      * container's content with {@code container.getContents().get(index)}) if that element can be
      * converted to EdgeContentLayout. Otherwise, it will return null.
      */
-    @Nullable
-    public static EdgeContentLayout fromLayoutElement(@NonNull LayoutElement element) {
+    public static @Nullable EdgeContentLayout fromLayoutElement(@NonNull LayoutElement element) {
         if (element instanceof EdgeContentLayout) {
             return (EdgeContentLayout) element;
         }
@@ -757,17 +745,15 @@ public class EdgeContentLayout implements LayoutElement {
         return new EdgeContentLayout(boxElement);
     }
 
-    @NonNull
     @Override
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public LayoutElementProto.LayoutElement toLayoutElementProto() {
+    public LayoutElementProto.@NonNull LayoutElement toLayoutElementProto() {
         return mImpl.toLayoutElementProto();
     }
 
-    @Nullable
     @Override
     @RestrictTo(Scope.LIBRARY_GROUP)
-    public Fingerprint getFingerprint() {
+    public @Nullable Fingerprint getFingerprint() {
         return mImpl.getFingerprint();
     }
 }

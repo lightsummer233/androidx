@@ -16,24 +16,53 @@
 
 package androidx.compose.foundation.text
 
+import android.content.res.Resources
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState
 import androidx.compose.foundation.text.selection.SelectionManager
 import androidx.compose.foundation.text.selection.TextFieldSelectionManager
 import androidx.compose.runtime.Composable
 
-// TODO (b/269341173) remove inline once these composables are non-trivial
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal actual inline fun ContextMenuArea(
+internal actual fun ContextMenuArea(
     manager: TextFieldSelectionManager,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
-    content()
+    CommonContextMenuArea(manager, content)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal actual inline fun ContextMenuArea(
-    manager: SelectionManager,
-    content: @Composable () -> Unit
+internal actual fun ContextMenuArea(
+    selectionState: TextFieldSelectionState,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
 ) {
-    content()
+    CommonContextMenuArea(selectionState, enabled, content)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal actual fun ContextMenuArea(manager: SelectionManager, content: @Composable () -> Unit) {
+    CommonContextMenuArea(manager, content)
+}
+
+internal fun TextContextMenuBuilderScope.textItem(
+    resources: Resources,
+    item: TextContextMenuItems,
+    enabled: Boolean,
+    onClick: TextContextMenuSession.() -> Unit,
+) {
+    if (enabled) {
+        item(
+            key = item.key,
+            label = resources.getString(item.stringId.value),
+            leadingIcon = item.drawableId.value,
+            onClick = onClick,
+        )
+    }
 }

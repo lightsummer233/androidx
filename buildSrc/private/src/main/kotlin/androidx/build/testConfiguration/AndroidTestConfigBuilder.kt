@@ -17,12 +17,11 @@
 package androidx.build.testConfiguration
 
 import com.google.gson.GsonBuilder
+import groovy.xml.XmlUtil
 
 class ConfigBuilder {
     lateinit var configName: String
-    var appApkName: String? = null
-    var appApkSha256: String? = null
-    val appSplits = mutableListOf<String>()
+    var appApksModel: AppApksModel? = null
     lateinit var applicationId: String
     var isMicrobenchmark: Boolean = false
     var isMacrobenchmark: Boolean = false
@@ -33,16 +32,11 @@ class ConfigBuilder {
     lateinit var testApkSha256: String
     lateinit var testRunner: String
     val additionalApkKeys = mutableListOf<String>()
-    val initialSetupApks = mutableListOf<String>()
     val instrumentationArgsMap = mutableMapOf<String, String>()
 
     fun configName(configName: String) = apply { this.configName = configName }
 
-    fun appApkName(appApkName: String) = apply { this.appApkName = appApkName }
-
-    fun appApkSha256(appApkSha256: String) = apply { this.appApkSha256 = appApkSha256 }
-
-    fun appSplits(appSplits: List<String>) = apply { this.appSplits.addAll(appSplits) }
+    fun appApksModel(appApksModel: AppApksModel) = apply { this.appApksModel = appApksModel }
 
     fun applicationId(applicationId: String) = apply { this.applicationId = applicationId }
 
@@ -62,8 +56,6 @@ class ConfigBuilder {
 
     fun additionalApkKeys(keys: List<String>) = apply { additionalApkKeys.addAll(keys) }
 
-    fun initialSetupApks(apks: List<String>) = apply { initialSetupApks.addAll(apks) }
-
     fun testApkName(testApkName: String) = apply { this.testApkName = testApkName }
 
     fun testApkSha256(testApkSha256: String) = apply { this.testApkSha256 = testApkSha256 }
@@ -73,9 +65,9 @@ class ConfigBuilder {
     fun buildJson(): String {
         val gson = GsonBuilder().setPrettyPrinting().create()
         val instrumentationArgsList = mutableListOf<InstrumentationArg>()
-        instrumentationArgsMap.forEach { (key, value) ->
-            instrumentationArgsList.add(InstrumentationArg(key, value))
-        }
+        instrumentationArgsMap
+            .filter { it.key !in INST_ARG_BLOCKLIST }
+            .forEach { (key, value) -> instrumentationArgsList.add(InstrumentationArg(key, value)) }
         instrumentationArgsList.addAll(
             if (isMicrobenchmark && !isPostsubmit) {
                 listOf(
@@ -86,6 +78,7 @@ class ConfigBuilder {
                 listOf(InstrumentationArg("notAnnotation", "androidx.test.filters.FlakyTest"))
             }
         )
+        val appApk = singleAppApk()
         val values =
             mapOf(
                 "name" to configName,
@@ -93,10 +86,10 @@ class ConfigBuilder {
                 "testSuiteTags" to tags,
                 "testApk" to testApkName,
                 "testApkSha256" to testApkSha256,
-                "appApk" to appApkName,
-                "appApkSha256" to appApkSha256,
+                "appApk" to appApk?.name,
+                "appApkSha256" to appApk?.sha256,
                 "instrumentationArgs" to instrumentationArgsList,
-                "additionalApkKeys" to additionalApkKeys
+                "additionalApkKeys" to additionalApkKeys,
             )
         return gson.toJson(values)
     }
@@ -110,34 +103,49 @@ class ConfigBuilder {
         sb.append(MODULE_METADATA_TAG_OPTION.replace("APPLICATION_ID", applicationId))
             .append(WIFI_DISABLE_OPTION)
             .append(FLAKY_TEST_OPTION)
-        if (isMicrobenchmark) {
-            if (isPostsubmit) {
-                sb.append(MICROBENCHMARK_POSTSUBMIT_OPTIONS)
-            } else {
-                sb.append(MICROBENCHMARK_PRESUBMIT_OPTION)
+        if (!isPostsubmit && (isMicrobenchmark || isMacrobenchmark)) {
+            sb.append(BENCHMARK_PRESUBMIT_INST_ARGS)
+        }
+        val instrumentationArgsList = mutableListOf<InstrumentationArg>()
+        instrumentationArgsMap
+            .filter { it.key !in INST_ARG_BLOCKLIST }
+            .forEach { (key, value) -> instrumentationArgsList.add(InstrumentationArg(key, value)) }
+        if (isMicrobenchmark || isMacrobenchmark) {
+            instrumentationArgsList.add(
+                InstrumentationArg("androidx.benchmark.output.payload.testApkSha256", testApkSha256)
+            )
+            if (isMacrobenchmark) {
+                instrumentationArgsList.addAll(
+                    listOf(
+                        InstrumentationArg(
+                            "androidx.benchmark.output.payload.appApkSha256",
+                            checkNotNull(appApksModel?.sha256()) {
+                                "app apk sha should be provided for macrobenchmarks."
+                            },
+                        ),
+                        // suppress BaselineProfileRule in CI to save time
+                        InstrumentationArg("androidx.benchmark.enabledRules", "Macrobenchmark"),
+                    )
+                )
             }
         }
-        instrumentationArgsMap.forEach { (key, value) ->
-            sb.append("""
-                <option name="instrumentation-arg" key="$key" value="$value" />
+        instrumentationArgsList.forEach { (key, value) ->
+            sb.append(
+                """
+                    <option name="instrumentation-arg" key="${XmlUtil.escapeXml(key)}" value="${XmlUtil.escapeXml(value)}" />
 
-                """.trimIndent())
+                    """
+                    .trimIndent()
+            )
         }
-        if (isMacrobenchmark) {
-            sb.append(MACROBENCHMARK_POSTSUBMIT_OPTIONS)
-        }
-        sb.append(SETUP_INCLUDE)
-            .append(TARGET_PREPARER_OPEN.replace("CLEANUP_APKS", "true"))
-        initialSetupApks.forEach { apk ->
-            sb.append(APK_INSTALL_OPTION.replace("APK_NAME", apk))
-        }
+        sb.append(SETUP_INCLUDE).append(TARGET_PREPARER_OPEN.replace("CLEANUP_APKS", "true"))
         sb.append(APK_INSTALL_OPTION.replace("APK_NAME", testApkName))
-        if (!appApkName.isNullOrEmpty()) {
-            if (appSplits.isEmpty()) {
-                sb.append(APK_INSTALL_OPTION.replace("APK_NAME", appApkName!!))
-            } else {
-                val apkList = appApkName + "," + appSplits.joinToString(",")
+        appApksModel?.apkGroups?.forEach { group ->
+            if (group.isUsingApkSplits()) {
+                val apkList = group.apks.joinToString(",", transform = ApkFile::name)
                 sb.append(APK_WITH_SPLITS_INSTALL_OPTION.replace("APK_LIST", apkList))
+            } else {
+                sb.append(APK_INSTALL_OPTION.replace("APK_NAME", group.apks.single().name))
             }
         }
         sb.append(TARGET_PREPARER_CLOSE)
@@ -148,62 +156,28 @@ class ConfigBuilder {
         sb.append(TEST_BLOCK_OPEN)
             .append(RUNNER_OPTION.replace("TEST_RUNNER", testRunner))
             .append(PACKAGE_OPTION.replace("APPLICATION_ID", applicationId))
+            .apply {
+                if (isPostsubmit) {
+                    // These listeners should be unified eventually (b/331974955)
+                    if (isMicrobenchmark) {
+                        sb.append(MICROBENCHMARK_POSTSUBMIT_LISTENERS)
+                    } else if (isMacrobenchmark) {
+                        sb.append(MACROBENCHMARK_POSTSUBMIT_LISTENERS)
+                    }
+                }
+            }
             .append(TEST_BLOCK_CLOSE)
         sb.append(CONFIGURATION_CLOSE)
         return sb.toString()
     }
-}
 
-private fun mediaInstrumentationArgsForJson(
-    isClientPrevious: Boolean,
-    isServicePrevious: Boolean
-): List<InstrumentationArg> {
-    return listOf(
-        if (isClientPrevious) {
-            InstrumentationArg(key = "client_version", value = "previous")
-        } else {
-            InstrumentationArg(key = "client_version", value = "tot")
-        },
-        if (isServicePrevious) {
-            InstrumentationArg(key = "service_version", value = "previous")
-        } else {
-            InstrumentationArg(key = "service_version", value = "tot")
+    private fun singleAppApk(): ApkFile? {
+        val apkGroups = appApksModel?.apkGroups
+        if (apkGroups.isNullOrEmpty()) {
+            return null
         }
-    )
-}
-
-fun buildMediaJson(
-    configName: String,
-    forClient: Boolean,
-    clientApkName: String,
-    clientApkSha256: String,
-    isClientPrevious: Boolean,
-    isServicePrevious: Boolean,
-    minSdk: String,
-    serviceApkName: String,
-    serviceApkSha256: String,
-    tags: List<String>,
-): String {
-    val gson = GsonBuilder().setPrettyPrinting().create()
-    val instrumentationArgs =
-        listOf(InstrumentationArg("notAnnotation", "androidx.test.filters.FlakyTest")) +
-            mediaInstrumentationArgsForJson(
-                isClientPrevious = isClientPrevious,
-                isServicePrevious = isServicePrevious
-            )
-    val values =
-        mapOf(
-            "name" to configName,
-            "minSdkVersion" to minSdk,
-            "testSuiteTags" to tags,
-            "testApk" to if (forClient) clientApkName else serviceApkName,
-            "testApkSha256" to if (forClient) clientApkSha256 else serviceApkSha256,
-            "appApk" to if (forClient) serviceApkName else clientApkName,
-            "appApkSha256" to if (forClient) serviceApkSha256 else clientApkSha256,
-            "instrumentationArgs" to instrumentationArgs,
-            "additionalApkKeys" to listOf<String>()
-        )
-    return gson.toJson(values)
+        return apkGroups.single().apks.single()
+    }
 }
 
 private data class InstrumentationArg(val key: String, val value: String)
@@ -358,25 +332,30 @@ private val PACKAGE_OPTION =
 """
         .trimIndent()
 
-private val MICROBENCHMARK_PRESUBMIT_OPTION =
+private val BENCHMARK_PRESUBMIT_INST_ARGS =
     """
     <option name="instrumentation-arg" key="androidx.benchmark.dryRunMode.enable" value="true" />
 
 """
         .trimIndent()
 
-private val MICROBENCHMARK_POSTSUBMIT_OPTIONS =
+/** These args may never be passed in CI, even if they are set per module */
+private val INST_ARG_BLOCKLIST = listOf("androidx.benchmark.profiling.skipWhenDurationRisksAnr")
+
+private val MICROBENCHMARK_POSTSUBMIT_LISTENERS =
     """
-    <option name="instrumentation-arg" key="listener" value="androidx.benchmark.junit4.InstrumentationResultsRunListener" />
-    <option name="instrumentation-arg" key="listener" value="androidx.benchmark.junit4.SideEffectRunListener" />
+    <option name="device-listeners" value="androidx.benchmark.junit4.InstrumentationResultsRunListener" />
+    <option name="device-listeners" value="androidx.benchmark.junit4.SideEffectRunListener" />
 
 """
         .trimIndent()
 
-private val MACROBENCHMARK_POSTSUBMIT_OPTIONS =
+// NOTE: listeners are duplicated in macro package due to no common module w/ junit dependency
+// See b/331974955
+private val MACROBENCHMARK_POSTSUBMIT_LISTENERS =
     """
-    <option name="instrumentation-arg" key="listener" value="androidx.benchmark.junit4.InstrumentationResultsRunListener" />
-    <option name="instrumentation-arg" key="listener" value="androidx.benchmark.macro.junit4.SideEffectRunListener" />
+    <option name="device-listeners" value="androidx.benchmark.macro.junit4.InstrumentationResultsRunListener" />
+    <option name="device-listeners" value="androidx.benchmark.macro.junit4.SideEffectRunListener" />
 
 """
         .trimIndent()

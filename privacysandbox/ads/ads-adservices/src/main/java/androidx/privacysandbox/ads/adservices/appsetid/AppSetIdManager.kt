@@ -20,11 +20,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.LimitExceededException
 import androidx.privacysandbox.ads.adservices.internal.AdServicesInfo
+import androidx.privacysandbox.ads.adservices.internal.BackCompatManager
 
 /**
  * AppSetIdManager provides APIs for app and ad-SDKs to access appSetId for non-monetizing purpose.
  */
-abstract class AppSetIdManager internal constructor() {
+public abstract class AppSetIdManager internal constructor() {
     /**
      * Retrieve the AppSetId.
      *
@@ -32,23 +33,25 @@ abstract class AppSetIdManager internal constructor() {
      * @throws [IllegalStateException] if this API is not available.
      * @throws [LimitExceededException] if rate limit was reached.
      */
-    abstract suspend fun getAppSetId(): AppSetId
+    public abstract suspend fun getAppSetId(): AppSetId
 
-    companion object {
+    public companion object {
 
         /**
-         *  Creates [AppSetIdManager].
+         * Creates [AppSetIdManager].
          *
-         *  @return AppSetIdManager object. If the device is running an incompatible
-         *  build, the value returned is null.
+         * @return AppSetIdManager object. If the device is running an incompatible build, the value
+         *   returned is null.
          */
         @JvmStatic
-        @SuppressLint("NewApi", "ClassVerificationFailure")
-        fun obtain(context: Context): AppSetIdManager? {
+        @SuppressLint("NewApi")
+        public fun obtain(context: Context): AppSetIdManager? {
             return if (AdServicesInfo.adServicesVersion() >= 4) {
                 AppSetIdManagerApi33Ext4Impl(context)
-            } else if (AdServicesInfo.extServicesVersion() >= 9) {
-                AppSetIdManagerApi31Ext9Impl(context)
+            } else if (AdServicesInfo.extServicesVersionS() >= 9) {
+                BackCompatManager.getManager(context, "AppSetIdManager") {
+                    AppSetIdManagerApi31Ext9Impl(context)
+                }
             } else {
                 null
             }

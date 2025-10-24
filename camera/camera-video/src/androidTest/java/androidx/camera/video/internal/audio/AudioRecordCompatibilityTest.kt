@@ -25,7 +25,8 @@ import android.media.MediaRecorder
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.camera.core.Logger
-import androidx.camera.testing.impl.LabTestRule
+import androidx.camera.testing.impl.AndroidUtil.isEmulator
+import androidx.camera.testing.impl.RequiresDevice
 import androidx.camera.video.internal.audio.AudioUtils.computeInterpolatedTimeNs
 import androidx.camera.video.internal.audio.AudioUtils.getBytesPerFrame
 import androidx.camera.video.internal.audio.AudioUtils.sizeToFrameCount
@@ -50,7 +51,6 @@ import org.junit.runner.RunWith
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
-@SdkSuppress(minSdkVersion = 21)
 class AudioRecordCompatibilityTest {
 
     companion object {
@@ -75,12 +75,8 @@ class AudioRecordCompatibilityTest {
     }
 
     @get:Rule
-    val labTest: LabTestRule = LabTestRule()
-
-    @get:Rule
-    var audioPermissionRule: GrantPermissionRule = GrantPermissionRule.grant(
-        Manifest.permission.RECORD_AUDIO
-    )
+    var audioPermissionRule: GrantPermissionRule =
+        GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
 
     private val sampleRate = DEFAULT_SAMPLE_RATE
     private val bufferSizeInBytes = DEFAULT_BUFFER_SIZE_IN_BYTE
@@ -92,6 +88,11 @@ class AudioRecordCompatibilityTest {
 
     @Before
     fun setUp() {
+        // Skip for b/264902324
+        assumeFalse(
+            "Emulator API 30 crashes running this test.",
+            Build.VERSION.SDK_INT == 30 && isEmulator(),
+        )
         audioRecord = createAudioRecordFromGlobalVariables()
         assumeNotNull(audioRecord)
     }
@@ -103,7 +104,7 @@ class AudioRecordCompatibilityTest {
     }
 
     // See b/301067226 for more information.
-    @LabTestRule.LabTestOnly
+    @RequiresDevice
     @SdkSuppress(minSdkVersion = 24)
     @Test
     fun read_withNoNegativeFramePositionIssue_whenRecordingMultipleTimes() {
@@ -130,7 +131,7 @@ class AudioRecordCompatibilityTest {
     }
 
     // See b/301067226 for more information.
-    @LabTestRule.LabTestOnly
+    @RequiresDevice
     @SdkSuppress(minSdkVersion = 24)
     @Test
     fun read_withNoNegativeFramePositionIssue_whenRecordingAfterRecreatingMultipleTimes() {
@@ -158,7 +159,7 @@ class AudioRecordCompatibilityTest {
     }
 
     // See b/301067226 for more information.
-    @LabTestRule.LabTestOnly
+    @RequiresDevice
     @SdkSuppress(minSdkVersion = 24)
     @Test
     fun read_withTimestampDiffToSystemInLimit_whenRecordingMultipleTimes() {
@@ -227,7 +228,7 @@ class AudioRecordCompatibilityTest {
         return createAudioRecord(
             sampleRate = sampleRate,
             audioFormat = audioFormat,
-            bufferSizeInByte = bufferSizeInBytes
+            bufferSizeInByte = bufferSizeInBytes,
         )
     }
 
@@ -236,20 +237,14 @@ class AudioRecordCompatibilityTest {
         sampleRate: Int = DEFAULT_SAMPLE_RATE,
         channelConfig: Int = DEFAULT_CHANNEL_CONFIG,
         audioFormat: Int = DEFAULT_AUDIO_FORMAT,
-        bufferSizeInByte: Int = DEFAULT_BUFFER_SIZE_IN_BYTE
+        bufferSizeInByte: Int = DEFAULT_BUFFER_SIZE_IN_BYTE,
     ): AudioRecord? {
         if (bufferSizeInByte <= 0) {
             return null
         }
 
         return try {
-            AudioRecord(
-                audioSource,
-                sampleRate,
-                channelConfig,
-                audioFormat,
-                bufferSizeInByte,
-            )
+            AudioRecord(audioSource, sampleRate, channelConfig, audioFormat, bufferSizeInByte)
         } catch (e: IllegalArgumentException) {
             null
         }

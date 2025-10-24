@@ -16,63 +16,66 @@
 
 package androidx.compose.material3.carousel
 
-import androidx.collection.IntIntMap
-import androidx.collection.emptyIntIntMap
-import androidx.collection.mutableIntIntMapOf
-import androidx.compose.animation.core.calculateTargetValue
-import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.foundation.gestures.TargetedFlingBehavior
-import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
 import androidx.compose.foundation.gestures.snapping.SnapPosition
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Maps each item's position to the first focal keyline in a specific keyline state.
+ * Calculates the offset from the beginning of the carousel container needed to snap to the item at
+ * [itemIndex].
  *
- * The assigned keyline state guarantees the item will be at a focal position (ie. fully unmasked).
- * Keyline states are assigned in order of start state to end state for each item in order, with
- * the default keyline state assigned for extra items in the middle.
+ * This method takes into account the correct keyline list needed to allow the item to be fully
+ * visible and located at a focal position.
  */
-internal fun calculateSnapPositions(strategy: Strategy?, itemCount: Int): IntIntMap {
-    if (strategy == null || !strategy.isValid()) {
-        return emptyIntIntMap()
-    }
-    val map = mutableIntIntMapOf()
-    val defaultKeylines = strategy.defaultKeylines
-    val startKeylineSteps = strategy.startKeylineSteps
-    val endKeylineSteps = strategy.endKeylineSteps
-    val numOfFocalKeylines = defaultKeylines.lastFocalIndex - defaultKeylines.firstFocalIndex
-    val startStepsSize = startKeylineSteps.size + numOfFocalKeylines
-    val endStepsSize = endKeylineSteps.size + numOfFocalKeylines
+internal fun getSnapPositionOffset(strategy: Strategy, itemIndex: Int, itemCount: Int): Int {
+    if (!strategy.isValid) return 0
 
-    for (itemIndex in 0 until itemCount) {
-        map[itemIndex] = (defaultKeylines.firstFocal.offset -
-            defaultKeylines.firstFocal.size / 2F).roundToInt()
-        if (itemIndex < startStepsSize) {
-            var startIndex = max(0, startStepsSize - 1 - itemIndex)
-            startIndex = min(startKeylineSteps.size - 1, startIndex)
-            val startKeylines = startKeylineSteps[startIndex]
-            map[itemIndex] = (startKeylines.firstFocal.offset -
-                startKeylines.firstFocal.size / 2f).roundToInt()
-        }
-        if (itemCount > numOfFocalKeylines + 1 && itemIndex >= itemCount - endStepsSize) {
-            var endIndex = max(0, itemIndex - itemCount + endStepsSize)
-            endIndex = min(endKeylineSteps.size - 1, endIndex)
-            val endKeylines = endKeylineSteps[endIndex]
-            map[itemIndex] = (endKeylines.firstFocal.offset -
-                endKeylines.firstFocal.size / 2f).roundToInt()
-        }
+    // Default to snapping the first focal keyline to its resting position. This will cover
+    // snapping any item index that does not need shifting to bring it into the focal range.
+    // Meaning any index that is greater than startStepsSize and less than itemCount - endStepsSize.
+    var offset =
+        (strategy.defaultKeylines.firstFocal.unadjustedOffset - strategy.itemMainAxisSize / 2F)
+            .roundToInt()
+
+    if (itemIndex <= strategy.startKeylineSteps.lastIndex) {
+        // Items at the start of the list will always align with their corresponding step index
+        // when in focus.
+        // Since keyline steps are in reverse order (default step to fist start/end step), get the
+        // step from last to first.
+        val stepIndex =
+            (strategy.startKeylineSteps.lastIndex - itemIndex).coerceIn(
+                0,
+                strategy.startKeylineSteps.lastIndex,
+            )
+        val startKeylines = strategy.startKeylineSteps[stepIndex]
+        offset =
+            (startKeylines.firstFocal.unadjustedOffset - strategy.itemMainAxisSize / 2f)
+                .roundToInt()
     }
-    return map
+
+    val lastItemIndex = itemCount - 1
+    if (
+        itemIndex >= lastItemIndex - strategy.endKeylineSteps.lastIndex &&
+            // If all items fall on focal keylines, skip the end steps
+            itemCount > strategy.defaultKeylines.focalCount
+    ) {
+        // The item index's distance from the end of itemCount will align with its corresponding
+        // end step.
+        // Since keylines steps are in reverse order (default step to final end step), get the step
+        // from last to first
+        val stepIndex =
+            (strategy.endKeylineSteps.lastIndex - (lastItemIndex - itemIndex)).coerceIn(
+                0,
+                strategy.endKeylineSteps.lastIndex,
+            )
+        val endKeylines = strategy.endKeylineSteps[stepIndex]
+        offset =
+            (endKeylines.firstFocal.unadjustedOffset - strategy.itemMainAxisSize / 2f).roundToInt()
+    }
+
+    return offset
 }
 
-internal fun KeylineSnapPosition(snapPositions: IntIntMap): SnapPosition =
+internal fun KeylineSnapPosition(pageSize: CarouselPageSize): SnapPosition =
     object : SnapPosition {
         override fun position(
             layoutSize: Int,
@@ -80,25 +83,8 @@ internal fun KeylineSnapPosition(snapPositions: IntIntMap): SnapPosition =
             beforeContentPadding: Int,
             afterContentPadding: Int,
             itemIndex: Int,
-            itemCount: Int
+            itemCount: Int,
         ): Int {
-            return if (snapPositions.size > 0) snapPositions[itemIndex] else 0
+            return getSnapPositionOffset(pageSize.strategy, itemIndex, itemCount)
         }
     }
-
-@ExperimentalMaterial3Api
-@Composable
-internal fun rememberDecaySnapFlingBehavior(): TargetedFlingBehavior {
-    val splineDecay = rememberSplineBasedDecay<Float>()
-    val decayLayoutInfoProvider = remember {
-        object : SnapLayoutInfoProvider {
-            override fun calculateApproachOffset(initialVelocity: Float): Float {
-                return splineDecay.calculateTargetValue(0f, initialVelocity)
-            }
-
-            override fun calculateSnappingOffset(currentVelocity: Float): Float = 0f
-        }
-    }
-
-    return rememberSnapFlingBehavior(snapLayoutInfoProvider = decayLayoutInfoProvider)
-}

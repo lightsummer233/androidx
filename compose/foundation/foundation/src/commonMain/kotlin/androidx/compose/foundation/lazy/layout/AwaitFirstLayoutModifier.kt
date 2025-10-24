@@ -18,30 +18,25 @@ package androidx.compose.foundation.lazy.layout
 
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.OnGloballyPositionedModifier
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Internal modifier which allows to delay some interactions (e.g. scroll) until layout is ready.
  */
 internal class AwaitFirstLayoutModifier : OnGloballyPositionedModifier {
     private var wasPositioned = false
-    private var continuation: Continuation<Unit>? = null
+    private val lock = CompletableDeferred<Unit>()
 
     suspend fun waitForFirstLayout() {
         if (!wasPositioned) {
-            val oldContinuation = continuation
-            suspendCoroutine { continuation = it }
-            oldContinuation?.resume(Unit)
+            lock.await()
         }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         if (!wasPositioned) {
             wasPositioned = true
-            continuation?.resume(Unit)
-            continuation = null
+            lock.complete(Unit)
         }
     }
 }

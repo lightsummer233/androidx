@@ -18,7 +18,6 @@ package androidx.camera.effects.internal
 
 import android.graphics.SurfaceTexture
 import android.opengl.Matrix
-import android.os.Build
 import android.view.Surface
 import com.google.common.truth.Truth.assertThat
 import org.junit.After
@@ -26,15 +25,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
-/**
- * Unit tests for [TextureFrameBuffer].
- */
+/** Unit tests for [TextureFrameBuffer]. */
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
-@Config(minSdk = Build.VERSION_CODES.LOLLIPOP)
 class TextureFrameBufferTest {
 
     companion object {
@@ -44,16 +39,15 @@ class TextureFrameBufferTest {
 
     private lateinit var surfaceTexture1: SurfaceTexture
     private lateinit var surface1: Surface
-    private val transform1 = FloatArray(16).apply {
-        Matrix.setIdentityM(this, 0)
-    }
+    private val transform1 = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
 
     private lateinit var surfaceTexture2: SurfaceTexture
     private lateinit var surface2: Surface
-    private val transform2 = FloatArray(16).apply {
-        Matrix.setIdentityM(this, 0)
-        Matrix.rotateM(this, 0, 90f, 0f, 0f, 1f)
-    }
+    private val transform2 =
+        FloatArray(16).apply {
+            Matrix.setIdentityM(this, 0)
+            Matrix.rotateM(this, 0, 90f, 0f, 0f, 1f)
+        }
 
     @Before
     fun setUp() {

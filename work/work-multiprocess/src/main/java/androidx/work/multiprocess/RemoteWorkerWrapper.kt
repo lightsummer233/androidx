@@ -16,52 +16,48 @@
 
 package androidx.work.multiprocess
 
-import android.content.Context
 import androidx.concurrent.futures.SuspendToFutureAdapter.launchFuture
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
-import androidx.work.Logger
 import androidx.work.WorkerExceptionInfo
 import androidx.work.WorkerParameters
 import androidx.work.impl.awaitWithin
 import androidx.work.impl.utils.safeAccept
 import androidx.work.impl.utils.taskexecutor.TaskExecutor
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 
 internal fun executeRemoteWorker(
-    context: Context,
     configuration: Configuration,
     workerClassName: String,
     workerParameters: WorkerParameters,
-    job: Job,
+    worker: ListenableWorker?,
+    throwable: Throwable?,
     taskExecutor: TaskExecutor,
 ): ListenableFuture<ListenableWorker.Result> {
     val dispatcher = taskExecutor.mainThreadExecutor.asCoroutineDispatcher()
     val future =
-        launchFuture<ListenableWorker.Result>(dispatcher + job, launchUndispatched = false) {
-            val worker = try {
-                configuration.workerFactory
-                    .createWorkerWithDefaultFallback(context, workerClassName, workerParameters)
-            } catch (throwable: Throwable) {
+        launchFuture<ListenableWorker.Result>(dispatcher, launchUndispatched = false) {
+            if (worker == null && throwable != null) {
                 configuration.workerInitializationExceptionHandler?.let { handler ->
                     taskExecutor.executeOnTaskThread {
                         handler.safeAccept(
                             WorkerExceptionInfo(workerClassName, workerParameters, throwable),
-                            ListenableWorkerImpl.TAG
+                            ListenableWorkerImpl.TAG,
                         )
                     }
                 }
                 throw throwable
+            } else {
+                require(worker != null) { "Unexpected input for ($workerClassName)" }
+                when (worker) {
+                    is RemoteListenableWorker -> worker.startRemoteWork().awaitWithin(worker)
+                    else ->
+                        worker
+                            .startWork()
+                            .awaitWithin(worker) // Just treat it as a delegated worker
+                }
             }
-            if (worker !is RemoteListenableWorker) {
-                val message = "$workerClassName does not extend " +
-                    RemoteListenableWorker::class.java.name
-                Logger.get().error(ListenableWorkerImpl.TAG, message)
-                throw IllegalStateException(message)
-            }
-            worker.startRemoteWork().awaitWithin(worker)
         }
     return future
 }

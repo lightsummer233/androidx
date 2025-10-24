@@ -21,7 +21,9 @@
  * Please use that script when creating a new project, rather than copying an existing project and
  * modifying its settings.
  */
-import androidx.build.LibraryType
+
+import androidx.build.PlatformIdentifier
+import androidx.build.SoftwareType
 
 plugins {
     id("AndroidXPlugin")
@@ -32,18 +34,24 @@ androidXMultiplatform {
     mac()
     linux()
     ios()
+    watchos()
+    tvos()
+    js()
+    wasmJs()
+    mingwX64()
+
+    defaultPlatform(PlatformIdentifier.JVM)
 
     sourceSets {
         commonMain {
             dependencies {
-                api(libs.kotlinStdlib)
                 implementation(project(":paging:paging-common"))
-                implementation(libs.kotlinTest)
+                implementation("org.jetbrains.kotlin:kotlin-test:2.2.20")
             }
         }
     }
 }
 
 androidx {
-    type = LibraryType.INTERNAL_TEST_LIBRARY
+    type = SoftwareType.INTERNAL_TEST_LIBRARY
 }
