@@ -939,7 +939,6 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
                     taskProvider.configure { task -> task.dependsOn("compileReleaseJavaWithJavac") }
                 }
             }
-            project.addToBuildOnServer(verifyELFRegionAlignmentTaskProvider)
             project.configureVerifyELFRegionAlignment(variant)
         }
         project.buildOnServerDependsOnAssembleRelease()
