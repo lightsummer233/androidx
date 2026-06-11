@@ -76,7 +76,6 @@ public class FastScroller(
      * `renderer`.
      *
      * @param canvas The canvas on which to draw the scroller.
-     * @param scrollX The raw horizontal scroll position in pixels.
      * @param scrollY The raw vertical scroll position in pixels.
      * @param viewWidth The width of the view in pixels.
      * @param viewHeight The height of the view in pixels.
@@ -85,30 +84,36 @@ public class FastScroller(
      */
     public fun drawScroller(
         canvas: Canvas,
-        scrollX: Int,
         scrollY: Int,
         viewWidth: Int,
         viewHeight: Int,
         visiblePages: Range<Int>,
         estimatedFullHeight: Float,
+        paddingRect: Rect,
     ) {
+        val effectiveViewHeight = viewHeight - paddingRect.top - paddingRect.bottom
+        if (
+            !scrollCalculator.canFastScroll(
+                effectiveViewHeight,
+                fastScrollDrawer.thumbHeightPx,
+                estimatedFullHeight,
+            )
+        ) {
+            return
+        }
+
         if (scrollY != lastScrollY) {
             fastScrollY =
                 scrollCalculator.computeThumbPosition(
                     scrollY = scrollY,
-                    viewHeight = viewHeight,
+                    viewHeight = effectiveViewHeight,
                     thumbHeightPx = fastScrollDrawer.thumbHeightPx,
                     estimatedFullHeight = estimatedFullHeight,
                 )
             lastScrollY = scrollY
         }
 
-        fastScrollDrawer.draw(
-            canvas,
-            xOffset = scrollX + viewWidth,
-            yOffset = scrollY + fastScrollY,
-            visiblePages,
-        )
+        fastScrollDrawer.draw(canvas, xOffset = viewWidth, yOffset = fastScrollY, visiblePages)
     }
 
     /**
@@ -127,17 +132,31 @@ public class FastScroller(
         scrollY: Float,
         viewHeight: Int,
         estimatedFullHeight: Float,
+        paddingRect: Rect,
     ): Int {
+        val effectiveViewHeight = viewHeight - paddingRect.top - paddingRect.bottom
+        val effectiveScrollY = scrollY - paddingRect.top
+
+        if (
+            !scrollCalculator.canFastScroll(
+                effectiveViewHeight,
+                fastScrollDrawer.thumbHeightPx,
+                estimatedFullHeight,
+            )
+        ) {
+            return 0
+        }
+
         fastScrollY =
             scrollCalculator.constrainScrollPosition(
-                scrollY,
-                viewHeight,
+                effectiveScrollY,
+                effectiveViewHeight,
                 fastScrollDrawer.thumbHeightPx,
             )
 
         return scrollCalculator.computeViewScroll(
             fastScrollY = fastScrollY,
-            viewHeight = viewHeight,
+            viewHeight = effectiveViewHeight,
             thumbHeightPx = fastScrollDrawer.thumbHeightPx,
             estimatedFullHeight = estimatedFullHeight,
         )

@@ -13,165 +13,176 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.xr.compose.spatial
 
-import androidx.activity.ComponentActivity
-import androidx.annotation.RestrictTo
+import android.view.View
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ComposableOpenTarget
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalWithComputedDefaultOf
-import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCompositionContext
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.UiComposable
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
+import androidx.core.viewtree.getParentOrViewTreeDisjointParent
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.xr.compose.R
 import androidx.xr.compose.platform.LocalComposeXrOwners
-import androidx.xr.compose.platform.LocalCoreEntity
 import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.platform.LocalSpatialConfiguration
+import androidx.xr.compose.platform.SceneManager
+import androidx.xr.compose.platform.SessionSpatialConfiguration
 import androidx.xr.compose.platform.SpatialComposeScene
 import androidx.xr.compose.platform.disposableValueOf
+import androidx.xr.compose.platform.findNearestParentEntity
 import androidx.xr.compose.platform.getValue
+import androidx.xr.compose.subspace.AnchorTarget
+import androidx.xr.compose.subspace.ArDeviceTarget
+import androidx.xr.compose.subspace.FollowBehavior
+import androidx.xr.compose.subspace.FollowTarget
 import androidx.xr.compose.subspace.SpatialBox
 import androidx.xr.compose.subspace.SpatialBoxScope
 import androidx.xr.compose.subspace.SubspaceComposable
+import androidx.xr.compose.subspace.TrackedDimensions
 import androidx.xr.compose.subspace.layout.CoreGroupEntity
 import androidx.xr.compose.subspace.layout.SubspaceLayout
-import androidx.xr.compose.subspace.node.SubspaceNodeApplier
+import androidx.xr.compose.subspace.layout.SubspaceModifier
+import androidx.xr.compose.subspace.layout.offset
+import androidx.xr.compose.subspace.layout.recommendedSizeIfUnbounded
+import androidx.xr.compose.subspace.layout.rotate
 import androidx.xr.compose.unit.IntVolumeSize
 import androidx.xr.compose.unit.Meter
 import androidx.xr.compose.unit.VolumeConstraints
-import androidx.xr.runtime.math.BoundingBox
+import androidx.xr.runtime.Config
+import androidx.xr.runtime.DeviceTrackingMode
+import androidx.xr.runtime.Session
 import androidx.xr.runtime.math.Pose
 import androidx.xr.scenecore.Entity
-import androidx.xr.scenecore.GroupEntity
+import androidx.xr.scenecore.Space
 import androidx.xr.scenecore.scene
-
-private val LocalIsInApplicationSubspace: ProvidableCompositionLocal<Boolean> =
-    compositionLocalWithComputedDefaultOf {
-        LocalCoreEntity.currentValue != null
-    }
 
 internal val LocalSubspaceRootNode: ProvidableCompositionLocal<Entity?> =
     compositionLocalWithComputedDefaultOf {
-        LocalComposeXrOwners.currentValue?.subspaceRootNode
+        LocalComposeXrOwners.currentValue.subspaceRootNode
     }
+
+private object SubspaceConstants {
+    const val FOLLOWING_SUBSPACE_ROOT_CONTAINER_NAME = "FollowingSubspaceRootContainer"
+    const val PLANAR_EMBEDDED_SUBSPACE_ROOT_CONTAINER_NAME = "PlanarEmbeddedSubspaceRootContainer"
+    const val PLANAR_EMBEDDED_SUBSPACE_ROOT_NAME = "PlanarEmbeddedSubspaceRoot"
+}
 
 /**
  * Create a 3D area that the app can render spatial content into.
  *
- * If this is the topmost [Subspace] in the compose hierarchy, its size will be determined by the
- * system's recommended content box. This provides a device-specific volume that represents a
- * comfortable, human-scale viewing area, making it the recommended way to create responsive spatial
- * layouts. See [ApplicationSubspace] for more detailed information and customization options for
- * this top-level behavior.
+ * Subspace creates a Compose for XR Spatial UI hierarchy (3D Scene Graph) in your application's
+ * regular Compose UI tree. In this Subspace, You can use a `@SubspaceComposable` annotated
+ * composable functions to create 3D UI elements.
  *
- * If this is nested within another [Subspace] then it will lay out its content in the X and Y
- * directions according to the layout logic of its parent in 2D space. It will be constrained in the
- * Z direction according to the constraints imposed by its containing [Subspace].
+ * Each call to Subspace creates a new, independent Spatial UI hierarchy. It does **not** inherit
+ * the spatial position, orientation, or scale of any parent Subspace it is nested within. Its
+ * position and scale are solely decided by the system's recommended position and scale. To create
+ * an embedded Subspace within a SpatialPanel, Orbiter, SpatialPopup and etc, use the
+ * [PlanarEmbeddedSubspace] instead.
  *
- * This is a no-op and does not render anything in non-XR environments (i.e. Phone and Tablet).
+ * By default, this Subspace is automatically bounded by the system's recommended content box. The
+ * recommended content box is a fixed 3D volume that uses the device's field of view (FOV) angles,
+ * the system's default launch distance from the user, and the default scale of the system to
+ * calculate a box that is sized to encompass the user's primary field of view.
  *
- * On XR devices that cannot currently render spatial UI, the [Subspace] will still create its scene
+ * This size does not change throughout the lifecycle of the application, and it does not have an
+ * independent concept of pose. When used by Compose for XR to set the constraints of a Subspace,
+ * its effective pose is the root of the Subspace.
+ *
+ * Using this default is the suggested way to create responsive spatial layouts that look great
+ * without hardcoding dimensions. SubspaceModifiers like `SubspaceModifier.fillMaxSize` will expand
+ * to fill this recommended box. This default can be overridden by applying a custom size-based
+ * modifier.
+ *
+ * This composable is a no-op and does not render anything in non-XR environments (i.e., Phone and
+ * Tablet).
+ *
+ * On XR devices that cannot currently render spatial UI, the Subspace will still create its scene
  * and all of its internal state, even though nothing may be rendered. This is to ensure that the
  * state is maintained consistently in the spatial scene and to allow preparation for the support of
  * rendering spatial UI. State should be maintained by the compose runtime and events that cause the
  * compose runtime to lose state (app process killed or configuration change) will also cause the
  * Subspace to lose its state.
  *
+ * @sample androidx.xr.compose.samples.SubspaceSample
+ * @param modifier The [SubspaceModifier] to be applied to the content of this Subspace.
  * @param content The 3D content to render within this Subspace.
  */
 @Composable
 @ComposableOpenTarget(index = -1)
-@Suppress("COMPOSE_APPLIER_CALL_MISMATCH")
-public fun Subspace(content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit) {
-    // If not in XR, do nothing
-    if (!LocalSpatialConfiguration.current.hasXrSpatialFeature) return
-
-    if (currentComposer.applier is SubspaceNodeApplier) {
-        // We are already in a Subspace, so we can just render the content directly
-        SpatialBox(content = content)
-    } else if (LocalIsInApplicationSubspace.current) {
-        NestedSubspace(content)
-    } else {
-        ApplicationSubspace(content = content)
-    }
+@Suppress("COMPOSE_APPLIER_CALL_MISMATCH") // b/481422057
+public fun Subspace(
+    modifier: SubspaceModifier = SubspaceModifier,
+    content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit,
+) {
+    Subspace(
+        modifier = modifier,
+        allowUnboundedSubspace = false,
+        subspaceRootNode = LocalSubspaceRootNode.current,
+        content = content,
+    )
 }
 
 /**
- * Create a 3D area that the app can render spatial content into with optional [VolumeConstraints].
+ * Create a 3D area that the app can render spatial content into.
  *
- * [ApplicationSubspace] should be used to create the topmost [Subspace] in your application's
- * spatial UI hierarchy. This composable will throw an [IllegalStateException] if it is used to
- * create a Subspace that is nested within another [Subspace] or [ApplicationSubspace]. For nested
- * 3D content areas, use the [Subspace] composable. The [ApplicationSubspace] will inherit its
- * position and scale from the system's recommended position and scale.
- *
- * By default, with no `constraints` provided, this Subspace is bounded by a recommended content
- * box. This box represents a comfortable, human-scale area in front of the user, sized to occupy a
- * significant portion of their view on any given device. Using this default is the suggested way to
- * create responsive spatial layouts that look great without hardcoding dimensions.
- *
- * This composable is a no-op and does not render anything in non-XR environments (i.e., Phone and
- * Tablet).
- *
- * On XR devices that cannot currently render spatial UI, the [ApplicationSubspace] will still
- * create its scene and all of its internal state, even though nothing may be rendered. This is to
- * ensure that the state is maintained consistently in the spatial scene and to allow preparation
- * for the support of rendering spatial UI. State should be maintained by the compose runtime and
- * events that cause the compose runtime to lose state (app process killed or configuration change)
- * will also cause the ApplicationSubspace to lose its state.
- *
- * @param constraints The volume constraints to apply to this [ApplicationSubspace]. If `null` (the
- *   default), the Subspace will be sized based on the system's recommended content box. This
- *   default provides a device-specific volume appropriate for comfortable viewing and interaction.
+ * @param modifier The [SubspaceModifier] to be applied to the content of this Subspace.
+ * @param allowUnboundedSubspace If true, the default recommended content box constraints will not
+ *   be applied, allowing the Subspace to be infinite. Unbounded Subspaces are considered unsafe
+ *   because they can lead to poor performance or even a crash as the content expands to the maximum
+ *   volume constraint size. In addition, content placed too far away may not be visible to the
+ *   user. Defaults to false, providing a safe, bounded space within the system's recommended
+ *   content box.
  * @param content The 3D content to render within this Subspace.
  */
+@Deprecated(
+    message =
+        "The allowUnboundedSubspace parameter is deprecated. To achieve unbounded behavior, use the requiredSizeIn modifier instead.",
+    replaceWith = ReplaceWith("Subspace(modifier, content)"),
+)
 @Composable
 @ComposableOpenTarget(index = -1)
-@Suppress("COMPOSE_APPLIER_CALL_MISMATCH")
-public fun ApplicationSubspace(
-    constraints: VolumeConstraints? = null,
+@Suppress("COMPOSE_APPLIER_CALL_MISMATCH") // b/481422057
+public fun Subspace(
+    modifier: SubspaceModifier = SubspaceModifier,
+    allowUnboundedSubspace: Boolean,
     content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit,
 ) {
-    // If not in XR, do nothing
-    if (!LocalSpatialConfiguration.current.hasXrSpatialFeature) return
-
-    if (currentComposer.applier is SubspaceNodeApplier) {
-        // We are already in a Subspace, so we can just render the content directly
-        SpatialBox(content = content)
-    } else if (LocalIsInApplicationSubspace.current) {
-        throw IllegalStateException("ApplicationSubspace cannot be nested within another Subspace.")
-    } else {
-        ApplicationSubspace(
-            constraints = constraints,
-            subspaceRootNode = LocalSubspaceRootNode.current,
-            content = content,
-        )
-    }
+    Subspace(
+        modifier = modifier,
+        allowUnboundedSubspace = allowUnboundedSubspace,
+        subspaceRootNode = LocalSubspaceRootNode.current,
+        content = content,
+    )
 }
 
 /**
  * Create a Subspace that is rooted in the application space.
  *
- * This is used as the top-level [Subspace] within the context of the default task window. Nested
- * Subspaces should use their nearest Panel that contains the [Subspace] to determine the sizing
- * constraints and position of the [Subspace].
+ * This is used as the top-level Subspace within the context of the default task window. Nested
+ * Subspaces should use their nearest Panel that contains the Subspace to determine the sizing
+ * constraints and position of the Subspace.
  *
  * In the near future when HSM is spatialized, the Subspace should consider the app bounds when
  * determining its top-level constraints.
@@ -179,19 +190,31 @@ public fun ApplicationSubspace(
  * TODO(b/419369273) Add test cases for activity to activity transitions and switching applications.
  */
 @Composable
-private fun ApplicationSubspace(
-    constraints: VolumeConstraints?,
+@ComposableOpenTarget(index = -1)
+private fun Subspace(
+    modifier: SubspaceModifier,
+    allowUnboundedSubspace: Boolean,
     subspaceRootNode: Entity? = LocalSubspaceRootNode.current,
     content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit,
 ) {
+    // If not in XR, do nothing
+    if (!LocalSpatialConfiguration.current.hasXrSpatialFeature) return
+
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    val session = checkNotNull(LocalSession.current) { "session must be initialized" }
+    val session = LocalSession.current ?: return
     val compositionContext = rememberCompositionContext()
+    val subspaceRoot = remember {
+        Entity.create(
+            session = session,
+            name = "SubspaceRoot",
+            parent = session.scene.activitySpace,
+        )
+    }
     val scene by remember {
-        session.scene.mainPanelEntity.setEnabled(false)
-        val subspaceRoot = GroupEntity.create(session, "SubspaceRoot")
-        subspaceRootNode?.let { subspaceRoot.parent = it }
+        if (SceneManager.getSceneCount(context) == 0) {
+            session.scene.mainPanelEntity.setEnabled(false)
+        }
         disposableValueOf(
             SpatialComposeScene(
                 lifecycleOwner = lifecycleOwner,
@@ -202,81 +225,116 @@ private fun ApplicationSubspace(
             )
         ) {
             it.dispose()
-            subspaceRoot.dispose()
-            if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) {
-                session.scene.mainPanelEntity.setEnabled(true)
+            try {
+                if (SceneManager.getSceneCount(context) == 0) {
+                    session.scene.mainPanelEntity.setEnabled(true)
+                }
+            } catch (_: IllegalStateException) {
+                // TODO(b/450063142) The shutdown order of Impress, SceneCore, and Compose should be
+                //  fixed to avoid having to catch this exception here.
+                // When this Composable is disposed, it's possible the Activity is already
+                // being destroyed, which also destroys the underlying session. Accessing
+                // `session.scene` would then throw an IllegalStateException, as checked
+                // in `checkAndGetScene`. We can safely ignore this exception as the app
+                // is tearing down and the main panel does not need to be re-enabled.
             }
         }
     }
-
-    val density = LocalDensity.current
-    scene.rootVolumeConstraints =
-        remember(constraints, density) {
-            constraints
-                ?: run {
-                    val box: BoundingBox =
-                        session.scene.activitySpace.recommendedContentBoxInFullSpace
-                    val widthMeters = Meter(box.max.x - box.min.x)
-                    val heightMeters = Meter(box.max.y - box.min.y)
-                    val depthMeters = Meter(box.max.z - box.min.z)
-
-                    VolumeConstraints(
-                        minWidth = 0,
-                        maxWidth = widthMeters.roundToPx(density),
-                        minHeight = 0,
-                        maxHeight = heightMeters.roundToPx(density),
-                        minDepth = 0,
-                        maxDepth = depthMeters.roundToPx(density),
-                    )
-                }
-        }
+    LaunchedEffect(subspaceRootNode) { subspaceRootNode?.let { subspaceRoot.parent = it } }
 
     scene.setContent {
-        CompositionLocalProvider(LocalIsInApplicationSubspace provides true) {
-            SpatialBox(content = content)
-        }
+        val finalModifier =
+            if (allowUnboundedSubspace) {
+                modifier
+            } else {
+                SubspaceModifier.recommendedSizeIfUnbounded().then(modifier)
+            }
+        SpatialBox(modifier = finalModifier, content = content)
     }
 }
 
+/**
+ * Creates a 3D space for spatial content that is embedded within and positioned by a 2D container.
+ *
+ * A `PlanarEmbeddedSubspace` acts as a bridge between a 2D layout context and a 3D spatial scene.
+ * It must be placed within a composable that provides a 2D surface in the 3D world, such as
+ * `SpatialPanel`, [Orbiter], or a custom component built on similar principles.
+ *
+ * The `PlanarEmbeddedSubspace` itself is laid out like a regular 2D composable, respecting the
+ * constraints and positioning of its parent. The 3D content placed inside it is then positioned
+ * relative to this 2D-defined area.
+ *
+ * Key behaviors:
+ * - **Layout:** The width and height are determined by the parent 2D layout. The depth (Z-axis)
+ *   constraints are inherited from the surrounding spatial environment, allowing content to extend
+ *   forwards and backwards from the 2D surface.
+ * - **Content:** The `content` lambda is a `@SubspaceComposable` scope, where you can place 3D
+ *   elements like [SpatialBox].
+ * - **Environment:** This composable is a no-op and renders nothing in non-XR environments (e.g.,
+ *   phones and tablets).
+ *
+ * @sample androidx.xr.compose.samples.PlanarEmbeddedSubspaceSample
+ * @param modifier The [SubspaceModifier] to be applied to the content of this Subspace.
+ * @param content The `@SubspaceComposable` 3D content to render within this subspace.
+ * @see Subspace For creating a top-level, application-anchored spatial scene.
+ */
 @Composable
-private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit) {
+@UiComposable
+@Suppress("COMPOSE_APPLIER_CALL_MISMATCH") // b/481422057
+public fun PlanarEmbeddedSubspace(
+    modifier: SubspaceModifier = SubspaceModifier,
+    content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit,
+) {
     // If not in XR, do nothing
     if (!LocalSpatialConfiguration.current.hasXrSpatialFeature) return
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    val session = checkNotNull(LocalSession.current) { "session must be initialized" }
+    val session = LocalSession.current ?: return
     val compositionContext = rememberCompositionContext()
-    val coreEntity = checkNotNull(LocalCoreEntity.current) { "CoreEntity unavailable for subspace" }
+    val coreEntity =
+        checkNotNull(findNearestParentEntity()) { "CoreEntity unavailable for subspace" }
     // The subspace root node will be owned and manipulated by the containing composition, we need a
     // container that we can manipulate at the Subspace level in order to position the entire
     // subspace properly.
-    val subspaceRootContainer by remember {
+    val planarEmbeddedSubspaceRootContainer by remember {
         disposableValueOf(
-            CoreGroupEntity(GroupEntity.create(session, "SubspaceRootContainer")).apply {
-                enabled = false
-                parent = coreEntity
-            }
+            CoreGroupEntity(
+                    Entity.create(
+                        session = session,
+                        name = SubspaceConstants.PLANAR_EMBEDDED_SUBSPACE_ROOT_CONTAINER_NAME,
+                        parent = session.scene.activitySpace,
+                    )
+                )
+                .apply {
+                    enabled = false
+                    parent = coreEntity
+                }
         ) {
             it.dispose()
         }
     }
     val scene by remember {
-        val subspaceRoot =
-            CoreGroupEntity(GroupEntity.create(session, "SubspaceRoot")).apply {
-                parent = subspaceRootContainer
-            }
+        val planarEmbeddedSubspaceRoot =
+            CoreGroupEntity(
+                    Entity.create(
+                        session = session,
+                        name = SubspaceConstants.PLANAR_EMBEDDED_SUBSPACE_ROOT_CONTAINER_NAME,
+                        parent = session.scene.activitySpace,
+                    )
+                )
+                .apply { parent = planarEmbeddedSubspaceRootContainer }
         disposableValueOf(
             SpatialComposeScene(
                 lifecycleOwner = lifecycleOwner,
                 context = context,
                 jxrSession = session,
                 parentCompositionContext = compositionContext,
-                rootEntity = subspaceRoot,
+                rootEntity = planarEmbeddedSubspaceRoot,
             )
         ) {
             it.dispose()
-            subspaceRoot.dispose()
+            planarEmbeddedSubspaceRoot.dispose()
         }
     }
     var subspaceContentPixelSize by remember { mutableStateOf(IntSize.Zero) }
@@ -284,6 +342,7 @@ private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxSc
     val density = LocalDensity.current
     val placeholderDpSize =
         subspaceContentPixelSize.run { with(density) { DpSize(width.toDp(), height.toDp()) } }
+    val view = LocalView.current
 
     // Render a Spacer in a Layout such that the measurable passed to the 2D layout has the same
     // size as the content in the SubspaceLayout, but the SubspaceLayout gets the constraints
@@ -297,7 +356,10 @@ private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxSc
     ) { measurables, constraints ->
         // We set the scene content here so the 3D content has access to the 2D constraints.
         scene.setContent {
-            SubspaceLayout(content = { SpatialBox(content = content) }) { subspaceMeasurables, _ ->
+            SubspaceLayout(content = { SpatialBox(modifier = modifier, content = content) }) {
+                subspaceMeasurables,
+                _ ->
+                val volumeConstraints = view.findVolumeConstraints()
                 val placeables =
                     subspaceMeasurables.map {
                         it.measure(
@@ -306,18 +368,16 @@ private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxSc
                                 maxWidth = constraints.maxWidth,
                                 minHeight = constraints.minHeight,
                                 maxHeight = constraints.maxHeight,
-                                // TODO(b/366564066) Nested Subspaces should get their depth
-                                // constraints from the parent Subspace
-                                minDepth = 0,
-                                maxDepth = Int.MAX_VALUE,
+                                minDepth = volumeConstraints?.minDepth ?: 0,
+                                maxDepth = volumeConstraints?.maxDepth ?: Int.MAX_VALUE,
                             )
                         )
                     }
                 val measuredContentVolume =
                     IntVolumeSize(
-                            width = placeables.maxOf { it.measuredWidth },
-                            height = placeables.maxOf { it.measuredHeight },
-                            depth = placeables.maxOf { it.measuredDepth },
+                            width = placeables.maxOf { it.width },
+                            height = placeables.maxOf { it.height },
+                            depth = placeables.maxOf { it.depth },
                         )
                         .apply { subspaceContentPixelSize = IntSize(width, height) }
                 layout(
@@ -335,7 +395,6 @@ private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxSc
         val placeable = measurables[0].measure(constraints)
         val measuredPlaceholderSize = IntSize(placeable.width, placeable.height)
         layout(measuredPlaceholderSize.width, measuredPlaceholderSize.height) {
-
             // Here we determine the correct position for the 3D content and place the root node.
             // This ensures tighter coordination between the 2D and 3D placement. Note that this is
             // still imperfect as rendering is not explicitly synchronized.
@@ -343,52 +402,252 @@ private fun NestedSubspace(content: @Composable @SubspaceComposable SpatialBoxSc
                 val contentOffset = coordinates?.positionInRoot() ?: return@layout
                 val nextPose =
                     calculatePose(contentOffset, parentSize, measuredPlaceholderSize, density)
-                subspaceRootContainer.poseInMeters = nextPose
-                subspaceRootContainer.enabled = true
+                planarEmbeddedSubspaceRootContainer.poseInMeters = nextPose
+                planarEmbeddedSubspaceRootContainer.enabled = true
             }
         }
     }
 }
 
 /**
- * A [Subspace] that does not match the scaling, alignment, and placement suggested by the system.
- * Instead it will align itself to gravity (perpendicular to the floor) and have a scale value equal
- * to the scale of the [androidx.xr.scenecore.ActivitySpace] of the application (1:1 with OpenXR
- * Unbounded Reference Space).
+ * Marks Subspace APIs that are experimental and likely to change or be removed in the future.
  *
- * [GravityAlignedSubspace] should be used to create a topmost [Subspace] in your application's
- * spatial UI hierarchy.
- *
- * @param constraints The volume constraints to apply to this [GravityAlignedSubspace]. If `null`
- *   (the default), the recommended content box constraints from the system will be used.
- * @param content The 3D content to render within this Subspace.
- * @throws [IllegalStateException] - If the activity in which it is hosted is not a
- *   [ComponentActivity]
- *
- * A composable that performs no operation and renders nothing in non-XR environments (e.g., phones
- * and tablets).
- *
- * For conditionally rendering content based on the environment, see
- * [androidx.xr.compose.platform.SpatialConfiguration].
- *
- * TODO(b/431767697): Constraints should be a SubspaceModifier
+ * Any usage of a declaration annotated with `@ExperimentalFollowingSubspaceApi` must be accepted
+ * either by annotating that usage with `@OptIn(ExperimentalFollowingSubspaceApi::class)` or by
+ * propagating the annotation to the containing declaration.
  */
+@RequiresOptIn(
+    level = RequiresOptIn.Level.ERROR,
+    message = "This is an experimental API. It may be changed or removed in the future.",
+)
+@Retention(AnnotationRetention.BINARY)
+public annotation class ExperimentalFollowingSubspaceApi
+
+/**
+ * Create a user-centric 3D space that is ideal for spatial UI content that follows a target.
+ *
+ * Each call to `FollowingSubspace` creates a new, independent spatial UI hierarchy. It does **not**
+ * inherit the spatial position, orientation, or scale of any parent `Subspace` it is nested within.
+ * Its scale is decided by the system's recommended scale. Its position in the world is determined
+ * solely by its `target` parameter. By default, this Subspace is automatically bounded by the
+ * system's recommended content box, similar to [Subspace].
+ *
+ * When the target parameter is specified to be [FollowTarget.ArDevice], the content will be
+ * positioned relative the view of the AR device. This is sometimes referred to as head-locked
+ * content. For this API, it is required for device tracking to not be disabled in the session
+ * configuration. If it is disabled, this API will not return anything. The session configuration
+ * should resemble `session.configure( config =
+ * Config.Builder(session.config).setDeviceTracking(DeviceTrackingMode.SPATIAL).build() )` The
+ * [FollowTarget.ArDevice] is not compatible with [FollowBehavior.Tight]. Combining these together
+ * will cause this composable to not be displayed. For a near tight experience, use
+ * [FollowBehavior.Soft] with a low duration value such as
+ * `FollowBehavior.Soft([FollowBehavior.Companion.MIN_SOFT_DURATION_MS])`
+ *
+ * When the target parameter is specified to be [FollowTarget.Anchor], the content will be
+ * positioned around an anchor. This is useful for placing UI elements on real-world surfaces or at
+ * specific spatial locations. The visual stability of the anchored content depends on the
+ * underlying system's ability to track the [androidx.xr.scenecore.AnchorSpace]. For Creating,
+ * loading, and persisting anchors, please check [androidx.xr.scenecore.AnchorSpace] for more
+ * information
+ *
+ * This composable is a no-op in non-XR environments (i.e., Phone and Tablet).
+ *
+ * ## Managing Spatial Overlap
+ * Because each call to any kind of Subspace function creates an independent 3D scene, these spaces
+ * are not aware of one another. This can lead to a scenario where a moving `FollowingSubspace`
+ * (like a head-locked menu) can intersect with content in another stationary Subspace. This overlap
+ * can cause jarring visual artifacts and z-depth ordering issues (Z-fighting), creating a confusing
+ * user experience. A Subspace does not perform automatic collision avoidance between these
+ * independent Subspaces. It is the developer's responsibility to manage the layout and prevent
+ * these intersections or to introduce custom hit handling.
+ *
+ * ### Guidelines for Preventing Overlap:
+ * 1. **Control Volume Size**: Carefully define the bounds of your Subspace instances. Instead of
+ *    letting content fill the maximum recommended constraints, use sizing modifiers to create
+ *    smaller, manageable content areas that are less likely to collide.
+ * 2. **Use Strategic Offsets**: Use `SubspaceModifier.offset` to position a Subspace. For example,
+ *    a head-locked menu can be offset to appear in the user's peripheral vision, reducing the
+ *    chance it will collide with central content.Also, consider placing different Subspace
+ *    instances at different depths. This ensures that if they overlap, their z-depth ordering will
+ *    be clear and predictable. Note, however, that while the visual ordering may be clear, Jetpack
+ *    XR doesn't guarantee predictable interaction behaviors between UI elements in separate,
+ *    overlapping Subspaces.
+ *
+ * @sample androidx.xr.compose.samples.FollowingSubspaceSample
+ * @param target Specifies an area which the Subspace will move towards.
+ * @param behavior determines how the FollowingSubspace follows the target. It can be made to move
+ *   faster and be more responsive. The default is FollowBehavior.Soft().
+ * @param modifier The [SubspaceModifier] to be applied to the content of this Subspace.
+ * @param dimensions A set of boolean flags to determine the dimensions of movement that are
+ *   tracked. Possible tracking dimensions are: translationX, translationY, translationZ, rotationX,
+ *   rotationY, and rotationZ. By default, all dimensions are tracked. Any dimensions not listed
+ *   will not be tracked. For example if translationY is not listed, this means the content will not
+ *   move as the user moves vertically up and down.
+ * @param content The 3D content to render within this Subspace.
+ */
+// TODO(b/446871230): Add unit tests for FollowingSubspace.
 @Composable
 @ComposableOpenTarget(index = -1)
 @Suppress("COMPOSE_APPLIER_CALL_MISMATCH")
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP_PREFIX)
-public fun GravityAlignedSubspace(
-    constraints: VolumeConstraints? = null,
+@ExperimentalFollowingSubspaceApi
+public fun FollowingSubspace(
+    target: FollowTarget,
+    behavior: FollowBehavior,
+    modifier: SubspaceModifier = SubspaceModifier,
+    dimensions: TrackedDimensions = TrackedDimensions.All,
     content: @Composable @SubspaceComposable SpatialBoxScope.() -> Unit,
 ) {
-    // If we are not in XR, do nothing
+    // If not in XR, do nothing
     if (!LocalSpatialConfiguration.current.hasXrSpatialFeature) return
+    val session = LocalSession.current ?: return
 
-    if (LocalIsInApplicationSubspace.current) {
-        throw IllegalStateException(
-            "GravityAlignedSubspace cannot be nested within another Subspace."
+    if (!validateFollowingSubspaceConfiguration(target, behavior, session.config)) return
+
+    // If we're following an anchor and want the content to follow it as tightly as possible,
+    // it's best to link them together in the scene graph rather than implement custom logic.
+    if (target is AnchorTarget && behavior == FollowBehavior.Tight) {
+        Subspace(
+            modifier = modifier,
+            subspaceRootNode = target.anchorSpace,
+            allowUnboundedSubspace = false,
+            content = content,
         )
-    } else {
-        ApplicationSubspace(constraints = constraints, subspaceRootNode = null, content = content)
+        return
     }
+
+    val subspaceRootNode = remember {
+        Entity.create(
+            session = session,
+            name = SubspaceConstants.FOLLOWING_SUBSPACE_ROOT_CONTAINER_NAME,
+            parent = session.scene.activitySpace,
+        )
+    }
+
+    // Implicitly subscribes this Composable to scale changes.
+    val scale =
+        (LocalSpatialConfiguration.current as? SessionSpatialConfiguration)?.recommendedScale
+            ?: 1.0f
+
+    LaunchedEffect(scale) { subspaceRootNode.setScale(scale) }
+
+    val subspaceTrailingEntity by remember {
+        disposableValueOf(CoreGroupEntity(subspaceRootNode).apply { enabled = false }) {
+            it.dispose()
+        }
+    }
+
+    val recenterSignal =
+        rememberRecenterSignal(
+            session = session,
+            target = target,
+            subspaceTrailingEntity = subspaceTrailingEntity,
+            subspaceRootNode = subspaceRootNode,
+        )
+
+    LaunchedEffect(behavior, target, dimensions, recenterSignal) {
+        behavior.configure(
+            session = session,
+            trailingEntity = subspaceTrailingEntity,
+            target = target,
+            dimensions = dimensions,
+        )
+    }
+
+    val offsetPose = getInitialSubspaceOffset(target)
+
+    Subspace(
+        modifier = modifier,
+        allowUnboundedSubspace = false,
+        subspaceRootNode = subspaceRootNode,
+    ) {
+        SpatialBox(
+            modifier =
+                SubspaceModifier.offset(
+                        Meter(offsetPose.translation.x).toDp(),
+                        Meter(offsetPose.translation.y).toDp(),
+                        Meter(offsetPose.translation.z).toDp(),
+                    )
+                    .rotate(offsetPose.rotation),
+            content = content,
+        )
+    }
+}
+
+private fun getInitialSubspaceOffset(target: FollowTarget): Pose {
+    return if (target is ArDeviceTarget) target.offset else Pose.Identity
+}
+
+@Composable
+private fun rememberRecenterSignal(
+    session: Session,
+    target: FollowTarget,
+    subspaceTrailingEntity: CoreGroupEntity,
+    subspaceRootNode: Entity,
+): Boolean {
+    var recenterSignal by remember { mutableStateOf(false) }
+    val currentTargetState = rememberUpdatedState(target)
+    DisposableEffect(session) {
+        val listener = Runnable {
+            recenterSignal = !recenterSignal
+            val targetValue = currentTargetState.value
+            if (targetValue is AnchorTarget) {
+                // Anchors live outside the ActivitySpace, so if the ActivitySpace moves, the
+                // relative position to the anchor must be manually updated.
+                subspaceTrailingEntity.poseInMeters =
+                    targetValue.anchorSpace.getPose(Space.ACTIVITY)
+            } else {
+                // If the activity space moves, this should be the new origin.
+                subspaceRootNode.setPose(Pose.Identity)
+                subspaceTrailingEntity.poseInMeters = Pose.Identity
+            }
+        }
+        session.scene.activitySpace.addOriginChangedListener(listener)
+
+        onDispose {
+            if (session.lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) {
+                session.scene.activitySpace.removeOriginChangedListener(listener)
+            }
+        }
+    }
+
+    return recenterSignal
+}
+
+/** Validates the configuration for [FollowingSubspace]. */
+@ExperimentalFollowingSubspaceApi
+private fun validateFollowingSubspaceConfiguration(
+    target: FollowTarget,
+    behavior: FollowBehavior,
+    config: Config,
+): Boolean {
+    // Following an AR device requires device tracking to be enabled.
+    if (target is ArDeviceTarget && config.deviceTracking == DeviceTrackingMode.DISABLED) {
+        return false
+    }
+
+    // Tight follow for AR devices was not performant enough to be supported at this time.
+    if (target is ArDeviceTarget && behavior == FollowBehavior.Tight) {
+        return false
+    }
+
+    return true
+}
+
+/**
+ * Traverses up the view hierarchy starting from the given [View] to find the first view or ancestor
+ * that has the `compose_xr_panel_volume_constraints` tag set.
+ *
+ * @return The [VolumeConstraints] object if found, otherwise `null`.
+ */
+private fun View.findVolumeConstraints(): VolumeConstraints? {
+    var current: View? = this
+    while (current != null) {
+        val constraints = current.getTag(R.id.compose_xr_panel_volume_constraints)
+        if (constraints is VolumeConstraints) {
+            return constraints
+        }
+        current = current.getParentOrViewTreeDisjointParent() as? View
+    }
+    // No constraints found in this branch of the hierarchy
+    return null
 }

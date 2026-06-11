@@ -21,8 +21,6 @@ package androidx.compose.ui.platform
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.ComposeUiFlags.isNestedScrollInteropIntegerPropagationEnabled
-import androidx.compose.ui.ComposeUiFlags.isNestedScrollInteropPostFlingFixEnabled
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -158,117 +156,6 @@ internal class NestedScrollInteropConnection(
     }
 }
 
-internal class LegacyNestedScrollInteropConnection(private val view: View) :
-    NestedScrollConnection {
-
-    private val nestedScrollChildHelper =
-        NestedScrollingChildHelper(view).apply { isNestedScrollingEnabled = true }
-
-    private val consumedScrollCache = IntArray(2)
-
-    init {
-        // Enables nested scrolling for the root view [AndroidComposeView].
-        // Like in Compose, nested scrolling is a default implementation
-        ViewCompat.setNestedScrollingEnabled(view, true)
-    }
-
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        // Using the return of startNestedScroll to determine if nested scrolling will happen.
-        if (nestedScrollChildHelper.startNestedScroll(available.scrollAxes, source.toViewType())) {
-            // reuse
-            consumedScrollCache.fill(0)
-            val dx = composeToViewOffset(available.x)
-            val dy = composeToViewOffset(available.y)
-            nestedScrollChildHelper.dispatchNestedPreScroll(
-                dx,
-                dy,
-                consumedScrollCache,
-                null,
-                source.toViewType(),
-            )
-
-            return toOffset(dx, dy, consumedScrollCache, available)
-        }
-
-        return Offset.Zero
-    }
-
-    override fun onPostScroll(
-        consumed: Offset,
-        available: Offset,
-        source: NestedScrollSource,
-    ): Offset {
-        // Using the return of startNestedScroll to determine if nested scrolling will happen.
-        if (nestedScrollChildHelper.startNestedScroll(available.scrollAxes, source.toViewType())) {
-            consumedScrollCache.fill(0)
-
-            val dx = composeToViewOffset(available.x)
-            val dy = composeToViewOffset(available.y)
-
-            nestedScrollChildHelper.dispatchNestedScroll(
-                composeToViewOffset(consumed.x),
-                composeToViewOffset(consumed.y),
-                dx,
-                dy,
-                null,
-                source.toViewType(),
-                consumedScrollCache,
-            )
-
-            return toOffset(dx, dy, consumedScrollCache, available)
-        }
-
-        return Offset.Zero
-    }
-
-    override suspend fun onPreFling(available: Velocity): Velocity {
-        val result =
-            if (
-                nestedScrollChildHelper.dispatchNestedPreFling(
-                    available.x.toViewVelocity(),
-                    available.y.toViewVelocity(),
-                )
-            ) {
-                available
-            } else {
-                Velocity.Zero
-            }
-
-        interruptOngoingScrolls()
-
-        return result
-    }
-
-    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-        val result =
-            if (
-                nestedScrollChildHelper.dispatchNestedFling(
-                    available.x.toViewVelocity(),
-                    available.y.toViewVelocity(),
-                    true,
-                )
-            ) {
-                available
-            } else {
-                Velocity.Zero
-            }
-
-        interruptOngoingScrolls()
-
-        return result
-    }
-
-    private fun interruptOngoingScrolls() {
-        if (nestedScrollChildHelper.hasNestedScrollingParent(TYPE_TOUCH)) {
-            nestedScrollChildHelper.stopNestedScroll(TYPE_TOUCH)
-        }
-
-        if (nestedScrollChildHelper.hasNestedScrollingParent(TYPE_NON_TOUCH)) {
-            nestedScrollChildHelper.stopNestedScroll(TYPE_NON_TOUCH)
-        }
-    }
-}
-
 // Relative ceil for rounding. Ceiling away from zero to avoid missing scrolling deltas to rounding
 // issues.
 private fun Float.ceilAwayFromZero(): Float = if (this >= 0) ceil(this) else floor(this)
@@ -281,12 +168,7 @@ private fun Float.extractIntegerPixels(): Int = this.roundToInt()
 
 // Compose coordinate system is the opposite of view's system
 @OptIn(ExperimentalComposeUiApi::class)
-internal fun composeToViewOffset(offset: Float): Int =
-    if (isNestedScrollInteropIntegerPropagationEnabled) {
-        offset.extractIntegerPixels() * -1
-    } else {
-        offset.ceilAwayFromZero().toInt() * -1
-    }
+internal fun composeToViewOffset(offset: Float): Int = offset.extractIntegerPixels() * -1
 
 // Compose scrolling sign system is the opposite of view's system
 private fun Int.reverseAxis(): Float = this * -1f
@@ -303,20 +185,20 @@ private fun toOffset(dx: Int, dy: Int, consumed: IntArray, available: Offset): O
     /**
      * Since our conversion from Float to Int may result in overflow not being reported correctly we
      * need to re-add the overflow when passing the consumption data back to compose. We will assume
-     * that the overflow was also consumed.
+     * that the overflow was also consumed if something else was consumed.
      */
     val overflowX =
-        if (isNestedScrollInteropIntegerPropagationEnabled) {
-            available.x - dx.reverseAxis()
-        } else {
+        if (consumed[0].absoluteValue == 0) {
             0f
+        } else {
+            available.x - dx.reverseAxis()
         }
 
     val overflowY =
-        if (isNestedScrollInteropIntegerPropagationEnabled) {
-            available.y - dy.reverseAxis()
-        } else {
+        if (consumed[1].absoluteValue == 0) {
             0f
+        } else {
+            available.y - dy.reverseAxis()
         }
 
     val offsetX =
@@ -397,10 +279,6 @@ fun rememberNestedScrollInteropConnection(
 ): NestedScrollConnection {
     val viewConfiguration = LocalViewConfiguration.current
     return remember(hostView, viewConfiguration) {
-        if (isNestedScrollInteropPostFlingFixEnabled) {
-            NestedScrollInteropConnection(hostView, viewConfiguration.minimumFlingVelocity)
-        } else {
-            LegacyNestedScrollInteropConnection(hostView)
-        }
+        NestedScrollInteropConnection(hostView, viewConfiguration.minimumFlingVelocity)
     }
 }

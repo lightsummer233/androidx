@@ -17,15 +17,16 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldSizeOptimizationEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +47,7 @@ import androidx.compose.foundation.text.input.internal.TextFieldDecoratorModifie
 import androidx.compose.foundation.text.input.internal.TextFieldTextLayoutModifier
 import androidx.compose.foundation.text.input.internal.TextLayoutState
 import androidx.compose.foundation.text.input.internal.TransformedTextFieldState
+import androidx.compose.foundation.text.input.internal.collectIsDragAndDropHoveredAsState
 import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState
 import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState.InputType
 import androidx.compose.foundation.text.input.internal.selection.TextToolbarHandler
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -87,8 +90,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -257,11 +263,6 @@ internal fun BasicTextField(
     @Suppress("NAME_SHADOWING")
     val interactionSource = interactionSource ?: remember { MutableInteractionSource() }
     val orientation = if (singleLine) Orientation.Horizontal else Orientation.Vertical
-    val isFocused = interactionSource.collectIsFocusedAsState().value
-    val isDragHovered = interactionSource.collectIsHoveredAsState().value
-    // Avoid reading LocalWindowInfo.current.isWindowFocused when the text field is not focused;
-    // otherwise all text fields in a window will be recomposed when it becomes focused.
-    val isWindowAndTextFieldFocused = isFocused && LocalWindowInfo.current.isWindowFocused
     val stylusHandwritingTrigger = remember {
         MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_LATEST)
     }
@@ -311,7 +312,6 @@ internal fun BasicTextField(
                 density = density,
                 enabled = enabled,
                 readOnly = readOnly,
-                isFocused = isWindowAndTextFieldFocused,
                 isPassword = isPassword,
                 toolbarRequester = toolbarRequester,
                 coroutineScope = coroutineScope,
@@ -334,29 +334,31 @@ internal fun BasicTextField(
                         currentTextToolbar.showMenu(
                             rect = rect,
                             onCopyRequested =
-                                menuItem(canCopy(), TextToolbarState.None) {
+                                menuItem(canShowCopyMenuItem(), TextToolbarState.None) {
                                     coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         copy()
                                     }
                                 },
                             onPasteRequested =
-                                menuItem(canPaste(), TextToolbarState.None) {
+                                menuItem(canShowPasteMenuItem(), TextToolbarState.None) {
                                     coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         paste()
                                     }
                                 },
                             onCutRequested =
-                                menuItem(canCut(), TextToolbarState.None) {
+                                menuItem(canShowCutMenuItem(), TextToolbarState.None) {
                                     coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         cut()
                                     }
                                 },
                             onSelectAllRequested =
-                                menuItem(canSelectAll(), TextToolbarState.Selection) {
+                                menuItem(canShowSelectAllMenuItem(), TextToolbarState.Selection) {
                                     selectAll()
                                 },
                             onAutofillRequested =
-                                menuItem(canAutofill(), TextToolbarState.None) { autofill() },
+                                menuItem(canShowAutofillMenuItem(), TextToolbarState.None) {
+                                    autofill()
+                                },
                         )
                     }
 
@@ -392,6 +394,7 @@ internal fun BasicTextField(
         !isPassword &&
             keyboardOptions.keyboardType != KeyboardType.Password &&
             keyboardOptions.keyboardType != KeyboardType.NumberPassword
+    val dragInputType = textFieldSelectionState.directDragGestureInitiator
     val decorationModifiers =
         modifier
             .stylusHandwriting(enabled, handwritingEnabled) {
@@ -437,8 +440,7 @@ internal fun BasicTextField(
                 orientation = orientation,
                 // Disable scrolling when textField is disabled or another dragging gesture is
                 // taking place
-                enabled =
-                    enabled && textFieldSelectionState.directDragGestureInitiator == InputType.None,
+                enabled = enabled && dragInputType == InputType.None,
                 reverseDirection =
                     ScrollableDefaults.reverseDirection(
                         layoutDirection = layoutDirection,
@@ -450,11 +452,29 @@ internal fun BasicTextField(
             )
             .pointerHoverIcon(PointerIcon.Text)
             .addContextMenuComponents(textFieldSelectionState, coroutineScope)
+            .textFieldOverlay(state, keyboardOptions, interactionSource)
 
     Box(decorationModifiers, propagateMinConstraints = true) {
         ContextMenuArea(textFieldSelectionState, enabled) {
             val nonNullDecorator = decorator ?: DefaultTextFieldDecorator
             nonNullDecorator.Decoration {
+                val isFocused by interactionSource.collectIsFocusedAsState()
+                val isDragHovered by interactionSource.collectIsDragAndDropHoveredAsState()
+                val windowInfo = LocalWindowInfo.current
+                val isWindowAndTextFieldFocused by
+                    remember(interactionSource, windowInfo) {
+                        // Using derived state here to avoid recomposing when window focus is
+                        // obtained after the initial focus.
+                        derivedStateOf { isFocused && windowInfo.isWindowFocused }
+                    }
+
+                rememberClipboardEventsHandler(
+                    isEnabled = isFocused,
+                    onPaste = { textFieldSelectionState.onPasteEvent(it) },
+                    onCopy = { textFieldSelectionState.copyWithResult() },
+                    onCut = { textFieldSelectionState.cutWithResult() },
+                )
+
                 val minLines: Int
                 val maxLines: Int
                 if (lineLimits is MultiLine) {
@@ -465,21 +485,36 @@ internal fun BasicTextField(
                     maxLines = 1
                 }
 
-                Box(
-                    propagateMinConstraints = true,
-                    modifier =
-                        Modifier.heightIn(min = textLayoutState.minHeightForSingleLineField)
+                @OptIn(ExperimentalFoundationApi::class)
+                val textFieldSize =
+                    if (isBasicTextFieldSizeOptimizationEnabled) {
+                        Modifier.textFieldSize(
+                            textStyle = textStyle,
+                            singleLineHeightProvider = textLayoutState,
+                            minLines = minLines,
+                            maxLines = maxLines,
+                            singleLine = singleLine,
+                        )
+                    } else {
+                        Modifier.heightForSingleLineField(textLayoutState)
                             .heightInLines(
                                 textStyle = textStyle,
                                 minLines = minLines,
                                 maxLines = maxLines,
+                                softWrap = !singleLine,
                             )
                             .textFieldMinSize(textStyle)
+                    }
+                Box(
+                    propagateMinConstraints = true,
+                    modifier =
+                        textFieldSize
                             .clipToBounds()
                             .then(
                                 TextFieldCoreModifier(
                                     isFocused = isWindowAndTextFieldFocused,
                                     isDragHovered = isDragHovered,
+                                    isTouchDragInProgress = dragInputType == InputType.Touch,
                                     textLayoutState = textLayoutState,
                                     textFieldState = transformedState,
                                     textFieldSelectionState = textFieldSelectionState,
@@ -520,6 +555,42 @@ internal fun BasicTextField(
     }
 }
 
+/**
+ * A modifier that can be used to determine the location and state of the text field. It is used on
+ * multiplatform, where knowledge of the text field's state and location is required in order to
+ * support platform-dependent features such as VoiceOver or Autofill (password autofill, one-time
+ * codes, etc.).
+ */
+internal expect fun Modifier.textFieldOverlay(
+    state: TextFieldState,
+    keyboardOptions: KeyboardOptions,
+    interactionSource: InteractionSource,
+): Modifier
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.heightForSingleLineField(textLayoutState: TextLayoutState) =
+    if (ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled) {
+        layout { measurable, constraints ->
+            val height = textLayoutState.heightForSingleLineField
+            val heightPx = height.roundToPx()
+            val wrappedConstraints =
+                constraints.constrain(
+                    Constraints(
+                        minWidth = 0,
+                        maxWidth = Constraints.Infinity,
+                        minHeight = heightPx,
+                        maxHeight = if (height == 0.dp) Constraints.Infinity else heightPx,
+                    )
+                )
+
+            val placeable = measurable.measure(wrappedConstraints)
+            layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+        }
+    } else {
+        val height = textLayoutState.heightForSingleLineField
+        heightIn(min = height, max = if (height == 0.dp) Dp.Unspecified else height)
+    }
+
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.addContextMenuComponents(
     textFieldSelectionState: TextFieldSelectionState,
@@ -532,11 +603,11 @@ private fun Modifier.addContextMenuComponents(
 @Composable
 internal fun TextFieldCursorHandle(selectionState: TextFieldSelectionState) {
     // Does not recompose if only position of the handle changes.
-    val cursorHandleState by
+    val cursorHandleVisible by
         remember(selectionState) {
-            derivedStateOf { selectionState.getCursorHandleState(includePosition = false) }
+            derivedStateOf { selectionState.getCursorHandleState(includePosition = false).visible }
         }
-    if (cursorHandleState.visible) {
+    if (cursorHandleVisible) {
         CursorHandle(
             offsetProvider = {
                 selectionState.getCursorHandleState(includePosition = true).position
@@ -562,7 +633,9 @@ internal fun TextFieldSelectionHandles(selectionState: TextFieldSelectionState) 
                 )
             }
         }
-    if (startHandleState.visible) {
+    // Read once here to avoid repeating derived state reads
+    val startHandle = startHandleState
+    if (startHandle.visible) {
         SelectionHandle(
             offsetProvider = {
                 selectionState
@@ -570,13 +643,13 @@ internal fun TextFieldSelectionHandles(selectionState: TextFieldSelectionState) 
                     .position
             },
             isStartHandle = true,
-            direction = startHandleState.direction,
-            handlesCrossed = startHandleState.handlesCrossed,
+            direction = startHandle.direction,
+            handlesCrossed = startHandle.handlesCrossed,
             modifier =
                 Modifier.pointerInput(selectionState) {
                     with(selectionState) { selectionHandleGestures(true) }
                 },
-            lineHeight = startHandleState.lineHeight,
+            lineHeight = startHandle.lineHeight,
             minTouchTargetSize = MinTouchTargetSizeForHandles,
         )
     }
@@ -591,7 +664,9 @@ internal fun TextFieldSelectionHandles(selectionState: TextFieldSelectionState) 
                 )
             }
         }
-    if (endHandleState.visible) {
+    // Read once here to avoid repeating derived state reads
+    val endHandle = endHandleState
+    if (endHandle.visible) {
         SelectionHandle(
             offsetProvider = {
                 selectionState
@@ -599,13 +674,13 @@ internal fun TextFieldSelectionHandles(selectionState: TextFieldSelectionState) 
                     .position
             },
             isStartHandle = false,
-            direction = endHandleState.direction,
-            handlesCrossed = endHandleState.handlesCrossed,
+            direction = endHandle.direction,
+            handlesCrossed = endHandle.handlesCrossed,
             modifier =
                 Modifier.pointerInput(selectionState) {
                     with(selectionState) { selectionHandleGestures(false) }
                 },
-            lineHeight = endHandleState.lineHeight,
+            lineHeight = endHandle.lineHeight,
             minTouchTargetSize = MinTouchTargetSizeForHandles,
         )
     }

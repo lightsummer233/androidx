@@ -46,13 +46,13 @@ import com.google.devtools.ksp.symbol.KSAnnotated
  *
  * class NoteFunction: CreateNote {
  *   /** Creates a new note. */
- *   @AppFunction(isDescribedByKdoc = true)
+ *   @AppFunction(isDescribedByKDoc = true)
  *   override suspend fun createNote(): Note { ... }
  * }
  *
  * class TaskFunction: CreateTask {
  *   /** Creates a new task. */
- *   @AppFunction(isDescribedByKdoc = true)
+ *   @AppFunction(isDescribedByKDoc = true)
  *   override suspend fun createTask(): Task { ... }
  * }
  * ```
@@ -106,8 +106,8 @@ class AppFunctionComponentRegistryProcessor(private val codeGenerator: CodeGener
                     AppFunctionComponent(
                         qualifiedName = annotatedSerializable.jvmQualifiedName,
                         docString =
-                            if (annotatedSerializable.isDescribedByKdoc) {
-                                annotatedSerializable.description
+                            if (annotatedSerializable.isDescribedByKDoc) {
+                                annotatedSerializable.getDescription()
                             } else {
                                 ""
                             },
@@ -116,8 +116,7 @@ class AppFunctionComponentRegistryProcessor(private val codeGenerator: CodeGener
                 for (property in annotatedSerializable.getProperties()) {
                     add(
                         AppFunctionComponent(
-                            qualifiedName =
-                                "${annotatedSerializable.jvmQualifiedName}#${property.name}",
+                            qualifiedName = property.qualifiedName,
                             docString = property.description,
                         )
                     )
@@ -140,13 +139,14 @@ class AppFunctionComponentRegistryProcessor(private val codeGenerator: CodeGener
         val functionComponents =
             annotatedAppFunctions.flatMap { annotatedAppFunction ->
                 buildList {
-                    for (function in annotatedAppFunction.appFunctionDeclarations) {
+                    for (appFunction in annotatedAppFunction.appFunctions) {
+                        val function = appFunction.appFunctionDeclaration
                         add(
                             AppFunctionComponent(
                                 qualifiedName = function.ensureQualifiedName(),
                                 sourceFiles = annotatedAppFunction.getSourceFiles(),
                                 docString =
-                                    if (annotatedAppFunction.isDescribedByKdoc(function)) {
+                                    if (appFunction.isDescribedByKDoc) {
                                         function.docString ?: ""
                                     } else {
                                         ""

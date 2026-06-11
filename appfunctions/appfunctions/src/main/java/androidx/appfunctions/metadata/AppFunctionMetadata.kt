@@ -36,6 +36,7 @@ internal const val APP_FUNCTION_ID_EMPTY = "unused"
  *   obtain the input/output information, and call the function accordingly.
  */
 public class AppFunctionMetadata
+// TODO(b/500667251): Replace this constructor with the secondary one once migrated all usages.
 @JvmOverloads
 constructor(
     /**
@@ -60,7 +61,62 @@ constructor(
     public val components: AppFunctionComponentsMetadata = AppFunctionComponentsMetadata(),
     /** A description of the AppFunction and its intended use. */
     public val description: String = "",
+    /**
+     * Deprecation details about the function, if the AppFunction is deprecated. This will be `null`
+     * if the function is not deprecated.
+     */
+    public val deprecation: AppFunctionDeprecationMetadata? = null,
+    /** The name of the AppFunction. */
+    internal val name: AppFunctionName = AppFunctionName(packageName, id),
+    /** The metadata of the package providing this AppFunction. */
+    internal val packageMetadata: AppFunctionPackageMetadata =
+        AppFunctionPackageMetadata(
+            packageName = packageName,
+            appFunctions = listOf(),
+            components = components,
+        ),
 ) {
+    @JvmOverloads
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public constructor(
+        /** The name of the AppFunction. */
+        name: AppFunctionName,
+        /**
+         * The predefined schema of the AppFunction. If null, it indicates this function is not
+         * implement a particular predefined schema.
+         */
+        schema: AppFunctionSchemaMetadata?,
+        /** The parameters of the AppFunction. */
+        parameters: List<AppFunctionParameterMetadata>,
+        /** The response of the AppFunction. */
+        response: AppFunctionResponseMetadata,
+        /** The metadata of the package providing this AppFunction. */
+        packageMetadata: AppFunctionPackageMetadata,
+        // TODO(b/500667251): remove isEnabled property. AppFunctionMetadata should now contain
+        //  static info only, in line with platform class, hence using a default false value until
+        //  we migrate.
+        /** Indicates whether the function is enabled currently or not. */
+        isEnabled: Boolean,
+        /** A description of the AppFunction and its intended use. */
+        description: String = "",
+        /**
+         * Deprecation details about the function, if the AppFunction is deprecated. This will be
+         * `null` if the function is not deprecated.
+         */
+        deprecation: AppFunctionDeprecationMetadata? = null,
+    ) : this(
+        id = name.functionIdentifier,
+        packageName = name.packageName,
+        isEnabled = isEnabled,
+        schema = schema,
+        parameters = parameters,
+        response = response,
+        components = packageMetadata.components,
+        description = description,
+        deprecation = deprecation,
+        packageMetadata = packageMetadata,
+        name = name,
+    )
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -76,6 +132,9 @@ constructor(
         if (response != other.response) return false
         if (components != other.components) return false
         if (description != other.description) return false
+        if (deprecation != other.deprecation) return false
+        if (name != other.name) return false
+        if (packageMetadata != other.packageMetadata) return false
 
         return true
     }
@@ -90,6 +149,9 @@ constructor(
             response,
             components,
             description,
+            deprecation,
+            name,
+            packageMetadata,
         )
     }
 
@@ -101,13 +163,15 @@ constructor(
         append("schema=$schema, ")
         append("parameters=$parameters, ")
         append("response=$response, ")
-        append("components=$components")
-        append("description=$description")
+        append("components=$components, ")
+        append("description='$description', ")
+        append("deprecation=$deprecation, ")
+        append("packageMetadata=$packageMetadata, ")
+        append("name=$name")
         append(")")
     }
 
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public fun copy(
+    internal fun copy(
         id: String = this.id,
         packageName: String = this.packageName,
         isEnabled: Boolean = this.isEnabled,
@@ -116,6 +180,9 @@ constructor(
         response: AppFunctionResponseMetadata = this.response,
         components: AppFunctionComponentsMetadata = this.components,
         description: String = this.description,
+        deprecation: AppFunctionDeprecationMetadata? = this.deprecation,
+        name: AppFunctionName = this.name,
+        packageMetadata: AppFunctionPackageMetadata = this.packageMetadata,
     ): AppFunctionMetadata {
         return AppFunctionMetadata(
             id = id,
@@ -126,6 +193,9 @@ constructor(
             response = response,
             components = components,
             description = description,
+            deprecation = deprecation,
+            name = name,
+            packageMetadata = packageMetadata,
         )
     }
 }
@@ -136,6 +206,7 @@ constructor(
  * This class is used to generate AppFunctionInventory and an intermediate representation to persist
  * the metadata in AppSearch.
  */
+// TODO(b/438412432): Hide this API as internal.
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public data class CompileTimeAppFunctionMetadata(
     /**
@@ -159,14 +230,19 @@ public data class CompileTimeAppFunctionMetadata(
     public val parameters: List<AppFunctionParameterMetadata>,
     /** The response of the AppFunction. */
     public val response: AppFunctionResponseMetadata,
+    // TODO: b/444163595 - Remove once components are moved to package metadata
     /** Reusable components that could be shared within the function specification. */
     public val components: AppFunctionComponentsMetadata = AppFunctionComponentsMetadata(),
     /** A description of the AppFunction and its intended use. */
     public val description: String = "",
+    /**
+     * Deprecation details about the function, if the AppFunction is deprecated. This will be `null`
+     * if the function is not deprecated.
+     */
+    public val deprecation: AppFunctionDeprecationMetadata? = null,
 ) {
 
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public fun copy(
+    internal fun copy(
         id: String? = null,
         isEnabledByDefault: Boolean? = null,
         schema: AppFunctionSchemaMetadata? = null,
@@ -174,6 +250,7 @@ public data class CompileTimeAppFunctionMetadata(
         response: AppFunctionResponseMetadata? = null,
         components: AppFunctionComponentsMetadata? = null,
         description: String? = null,
+        deprecation: AppFunctionDeprecationMetadata? = null,
     ): CompileTimeAppFunctionMetadata {
         return CompileTimeAppFunctionMetadata(
             id = id ?: this.id,
@@ -183,6 +260,7 @@ public data class CompileTimeAppFunctionMetadata(
             response = response ?: this.response,
             components = components ?: this.components,
             description = description ?: this.description,
+            deprecation = deprecation ?: this.deprecation,
         )
     }
 
@@ -191,8 +269,7 @@ public data class CompileTimeAppFunctionMetadata(
      *
      * This method is used to persist the [CompileTimeAppFunctionMetadata] in a database.
      */
-    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-    public fun toAppFunctionMetadataDocument(): AppFunctionMetadataDocument {
+    internal fun toAppFunctionMetadataDocument(): AppFunctionMetadataDocument {
         return AppFunctionMetadataDocument(
             id = id,
             isEnabledByDefault = isEnabledByDefault,
@@ -202,36 +279,38 @@ public data class CompileTimeAppFunctionMetadata(
             parameters = parameters.map { it.toAppFunctionParameterMetadataDocument() },
             response = response.toAppFunctionResponseMetadataDocument(),
             description = description,
+            deprecation = deprecation?.toAppFunctionDeprecationMetadataDocument(),
         )
     }
 }
 
 /** Represents the persistent storage format of [AppFunctionMetadata]. */
 @Document(name = "AppFunctionStaticMetadata")
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public data class AppFunctionMetadataDocument(
-    @Document.Namespace public val namespace: String = APP_FUNCTION_NAMESPACE,
+internal data class AppFunctionMetadataDocument(
+    @Document.Namespace val namespace: String = APP_FUNCTION_NAMESPACE,
     /** The id of the AppFunction. */
-    @Document.Id public val id: String = APP_FUNCTION_ID_EMPTY,
+    @Document.Id val id: String = APP_FUNCTION_ID_EMPTY,
     /**
      * Indicates whether the function is enabled by default.
      *
      * This represents the initial configuration and might not represent the current enabled state,
      * as it could be modified at runtime.
      */
-    @Document.BooleanProperty(name = "enabledByDefault") public val isEnabledByDefault: Boolean,
+    @Document.BooleanProperty(name = "enabledByDefault") val isEnabledByDefault: Boolean,
     /** The category of the schema, used to group related schemas. */
-    @Document.StringProperty public val schemaCategory: String?,
+    @Document.StringProperty val schemaCategory: String?,
     /** The unique name of the schema within its category. */
-    @Document.StringProperty public val schemaName: String?,
+    @Document.StringProperty val schemaName: String?,
     /** The version of the schema. This is used to track the changes to the schema over time. */
-    @Document.LongProperty public val schemaVersion: Long?,
+    @Document.LongProperty val schemaVersion: Long?,
     // Below properties are nullable as they won't be populated in the underlying GD created by
     // legacy AppSearch indexer.
     /** The parameters of the AppFunction. */
-    @Document.DocumentProperty public val parameters: List<AppFunctionParameterMetadataDocument>?,
+    @Document.DocumentProperty val parameters: List<AppFunctionParameterMetadataDocument>?,
     /** The response of the AppFunction. */
-    @Document.DocumentProperty public val response: AppFunctionResponseMetadataDocument?,
+    @Document.DocumentProperty val response: AppFunctionResponseMetadataDocument?,
     /** A description of the AppFunction and its intended use. */
-    @Document.StringProperty public val description: String? = null,
+    @Document.StringProperty val description: String? = null,
+    /** Indicates whether the function is deprecated or not. */
+    @Document.DocumentProperty val deprecation: AppFunctionDeprecationMetadataDocument? = null,
 )

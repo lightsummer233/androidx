@@ -26,7 +26,9 @@ import androidx.camera.camera2.pipe.CameraPipe.CameraBackendConfig
 import androidx.camera.camera2.pipe.CameraSurfaceManager
 import androidx.camera.camera2.pipe.ConfigQueryResult
 import androidx.camera.camera2.pipe.FrameGraph
+import androidx.camera.camera2.pipe.MemoryEstimator
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 
@@ -41,7 +43,7 @@ import kotlinx.coroutines.test.TestScope
 public class CameraPipeSimulator
 private constructor(
     private val cameraPipeInternal: CameraPipe,
-    private val fakeCameraBackend: FakeCameraBackend,
+    public val fakeCameraBackend: FakeCameraBackend,
     public val fakeSurfaces: FakeSurfaces,
     public val fakeImageReaders: FakeImageReaders,
     public val fakeImageSources: FakeImageSources,
@@ -84,7 +86,7 @@ private constructor(
     override fun createFrameGraph(frameGraphConfig: FrameGraph.Config): FrameGraphSimulator {
         check(!closed.value) { "Cannot interact with CameraPipeSimulator after close!" }
         val frameGraph = cameraPipeInternal.createFrameGraph(frameGraphConfig)
-        val cameraGraph = frameGraph.unwrapAs(CameraGraph::class)
+        val cameraGraph = frameGraph.unwrapAs(CameraGraph::class.java)
         checkNotNull(cameraGraph) { "Failed to unwrap $frameGraph as a CameraGraph!" }
 
         val cameraGraphSimulator =
@@ -193,25 +195,21 @@ private constructor(
     }
 
     public companion object {
+        /**
+         * Create a [CameraPipeSimulator] that intercepts nearly all interactions with the Camera
+         * and allows those interactions to be precisely simulated.
+         */
         public fun create(
-            testScope: TestScope,
             testContext: Context,
-            fakeCameras: List<CameraMetadata> = listOf(FakeCameraMetadata()),
+            testThreads: CameraPipe.ThreadConfig,
+            testCameras: List<CameraMetadata>,
+            memoryEstimator: MemoryEstimator = MemoryEstimator.create(),
         ): CameraPipeSimulator {
-            val fakeCameraBackend =
-                FakeCameraBackend(fakeCameras = fakeCameras.associateBy { it.camera })
-
-            val testScopeDispatcher =
-                StandardTestDispatcher(testScope.testScheduler, "CXCP-TestScope")
-            val testScopeThreadConfig =
-                CameraPipe.ThreadConfig(
-                    testOnlyDispatcher = testScopeDispatcher,
-                    testOnlyScope = testScope,
-                )
-
             val fakeSurfaces = FakeSurfaces()
             val fakeImageReaders = FakeImageReaders(fakeSurfaces)
-            val fakeImageSources = FakeImageSources(fakeImageReaders)
+            val fakeImageSources = FakeImageSources(fakeImageReaders, memoryEstimator)
+            val fakeCameraBackend =
+                FakeCameraBackend(fakeCameras = testCameras.associateBy { it.camera })
 
             val cameraPipe =
                 CameraPipe(
@@ -219,8 +217,9 @@ private constructor(
                         testContext,
                         cameraBackendConfig =
                             CameraBackendConfig(internalBackend = fakeCameraBackend),
-                        threadConfig = testScopeThreadConfig,
+                        threadConfig = testThreads,
                         imageSources = fakeImageSources,
+                        memoryEstimator = memoryEstimator,
                     )
                 )
             return CameraPipeSimulator(
@@ -229,6 +228,37 @@ private constructor(
                 fakeSurfaces,
                 fakeImageReaders,
                 fakeImageSources,
+            )
+        }
+
+        public fun create(
+            testScope: TestScope,
+            testContext: Context,
+            fakeCameras: List<CameraMetadata> = listOf(FakeCameraMetadata()),
+            memoryEstimator: MemoryEstimator = MemoryEstimator.create(),
+        ): CameraPipeSimulator {
+            val testScopeDispatcher =
+                StandardTestDispatcher(testScope.testScheduler, "CXCP-TestScope")
+            val testScopeExecutor = testScopeDispatcher.asExecutor()
+
+            val testScopeThreadConfig =
+                CameraPipe.ThreadConfig(
+                    defaultLightweightExecutor = testScopeExecutor,
+                    defaultBackgroundExecutor = testScopeExecutor,
+                    defaultBlockingExecutor = testScopeExecutor,
+                    defaultCameraExecutor = testScopeExecutor,
+                    defaultCameraHandlerFn = {
+                        throw IllegalStateException(
+                            "Handler should never be accessed from simulator."
+                        )
+                    },
+                    testOnlyScope = testScope,
+                )
+            return create(
+                testContext = testContext,
+                testThreads = testScopeThreadConfig,
+                testCameras = fakeCameras,
+                memoryEstimator = memoryEstimator,
             )
         }
     }

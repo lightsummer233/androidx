@@ -68,7 +68,7 @@ fun Project.configureMavenArtifactUpload(
         }
     }
     afterEvaluate {
-        if (!androidXExtension.shouldPublish()) {
+        if (!androidXExtension.shouldPublish.get()) {
             return@afterEvaluate
         }
         components.configureEach { component ->
@@ -95,17 +95,17 @@ private fun Project.releaseTaskShouldBeRegistered(extension: AndroidXExtension):
     if (plugins.hasPlugin(AppPlugin::class.java)) {
         return false
     }
-    if (!extension.shouldRelease() && !isSnapshotBuild()) {
+    if (!extension.shouldRelease.get() && !isSnapshotBuild()) {
         return false
     }
-    return extension.shouldPublish()
+    return extension.shouldPublish.get()
 }
 
 private fun Project.buildInfoTaskShouldBeRegistered(extension: AndroidXExtension): Boolean {
     if (plugins.hasPlugin(AppPlugin::class.java)) {
         return false
     }
-    return extension.shouldRelease()
+    return extension.shouldRelease.get()
 }
 
 /** Configure publishing for a [SoftwareComponent]. */
@@ -124,6 +124,7 @@ private fun Project.configureComponentPublishing(
      */
     val androidLibrariesSetProvider: Provider<Set<String>> = provider {
         val androidxAndroidProjects = mutableSetOf<String>()
+        if (extension.isIsolatedProjectsEnabled()) return@provider androidxAndroidProjects
         // Check every project is the project map to see if they are an Android Library
         val projectModules = extension.mavenCoordinatesToProjectPathMap
         for ((mavenCoordinates, projectPath) in projectModules) {
@@ -170,7 +171,6 @@ private fun Project.configureComponentPublishing(
             val addStubAar = isKmpAnchor && pomPlatform == PlatformIdentifier.ANDROID.id
             val buildDir = project.layout.buildDirectory
             if (addStubAar) {
-                @Suppress("DEPRECATION") // TODO(aurimas): migrate to new API
                 val minSdk =
                     project.extensions.findByType<LibraryExtension>()?.defaultConfig?.minSdk
                         ?: extensions
@@ -184,7 +184,7 @@ private fun Project.configureComponentPublishing(
                 val stubNamespace =
                     project.group.toString().replace(':', '.') +
                         "." +
-                        project.name.toString().replace('-', '.') +
+                        project.name.replace('-', '.') +
                         ".anchor"
                 val unpackedStubAarTask =
                     tasks.register("unpackedStubAar", UnpackedStubAarTask::class.java) { aarTask ->
@@ -242,14 +242,18 @@ private fun Project.configureComponentPublishing(
         }
     }
 
+    val buildIdProvider = project.providers.getBuildId()
     // Workaround for https://github.com/gradle/gradle/issues/31218
     project.tasks.withType(GenerateModuleMetadata::class.java).configureEach { task ->
         task.doLast {
-            val metadata = task.outputFile.asFile.get()
-            val text = metadata.readText()
-            metadata.writeText(
-                text.replace("\"buildId\": .*".toRegex(), "\"buildId:\": \"${getBuildId()}\"")
-            )
+            if (buildIdProvider.isPresent) {
+                val buildId = buildIdProvider.get()
+                val metadata = task.outputFile.asFile.get()
+                val text = metadata.readText()
+                metadata.writeText(
+                    text.replace("\"buildId\": .*".toRegex(), "\"buildId:\": \"${buildId}\"")
+                )
+            }
         }
     }
 }
@@ -361,7 +365,7 @@ private fun Project.validateCoordinatesAndGetGroup(extension: AndroidXExtension)
 
 private fun Project.addInformativeMetadata(extension: AndroidXExtension, pom: MavenPom) {
     pom.name.set(extension.name)
-    pom.description.set(provider { extension.description })
+    pom.description.set(extension.description)
     pom.url.set(
         provider {
             fun defaultUrl() =
@@ -372,7 +376,7 @@ private fun Project.addInformativeMetadata(extension: AndroidXExtension, pom: Ma
             getAlternativeProjectUrl() ?: defaultUrl()
         }
     )
-    pom.inceptionYear.set(provider { extension.inceptionYear })
+    pom.inceptionYear.set(extension.inceptionYear)
     pom.licenses { licenses ->
         licenses.license { license ->
             license.name.set(extension.license.name)
@@ -382,8 +386,8 @@ private fun Project.addInformativeMetadata(extension: AndroidXExtension, pom: Ma
 
         for (extraLicense in extension.getExtraLicenses()) {
             licenses.license { license ->
-                license.name.set(provider { extraLicense.name })
-                license.url.set(provider { extraLicense.url })
+                license.name.set(provider { extraLicense.name!! })
+                license.url.set(provider { extraLicense.url!! })
                 license.distribution.set("repo")
             }
         }

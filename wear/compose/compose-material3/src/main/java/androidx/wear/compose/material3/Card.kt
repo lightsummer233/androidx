@@ -19,6 +19,7 @@ package androidx.wear.compose.material3
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -49,8 +50,10 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.material3.tokens.CardTokens
 import androidx.wear.compose.material3.tokens.ImageCardTokens
 import androidx.wear.compose.material3.tokens.OutlinedCardTokens
@@ -66,9 +69,12 @@ import androidx.wear.compose.materialcore.Text
  *
  * Cards can be enabled or disabled. A disabled card will not respond to click events.
  *
- * Example of a [Card]:
+ * Example of a [Card] with onClick:
  *
  * @sample androidx.wear.compose.material3.samples.CardSample
+ *
+ * ![CardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_CardSample_CompositeImage.png)
  *
  * Example of [Card] with onLongClick:
  *
@@ -162,6 +168,10 @@ public fun Card(
  * Example of a [Card] with an image background:
  *
  * @sample androidx.wear.compose.material3.samples.ImageCardSample
+ *
+ * ![ImageCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_ImageCardSample_CompositeImage.png)
+ *
  * @param onClick Will be called when the user clicks the card
  * @param containerPainter The [Painter] to use to draw the container image of the [Card], such as
  *   returned by [CardDefaults.containerPainter].
@@ -248,30 +258,42 @@ public fun Card(
  * If more than one composable is provided in the content slot it is the responsibility of the
  * caller to determine how to layout the contents, e.g. provide either a row or a column.
  *
- * Example of an [AppCard]:
+ * Example of an [AppCard] with onClick:
  *
  * @sample androidx.wear.compose.material3.samples.AppCardSample
+ *
+ * ![AppCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_AppCardSample_CompositeImage.png)
  *
  * Example of an [AppCard] with icon:
  *
  * @sample androidx.wear.compose.material3.samples.AppCardWithIconSample
  *
+ * ![AppCardWithIconSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_AppCardWithIconSample_CompositeImage.png)
+ *
  * Example of an [AppCard] with image [content]:
  *
  * @sample androidx.wear.compose.material3.samples.AppCardWithImageSample
  *
+ * ![AppCardWithImageSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_AppCardWithImageSample_CompositeImage.png)
+ *
  * Example of an outlined [AppCard]:
  *
  * @sample androidx.wear.compose.material3.samples.OutlinedAppCardSample
+ *
+ * ![OutlinedAppCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_OutlinedAppCardSample_CompositeImage.png)
  *
  * For more information, see the
  * [Cards](https://developer.android.com/training/wearables/components/cards) guide.
  *
  * @param onClick Will be called when the user clicks the card
  * @param appName A slot for displaying the application name, expected to be a single line of start
- *   aligned text of [Typography.labelSmall]
+ *   aligned text
  * @param title A slot for displaying the title of the card, expected to be one or two lines of
- *   start aligned text of [Typography.titleMedium]
+ *   start aligned text
  * @param modifier Modifier to be applied to the card
  * @param onLongClick Called when this card is long clicked (long-pressed). When this callback is
  *   set, [onLongClickLabel] should be set as well.
@@ -295,7 +317,7 @@ public fun Card(
  * @param appImage A slot for a small ([CardDefaults.AppImageSize]x[CardDefaults.AppImageSize] )
  *   [Image] associated with the application.
  * @param time A slot for displaying the time relevant to the contents of the card, expected to be a
- *   short piece of end aligned text of [Typography.labelSmall].
+ *   short piece of end aligned text
  * @param content The main slot for a content of this card
  */
 @Composable
@@ -316,73 +338,25 @@ public fun AppCard(
     appImage: @Composable (RowScope.() -> Unit)? = null,
     time: @Composable (RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    CardImpl(
+): Unit =
+    AppCardImpl(
         onClick = onClick,
-        containerPainter = null,
-        modifier = modifier.cardSizeModifier(),
+        appName = appName,
+        title = title,
+        modifier = modifier,
         onLongClick = onLongClick,
         onLongClickLabel = onLongClickLabel,
         enabled = enabled,
+        shape = shape,
         colors = colors,
         border = border,
-        interactionSource = interactionSource,
         contentPadding = contentPadding,
+        interactionSource = interactionSource,
         transformation = transformation,
-        shape = shape,
-    ) {
-        // NB We are in ColumnScope, so spacing between elements will be done with Spacer using
-        // Modifier.height().
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                appImage?.let {
-                    appImage()
-                    Spacer(Modifier.width(4.dp))
-                }
-                CompositionLocalProvider(
-                    LocalContentColor provides colors.appNameColor,
-                    LocalTextStyle provides CardTokens.AppNameTypography.value,
-                ) {
-                    appName()
-                }
-            }
-
-            time?.let {
-                Spacer(Modifier.width(6.dp))
-                CompositionLocalProvider(
-                    LocalContentColor provides colors.timeColor,
-                    LocalTextStyle provides CardTokens.TimeTypography.value,
-                ) {
-                    time()
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            content = {
-                CompositionLocalProvider(
-                    LocalContentColor provides colors.titleColor,
-                    LocalTextStyle provides CardTokens.TitleTypography.value,
-                ) {
-                    title()
-                }
-            },
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        CompositionLocalProvider(
-            LocalContentColor provides colors.contentColor,
-            LocalTextStyle provides CardTokens.ContentTypography.value,
-        ) {
-            content()
-        }
-    }
-}
+        appImage = appImage,
+        time = time,
+        content = content,
+    )
 
 /**
  * Opinionated Wear Material 3 [Card] that offers a specific layout to show interactive information
@@ -398,21 +372,33 @@ public fun AppCard(
  * If more than one composable is provided in the [content] slot it is the responsibility of the
  * caller to determine how to layout the contents, e.g. provide either a row or a column.
  *
- * Example of a [TitleCard] with [time], [title] and [content]:
+ * Example of a [TitleCard] with [onClick], [time], [title] and [content]:
  *
  * @sample androidx.wear.compose.material3.samples.TitleCardSample
+ *
+ * ![TitleCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TitleCardSample_CompositeImage.png)
  *
  * Example of a [TitleCard] with [time], [title] and [subtitle]:
  *
  * @sample androidx.wear.compose.material3.samples.TitleCardWithSubtitleAndTimeSample
  *
+ * ![TitleCardWithSubtitleAndTimeSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TitleCardWithSubtitleAndTimeSample_CompositeImage.png)
+ *
  * Example of a [TitleCard] with images [content]:
  *
  * @sample androidx.wear.compose.material3.samples.TitleCardWithMultipleImagesSample
  *
+ * ![TitleCardWithMultipleImagesSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TitleCardWithMultipleImagesSample_CompositeImage.png)
+ *
  * Example of an outlined [TitleCard]:
  *
  * @sample androidx.wear.compose.material3.samples.OutlinedTitleCardSample
+ *
+ * ![OutlinedTitleCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_OutlinedTitleCardSample_CompositeImage.png)
  *
  * For more information, see the
  * [Cards](https://developer.android.com/training/wearables/components/cards) guide.
@@ -511,6 +497,9 @@ public fun TitleCard(
  *
  * @sample androidx.wear.compose.material3.samples.TitleCardWithImageWithTimeAndTitleSample
  *
+ * ![TitleCardWithImageWithTimeAndTitleSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TitleCardWithImageWithTimeAndTitleSample_CompositeImage.png)
+ *
  * For more information, see the
  * [Cards](https://developer.android.com/training/wearables/components/cards) guide.
  *
@@ -600,6 +589,9 @@ public fun TitleCard(
  * Example of an [OutlinedCard]:
  *
  * @sample androidx.wear.compose.material3.samples.OutlinedCardSample
+ *
+ * ![OutlinedCardSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_OutlinedCardSample_CompositeImage.png)
  *
  * For more information, see the
  * [Cards](https://developer.android.com/training/wearables/components/cards) Wear OS Material
@@ -773,8 +765,8 @@ public object CardDefaults {
         )
 
     /**
-     * Creates a [Painter] for the background of an [ImageCard] that displays an image with a scrim
-     * on top to make sure that any content above the background will be legible.
+     * Creates a [Painter] for the background of an [Card] that displays an image with a scrim on
+     * top to make sure that any content above the background will be legible.
      *
      * An Image background is a means to reinforce the meaning of information in a Card, e.g. to
      * help to contextualize the information. Cards should have a content color that contrasts with
@@ -855,6 +847,20 @@ public object CardDefaults {
             bottom = CardVerticalPadding,
         )
 
+    /**
+     * The minimum vertical content padding for the list when a [Card] is placed at the top or
+     * bottom edge. Recommended for use with
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope]'s
+     * [androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope.minimumVerticalContentPadding],
+     * which allows items to choose a preferred content padding for the list.
+     * [TransformingLazyColumn] takes its contentPadding as the maximum of the preferred content
+     * padding values and its own contentPadding parameter.
+     *
+     * @sample androidx.wear.compose.material3.samples.TransformingLazyColumnMinimumVerticalContentPaddingSample
+     */
+    public val minimumVerticalListContentPadding: Dp
+        @Composable get() = screenHeightFraction(LARGE_VERTICAL_CONTENT_PADDING_FRACTION)
+
     /** Additional bottom padding added for TitleCard with an image background */
     public val ImageBottomPadding: Dp = 12.dp
 
@@ -926,7 +932,7 @@ public object CardDefaults {
 }
 
 @Composable
-private fun Modifier.cardSizeModifier(): Modifier = defaultMinSize(minHeight = CardDefaults.Height)
+internal fun Modifier.cardSizeModifier(): Modifier = defaultMinSize(minHeight = CardDefaults.Height)
 
 /**
  * Represents Colors used in [Card]. Unlike other Material 3 components, Cards do not change their
@@ -1003,8 +1009,8 @@ public class CardColors(
 }
 
 @Composable
-private fun CardImpl(
-    onClick: () -> Unit,
+internal fun CardImpl(
+    onClick: (() -> Unit)?,
     containerPainter: Painter?,
     modifier: Modifier,
     onLongClick: (() -> Unit)?,
@@ -1018,32 +1024,44 @@ private fun CardImpl(
     transformation: SurfaceTransformation?,
     content: @Composable ColumnScope.() -> Unit,
 ) =
-    Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .surface(
-                    transformation = transformation,
-                    painter = containerPainter ?: ColorPainter(colors.containerColor),
-                    shape = shape,
-                    border = border,
-                )
-                .combinedClickable(
-                    enabled = enabled,
-                    onClick = onClick,
-                    onLongClick = onLongClick, // NB combinedClickable calls LongPress haptic
-                    onLongClickLabel = onLongClickLabel,
-                    role = null,
-                    indication = ripple(),
-                    interactionSource = interactionSource,
-                )
-                .padding(contentPadding),
-        content = content,
-    )
+    CompositionLocalProvider(LocalContentColor provides colors.contentColor) {
+        Column(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .surface(
+                        transformation = transformation,
+                        painter = containerPainter ?: ColorPainter(colors.containerColor),
+                        shape = shape,
+                        border = border,
+                    )
+                    .then(
+                        if (onClick != null)
+                            Modifier.combinedClickable(
+                                enabled = enabled,
+                                onClick = onClick,
+                                onLongClick =
+                                    onLongClick, // NB combinedClickable calls LongPress haptic
+                                onLongClickLabel = onLongClickLabel,
+                                role = null,
+                                indication = ripple(),
+                                interactionSource = interactionSource,
+                            )
+                        else
+                            Modifier.focusable(
+                                    enabled = true,
+                                    interactionSource = interactionSource,
+                                )
+                                .semantics(mergeDescendants = true) {}
+                    )
+                    .padding(contentPadding),
+            content = content,
+        )
+    }
 
 @Composable
-private fun CardImpl(
-    onClick: () -> Unit,
+internal fun CardImpl(
+    onClick: (() -> Unit)?,
     containerPainter: Painter?,
     title: @Composable RowScope.() -> Unit,
     modifier: Modifier,
@@ -1126,6 +1144,92 @@ private fun CardImpl(
             ) {
                 subtitle()
             }
+        }
+    }
+}
+
+@Composable
+internal fun AppCardImpl(
+    onClick: (() -> Unit)?,
+    appName: @Composable RowScope.() -> Unit,
+    title: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    enabled: Boolean = true,
+    shape: Shape = CardDefaults.shape,
+    colors: CardColors = CardDefaults.cardColors(),
+    border: BorderStroke? = null,
+    contentPadding: PaddingValues = CardDefaults.ContentPadding,
+    interactionSource: MutableInteractionSource? = null,
+    transformation: SurfaceTransformation? = null,
+    appImage: @Composable (RowScope.() -> Unit)? = null,
+    time: @Composable (RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    CardImpl(
+        onClick = onClick,
+        containerPainter = null,
+        modifier = modifier.cardSizeModifier(),
+        onLongClick = onLongClick,
+        onLongClickLabel = onLongClickLabel,
+        enabled = enabled,
+        colors = colors,
+        border = border,
+        interactionSource = interactionSource,
+        contentPadding = contentPadding,
+        transformation = transformation,
+        shape = shape,
+    ) {
+        // NB We are in ColumnScope, so spacing between elements will be done with Spacer using
+        // Modifier.height().
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                appImage?.let {
+                    appImage()
+                    Spacer(Modifier.width(4.dp))
+                }
+                CompositionLocalProvider(
+                    LocalContentColor provides colors.appNameColor,
+                    LocalTextStyle provides CardTokens.AppNameTypography.value,
+                ) {
+                    appName()
+                }
+            }
+
+            time?.let {
+                Spacer(Modifier.width(6.dp))
+                CompositionLocalProvider(
+                    LocalContentColor provides colors.timeColor,
+                    LocalTextStyle provides CardTokens.TimeTypography.value,
+                ) {
+                    time()
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            content = {
+                CompositionLocalProvider(
+                    LocalContentColor provides colors.titleColor,
+                    LocalTextStyle provides CardTokens.TitleTypography.value,
+                ) {
+                    title()
+                }
+            },
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        CompositionLocalProvider(
+            LocalContentColor provides colors.contentColor,
+            LocalTextStyle provides CardTokens.ContentTypography.value,
+        ) {
+            content()
         }
     }
 }

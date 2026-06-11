@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.tooling.CompositionGroup
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -52,11 +53,14 @@ import androidx.compose.ui.tooling.animation.AnimationSearch
 import androidx.compose.ui.tooling.animation.PreviewAnimationClock
 import androidx.compose.ui.tooling.data.Group
 import androidx.compose.ui.tooling.data.NodeGroup
+import androidx.compose.ui.tooling.data.SourceContext
 import androidx.compose.ui.tooling.data.SourceLocation
 import androidx.compose.ui.tooling.data.UiToolingDataApi
 import androidx.compose.ui.tooling.data.asTree
+import androidx.compose.ui.tooling.data.makeTree
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import androidx.compose.ui.tooling.preview.PreviewWrapperProvider
 import androidx.compose.ui.unit.IntRect
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
@@ -70,6 +74,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import java.lang.reflect.Method
+import org.jetbrains.annotations.TestOnly
 
 private const val TOOLS_NS_URI = "http://schemas.android.com/tools"
 private const val DESIGN_INFO_METHOD = "getDesignInfo"
@@ -175,8 +180,6 @@ internal class ComposeViewAdapter : FrameLayout {
     /** Callback invoked when onDraw has been called. */
     private var onDraw = {}
 
-    internal var stitchTrees = true
-
     private val debugBoundsPaint =
         Paint().apply {
             pathEffect = DashPathEffect(floatArrayOf(5f, 10f, 15f, 20f), 0f)
@@ -235,11 +238,36 @@ internal class ComposeViewAdapter : FrameLayout {
         )
     }
 
+    /** This function is called recursively from [TreeBuilder.mapTree] in Post-Order (LRN). */
+    private fun toViewInfoFactory(
+        group: CompositionGroup,
+        context: SourceContext,
+        children: List<ViewInfo>,
+        childrenToStitch: List<ViewInfo>?,
+    ): ViewInfo {
+        var allChildren = children
+        if (childrenToStitch != null) {
+            allChildren = children + childrenToStitch!!
+        }
+        return ViewInfo(
+            context.location?.sourceFile ?: "",
+            context.location?.lineNumber ?: -1,
+            context.bounds,
+            context.location,
+            allChildren,
+            group.node as? LayoutInfo,
+            context.name,
+        )
+    }
+
     /** Processes the recorded slot table and re-generates the [viewInfos] attribute. */
     private fun processViewInfos() {
-        val newViewInfos = slotTableRecord.store.map { it.asTree().toViewInfo() }.toList()
-
-        viewInfos = if (stitchTrees) stitchTrees(newViewInfos) else newViewInfos
+        viewInfos =
+            slotTableRecord.store.makeTree(
+                prepareResult = {},
+                createNode = ::toViewInfoFactory,
+                createResult = { _, out, _ -> out },
+            )
 
         if (debugViewInfos) {
             val debugString = viewInfos.toDebugString()
@@ -275,7 +303,7 @@ internal class ComposeViewAdapter : FrameLayout {
     private fun findAndTrackAnimations() {
         val slotTrees = slotTableRecord.store.map { it.asTree() }
         val isAnimationPreview = ::clock.isInitialized
-        AnimationSearch(::clock, ::requestLayout).let {
+        AnimationSearch(::clock).let {
             hasAnimations = it.searchAny(slotTrees)
             if (isAnimationPreview && hasAnimations) {
                 it.attachAllAnimations(slotTrees)
@@ -375,6 +403,10 @@ internal class ComposeViewAdapter : FrameLayout {
     /** Clock that controls the animations defined in the context of this [ComposeViewAdapter]. */
     @VisibleForTesting internal lateinit var clock: PreviewAnimationClock
 
+    @get:TestOnly
+    internal val clockInitialized: Boolean
+        get() = this::clock.isInitialized
+
     /** Wraps a given [Preview] method an does any necessary setup. */
     @Composable
     private fun WrapPreview(content: @Composable () -> Unit) {
@@ -390,6 +422,64 @@ internal class ComposeViewAdapter : FrameLayout {
         ) {
             Inspectable(slotTableRecord, content)
         }
+    }
+
+    @SuppressLint("VisibleForTests")
+    @Suppress("DEPRECATION")
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Composable
+    private fun InvokeComposableViaReflection(
+        className: String,
+        methodName: String,
+        parameterProvider: Class<out PreviewParameterProvider<*>>?,
+        parameterProviderIndex: Int,
+        animationClockStartTime: Long,
+    ) {
+        val composer = currentComposer
+        // We need to delay the reflection instantiation of the class until we are in
+        // the composable to ensure all the right initialization has happened and the
+        // Composable class loads correctly.
+        val innerComposable =
+            @Composable {
+                try {
+                    ComposableInvoker.invokeComposable(
+                        className,
+                        methodName,
+                        composer,
+                        *getPreviewProviderParameters(parameterProvider, parameterProviderIndex),
+                    )
+                } catch (t: Throwable) {
+                    // If there is an exception, store it for later but do not catch it
+                    // so compose can handle it and dispose correctly.
+                    var exception: Throwable = t
+                    // Find the root cause and use that for the delayedException.
+                    while (exception is ReflectiveOperationException) {
+                        exception = exception.cause ?: break
+                    }
+                    delayedException.set(exception)
+                    throw t
+                }
+            }
+        if (animationClockStartTime >= 0) {
+            // When animation inspection is enabled, i.e. when a valid (non-negative)
+            // `animationClockStartTime` is passed, set the Preview Animation Clock.
+            // This clock will control the animations defined in this
+            // `ComposeViewAdapter` from Android Studio.
+            clock =
+                PreviewAnimationClock(requestLayout = ::requestLayout) {
+                    // Invalidate the descendants of this ComposeViewAdapter's only
+                    // grandchild (an AndroidOwner) when setting the clock time to make
+                    // sure the Compose Preview will animate when the states are read
+                    // inside the draw scope.
+                    val composeView = getChildAt(0) as ComposeView
+                    (composeView.getChildAt(0) as? ViewRootForTest)?.invalidateDescendants()
+                    // Send pending apply notifications to ensure the animation duration
+                    // will be read in the correct frame.
+                    Snapshot.sendApplyNotifications()
+                }
+        }
+
+        innerComposable()
     }
 
     /**
@@ -418,6 +508,7 @@ internal class ComposeViewAdapter : FrameLayout {
     internal fun init(
         className: String,
         methodName: String,
+        previewWrapperProvider: Class<out PreviewWrapperProvider>? = null,
         parameterProvider: Class<out PreviewParameterProvider<*>>? = null,
         parameterProviderIndex: Int = 0,
         debugPaintBounds: Boolean = false,
@@ -434,62 +525,28 @@ internal class ComposeViewAdapter : FrameLayout {
         this.lookForDesignInfoProviders = lookForDesignInfoProviders
         this.designInfoProvidersArgument = designInfoProvidersArgument ?: ""
         this.onDraw = onDraw
-
         previewComposition =
             @Composable {
                 SideEffect(onCommit)
-
                 WrapPreview {
-                    val composer = currentComposer
-                    // We need to delay the reflection instantiation of the class until we are in
-                    // the
-                    // composable to ensure all the right initialization has happened and the
-                    // Composable
-                    // class loads correctly.
-                    val composable = {
-                        try {
-                            ComposableInvoker.invokeComposable(
-                                className,
-                                methodName,
-                                composer,
-                                *getPreviewProviderParameters(
+                    // The [PreviewWrapperProvider] allows for custom behavior logic to be
+                    // applied to the preview content.
+                    // If a wrapper class is specified, we instantiate it and call its [Wrap]
+                    // function, passing the composable function as the content. This enables
+                    // features like Remote Compose, custom theme injection, or specialized
+                    // layout containers.
+                    instantiatePreviewWrapperProvider(previewWrapperProvider)
+                        .Wrap(
+                            @Composable {
+                                InvokeComposableViaReflection(
+                                    className,
+                                    methodName,
                                     parameterProvider,
                                     parameterProviderIndex,
-                                ),
-                            )
-                        } catch (t: Throwable) {
-                            // If there is an exception, store it for later but do not catch it so
-                            // compose can handle it and dispose correctly.
-                            var exception: Throwable = t
-                            // Find the root cause and use that for the delayedException.
-                            while (exception is ReflectiveOperationException) {
-                                exception = exception.cause ?: break
+                                    animationClockStartTime,
+                                )
                             }
-                            delayedException.set(exception)
-                            throw t
-                        }
-                    }
-                    if (animationClockStartTime >= 0) {
-                        // When animation inspection is enabled, i.e. when a valid (non-negative)
-                        // `animationClockStartTime` is passed, set the Preview Animation Clock.
-                        // This
-                        // clock will control the animations defined in this `ComposeViewAdapter`
-                        // from Android Studio.
-                        clock = PreviewAnimationClock {
-                            // Invalidate the descendants of this ComposeViewAdapter's only
-                            // grandchild
-                            // (an AndroidOwner) when setting the clock time to make sure the
-                            // Compose
-                            // Preview will animate when the states are read inside the draw scope.
-                            val composeView = getChildAt(0) as ComposeView
-                            (composeView.getChildAt(0) as? ViewRootForTest)?.invalidateDescendants()
-                            // Send pending apply notifications to ensure the animation duration
-                            // will
-                            // be read in the correct frame.
-                            Snapshot.sendApplyNotifications()
-                        }
-                    }
-                    composable()
+                        )
                 }
             }
         composeView.setContent(previewComposition)
@@ -525,6 +582,12 @@ internal class ComposeViewAdapter : FrameLayout {
         val composableName = attrs.getAttributeValue(TOOLS_NS_URI, "composableName") ?: return
         val className = composableName.substringBeforeLast('.')
         val methodName = composableName.substringAfterLast('.')
+
+        val previewWrapperProviderClass =
+            attrs
+                .getAttributeValue(TOOLS_NS_URI, "previewWrapperProviderClass")
+                ?.asPreviewWrapperProviderClass()
+
         val parameterProviderIndex =
             attrs.getAttributeIntValue(TOOLS_NS_URI, "parameterProviderIndex", 0)
         val parameterProviderClass =
@@ -542,6 +605,7 @@ internal class ComposeViewAdapter : FrameLayout {
         init(
             className = className,
             methodName = methodName,
+            previewWrapperProvider = previewWrapperProviderClass,
             parameterProvider = parameterProviderClass,
             parameterProviderIndex = parameterProviderIndex,
             debugPaintBounds =

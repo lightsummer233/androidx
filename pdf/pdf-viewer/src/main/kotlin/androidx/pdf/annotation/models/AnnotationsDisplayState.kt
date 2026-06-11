@@ -18,26 +18,25 @@ package androidx.pdf.annotation.models
 
 import android.graphics.Matrix
 import androidx.annotation.RestrictTo
-import androidx.pdf.annotation.draftstate.ImmutableAnnotationEditsDraftState
 
 /**
  * Represents the complete display state for annotations on a PDF document.
  *
- * @property draftState The immutable snapshot of the current annotation edits.
  * @property transformationMatrices A map where the key is the page number (0-indexed) and the value
  *   is the [Matrix] required to transform the annotations for that page from PDF coordinates to
  *   screen coordinates, accounting for zoom and pan.
+ * @property visiblePageAnnotations map of annotations currently visible on screen by page.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 public data class AnnotationsDisplayState(
-    val draftState: ImmutableAnnotationEditsDraftState,
     val transformationMatrices: Map<Int, Matrix>,
+    val visiblePageAnnotations: VisiblePdfAnnotations = VisiblePdfAnnotations.EMPTY,
 ) {
     public companion object {
         public val EMPTY: AnnotationsDisplayState =
             AnnotationsDisplayState(
-                draftState = ImmutableAnnotationEditsDraftState(edits = HashMap()),
                 transformationMatrices = emptyMap(),
+                visiblePageAnnotations = VisiblePdfAnnotations.EMPTY,
             )
     }
 }

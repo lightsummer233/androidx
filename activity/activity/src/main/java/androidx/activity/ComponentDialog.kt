@@ -28,7 +28,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.navigationevent.DirectNavigationEventInputHandler
+import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.setViewTreeNavigationEventDispatcherOwner
@@ -38,7 +38,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /** Base class for dialogs that enables composition of higher level components. */
-open class ComponentDialog
+public open class ComponentDialog
 @JvmOverloads
 constructor(context: Context, @StyleRes themeResId: Int = 0) :
     Dialog(context, themeResId),
@@ -61,10 +61,10 @@ constructor(context: Context, @StyleRes themeResId: Int = 0) :
 
     // Input from for `ComponentDialog.onBackPressed()`, which can get called when API < 33 or
     // when `android:enableOnBackInvokedCallback` is `false`.
-    private val onBackPressedInputHandler: DirectNavigationEventInputHandler by lazy {
-        val inputHandler = DirectNavigationEventInputHandler()
-        navigationEventDispatcher.addInputHandler(inputHandler)
-        inputHandler
+    private val onBackPressedInput: DirectNavigationEventInput by lazy {
+        val input = DirectNavigationEventInput()
+        navigationEventDispatcher.addInput(input)
+        input
     }
 
     override fun onSaveInstanceState(): Bundle {
@@ -125,7 +125,7 @@ constructor(context: Context, @StyleRes themeResId: Int = 0) :
       to one or more {@link OnBackPressedCallback} objects."""
     )
     override fun onBackPressed() {
-        onBackPressedInputHandler.handleOnCompleted()
+        onBackPressedInput.backCompleted()
     }
 
     override fun setContentView(layoutResID: Int) {
@@ -153,7 +153,7 @@ constructor(context: Context, @StyleRes themeResId: Int = 0) :
      * attach listeners will see them already present.
      */
     @CallSuper
-    open fun initializeViewTreeOwners() {
+    public open fun initializeViewTreeOwners() {
         window!!.decorView.setViewTreeLifecycleOwner(this)
         window!!.decorView.setViewTreeOnBackPressedDispatcherOwner(this)
         window!!.decorView.setViewTreeSavedStateRegistryOwner(this)

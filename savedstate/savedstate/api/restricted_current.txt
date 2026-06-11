@@ -2,9 +2,19 @@
 package androidx.savedstate {
 
   public final class SavedStateKt {
+    method @KotlinOnly public static inline <reified T> T getKotlinSerializable(androidx.savedstate.SavedStateReader, String key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @KotlinOnly public static <T> T getKotlinSerializable(androidx.savedstate.SavedStateReader, kotlinx.serialization.KSerializer<T> deserializer, String key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly public static <T> T getKotlinSerializable-FwvpL2Y(android.os.Bundle, kotlinx.serialization.KSerializer<T>, String, androidx.savedstate.serialization.SavedStateConfiguration);
+    method @BytecodeOnly public static Object! getKotlinSerializable-FwvpL2Y$default(android.os.Bundle!, kotlinx.serialization.KSerializer!, String!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
+    method @KotlinOnly public static inline <reified T> void putKotlinSerializable(androidx.savedstate.SavedStateWriter, String key, T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @KotlinOnly public static <T> void putKotlinSerializable(androidx.savedstate.SavedStateWriter, kotlinx.serialization.KSerializer<T> serializer, String key, T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly public static <T> void putKotlinSerializable-xOxc9nE(android.os.Bundle, kotlinx.serialization.KSerializer<T>, String, T, androidx.savedstate.serialization.SavedStateConfiguration);
+    method @BytecodeOnly public static void putKotlinSerializable-xOxc9nE$default(android.os.Bundle!, kotlinx.serialization.KSerializer!, String!, Object!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
     method public static inline <T> T read(android.os.Bundle, kotlin.jvm.functions.Function1<? super androidx.savedstate.SavedStateReader,? extends T> block);
     method public static inline android.os.Bundle savedState(android.os.Bundle initialState, optional kotlin.jvm.functions.Function1<? super androidx.savedstate.SavedStateWriter,kotlin.Unit> builderAction);
     method public static inline android.os.Bundle savedState(optional java.util.Map<java.lang.String,? extends java.lang.Object?> initialState, optional kotlin.jvm.functions.Function1<? super androidx.savedstate.SavedStateWriter,kotlin.Unit> builderAction);
+    method @BytecodeOnly public static android.os.Bundle! savedState$default(android.os.Bundle!, kotlin.jvm.functions.Function1!, int, Object!);
+    method @BytecodeOnly public static android.os.Bundle! savedState$default(java.util.Map!, kotlin.jvm.functions.Function1!, int, Object!);
     method public static inline <T> T write(android.os.Bundle, kotlin.jvm.functions.Function1<? super androidx.savedstate.SavedStateWriter,? extends T> block);
   }
 
@@ -82,10 +92,10 @@ package androidx.savedstate {
     method @BytecodeOnly public static Integer? getIntOrNull-impl(android.os.Bundle!, String);
     method @KotlinOnly public inline <reified T extends java.io.Serializable> T getJavaSerializable(String key);
     method @KotlinOnly public <T extends java.io.Serializable> T getJavaSerializable(String key, kotlin.reflect.KClass<T> serializableClass);
-    method @BytecodeOnly public static <T extends java.io.Serializable> T getJavaSerializable-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends java.io.Serializable> T getJavaSerializable-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends java.io.Serializable> T? getJavaSerializableOrNull(String key);
     method @KotlinOnly public <T extends java.io.Serializable> T? getJavaSerializableOrNull(String key, kotlin.reflect.KClass<T> serializableClass);
-    method @BytecodeOnly public static <T extends java.io.Serializable> T? getJavaSerializableOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends java.io.Serializable> T? getJavaSerializableOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public long getLong(String key);
     method @BytecodeOnly public static long getLong-impl(android.os.Bundle!, String);
     method @KotlinOnly public long[] getLongArray(String key);
@@ -96,22 +106,22 @@ package androidx.savedstate {
     method @BytecodeOnly public static Long? getLongOrNull-impl(android.os.Bundle!, String);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> T getParcelable(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> T getParcelable(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> T getParcelable-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> T getParcelable-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> T[] getParcelableArray(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> T[] getParcelableArray(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> T![] getParcelableArray-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> T[] getParcelableArray-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> T[]? getParcelableArrayOrNull(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> T[]? getParcelableArrayOrNull(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> T![]? getParcelableArrayOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> T[]? getParcelableArrayOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> java.util.List<T> getParcelableList(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> java.util.List<T> getParcelableList(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> java.util.List<T!> getParcelableList-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> java.util.List<T> getParcelableList-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> java.util.List<T>? getParcelableListOrNull(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> java.util.List<T>? getParcelableListOrNull(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> java.util.List<T!>? getParcelableListOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> java.util.List<T>? getParcelableListOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> T? getParcelableOrNull(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> T? getParcelableOrNull(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> T? getParcelableOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> T? getParcelableOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public android.os.Bundle getSavedState(String key);
     method @BytecodeOnly public static android.os.Bundle getSavedState-impl(android.os.Bundle!, String);
     method @KotlinOnly public android.os.Bundle[] getSavedStateArray(String key);
@@ -134,10 +144,10 @@ package androidx.savedstate {
     method @BytecodeOnly public static android.util.Size? getSizeOrNull-impl(android.os.Bundle!, String);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> android.util.SparseArray<T> getSparseParcelableArray(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> android.util.SparseArray<T> getSparseParcelableArray(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> android.util.SparseArray<T!> getSparseParcelableArray-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> android.util.SparseArray<T> getSparseParcelableArray-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public inline <reified T extends android.os.Parcelable> android.util.SparseArray<T>? getSparseParcelableArrayOrNull(String key);
     method @KotlinOnly public <T extends android.os.Parcelable> android.util.SparseArray<T>? getSparseParcelableArrayOrNull(String key, kotlin.reflect.KClass<T> parcelableClass);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> android.util.SparseArray<T!>? getSparseParcelableArrayOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> android.util.SparseArray<T>? getSparseParcelableArrayOrNull-impl(android.os.Bundle!, String, kotlin.reflect.KClass<T>);
     method @KotlinOnly public String getString(String key);
     method @BytecodeOnly public static String getString-impl(android.os.Bundle!, String);
     method @KotlinOnly public String[] getStringArray(String key);
@@ -168,7 +178,7 @@ package androidx.savedstate {
   public final class SavedStateRegistry {
     method @MainThread public android.os.Bundle? consumeRestoredStateForKey(String key);
     method public androidx.savedstate.SavedStateRegistry.SavedStateProvider? getSavedStateProvider(String key);
-    method @MainThread public boolean isRestored();
+    method @InaccessibleFromKotlin @MainThread public boolean isRestored();
     method @MainThread public void registerSavedStateProvider(String key, androidx.savedstate.SavedStateRegistry.SavedStateProvider provider);
     method @MainThread public void runOnNextRecreation(Class<? extends androidx.savedstate.SavedStateRegistry.AutoRecreated> clazz);
     method @MainThread public void unregisterSavedStateProvider(String key);
@@ -185,7 +195,7 @@ package androidx.savedstate {
 
   public final class SavedStateRegistryController {
     method public static androidx.savedstate.SavedStateRegistryController create(androidx.savedstate.SavedStateRegistryOwner owner);
-    method public androidx.savedstate.SavedStateRegistry getSavedStateRegistry();
+    method @InaccessibleFromKotlin public androidx.savedstate.SavedStateRegistry getSavedStateRegistry();
     method @MainThread public void performAttach();
     method @MainThread public void performRestore(android.os.Bundle? savedState);
     method @MainThread public void performSave(android.os.Bundle outBundle);
@@ -198,8 +208,13 @@ package androidx.savedstate {
   }
 
   public interface SavedStateRegistryOwner extends androidx.lifecycle.LifecycleOwner {
-    method public androidx.savedstate.SavedStateRegistry getSavedStateRegistry();
+    method @InaccessibleFromKotlin public androidx.savedstate.SavedStateRegistry getSavedStateRegistry();
     property public abstract androidx.savedstate.SavedStateRegistry savedStateRegistry;
+  }
+
+  public final class SavedStateRegistryOwnerFactory {
+    method @KotlinOnly public static androidx.savedstate.SavedStateRegistryOwner SavedStateRegistryOwner(androidx.savedstate.SavedStateRegistry savedStateRegistry, androidx.lifecycle.Lifecycle lifecycle);
+    method @InaccessibleFromKotlin public static androidx.savedstate.SavedStateRegistryOwner create(androidx.savedstate.SavedStateRegistry savedStateRegistry, androidx.lifecycle.Lifecycle lifecycle);
   }
 
   @kotlin.jvm.JvmInline public final value class SavedStateWriter {
@@ -251,9 +266,9 @@ package androidx.savedstate {
     method @KotlinOnly public <T extends android.os.Parcelable> void putParcelable(String key, T value);
     method @BytecodeOnly public static <T extends android.os.Parcelable> void putParcelable-impl(android.os.Bundle!, String, T);
     method @KotlinOnly public <T extends android.os.Parcelable> void putParcelableArray(String key, T[] value);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> void putParcelableArray-impl(android.os.Bundle!, String, T![]);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> void putParcelableArray-impl(android.os.Bundle!, String, T[]);
     method @KotlinOnly public <T extends android.os.Parcelable> void putParcelableList(String key, java.util.List<T> value);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> void putParcelableList-impl(android.os.Bundle!, String, java.util.List<? extends T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> void putParcelableList-impl(android.os.Bundle!, String, java.util.List<? extends T>);
     method @KotlinOnly public void putSavedState(String key, android.os.Bundle value);
     method @BytecodeOnly public static void putSavedState-impl(android.os.Bundle!, String, android.os.Bundle);
     method @KotlinOnly public void putSavedStateArray(String key, android.os.Bundle[] value);
@@ -265,7 +280,7 @@ package androidx.savedstate {
     method @KotlinOnly public void putSizeF(String key, android.util.SizeF value);
     method @BytecodeOnly public static void putSizeF-impl(android.os.Bundle!, String, android.util.SizeF);
     method @KotlinOnly public <T extends android.os.Parcelable> void putSparseParcelableArray(String key, android.util.SparseArray<T> value);
-    method @BytecodeOnly public static <T extends android.os.Parcelable> void putSparseParcelableArray-impl(android.os.Bundle!, String, android.util.SparseArray<T!>);
+    method @BytecodeOnly public static <T extends android.os.Parcelable> void putSparseParcelableArray-impl(android.os.Bundle!, String, android.util.SparseArray<T>);
     method @KotlinOnly public void putString(String key, String value);
     method @BytecodeOnly public static void putString-impl(android.os.Bundle!, String, String);
     method @KotlinOnly public void putStringArray(String key, String[] value);
@@ -286,8 +301,10 @@ package androidx.savedstate {
   }
 
   public final class ViewTreeSavedStateRegistryOwner {
-    method public static androidx.savedstate.SavedStateRegistryOwner? get(android.view.View);
-    method public static void set(android.view.View, androidx.savedstate.SavedStateRegistryOwner? owner);
+    method @KotlinOnly public static androidx.savedstate.SavedStateRegistryOwner? findViewTreeSavedStateRegistryOwner(android.view.View);
+    method @InaccessibleFromKotlin public static androidx.savedstate.SavedStateRegistryOwner? get(android.view.View);
+    method @InaccessibleFromKotlin public static void set(android.view.View, androidx.savedstate.SavedStateRegistryOwner? owner);
+    method @KotlinOnly public static void setViewTreeSavedStateRegistryOwner(android.view.View, androidx.savedstate.SavedStateRegistryOwner? owner);
   }
 
   public typealias SavedState = android.os.Bundle;
@@ -305,9 +322,9 @@ package androidx.savedstate.serialization {
   }
 
   public final class SavedStateConfiguration {
-    method public int getClassDiscriminatorMode();
-    method public boolean getEncodeDefaults();
-    method public kotlinx.serialization.modules.SerializersModule getSerializersModule();
+    method @InaccessibleFromKotlin public int getClassDiscriminatorMode();
+    method @InaccessibleFromKotlin public boolean getEncodeDefaults();
+    method @InaccessibleFromKotlin public kotlinx.serialization.modules.SerializersModule getSerializersModule();
     property public int classDiscriminatorMode;
     property public boolean encodeDefaults;
     property public kotlinx.serialization.modules.SerializersModule serializersModule;
@@ -316,12 +333,12 @@ package androidx.savedstate.serialization {
   }
 
   public static final class SavedStateConfiguration.Builder {
-    method public int getClassDiscriminatorMode();
-    method public boolean getEncodeDefaults();
-    method public kotlinx.serialization.modules.SerializersModule getSerializersModule();
-    method public void setClassDiscriminatorMode(int);
-    method public void setEncodeDefaults(boolean);
-    method public void setSerializersModule(kotlinx.serialization.modules.SerializersModule);
+    method @InaccessibleFromKotlin public int getClassDiscriminatorMode();
+    method @InaccessibleFromKotlin public boolean getEncodeDefaults();
+    method @InaccessibleFromKotlin public kotlinx.serialization.modules.SerializersModule getSerializersModule();
+    method @InaccessibleFromKotlin public void setClassDiscriminatorMode(int);
+    method @InaccessibleFromKotlin public void setEncodeDefaults(boolean);
+    method @InaccessibleFromKotlin public void setSerializersModule(kotlinx.serialization.modules.SerializersModule);
     property public int classDiscriminatorMode;
     property public boolean encodeDefaults;
     property public kotlinx.serialization.modules.SerializersModule serializersModule;
@@ -334,24 +351,38 @@ package androidx.savedstate.serialization {
   public final class SavedStateConfigurationKt {
     method public static androidx.savedstate.serialization.SavedStateConfiguration SavedStateConfiguration(optional androidx.savedstate.serialization.SavedStateConfiguration from, kotlin.jvm.functions.Function1<? super androidx.savedstate.serialization.SavedStateConfiguration.Builder,kotlin.Unit> builderAction);
     method public static androidx.savedstate.serialization.SavedStateConfiguration SavedStateConfiguration(kotlin.jvm.functions.Function1<? super androidx.savedstate.serialization.SavedStateConfiguration.Builder,kotlin.Unit> builderAction);
+    method @BytecodeOnly public static androidx.savedstate.serialization.SavedStateConfiguration! SavedStateConfiguration$default(androidx.savedstate.serialization.SavedStateConfiguration!, kotlin.jvm.functions.Function1!, int, Object!);
   }
 
   public final class SavedStateDecoderKt {
     method @KotlinOnly public static inline <reified T> T decodeFromSavedState(android.os.Bundle savedState, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
-    method public static <T> T decodeFromSavedState(kotlinx.serialization.DeserializationStrategy<? extends T> deserializer, android.os.Bundle savedState);
-    method public static <T> T decodeFromSavedState(kotlinx.serialization.DeserializationStrategy<? extends T> deserializer, android.os.Bundle savedState, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly @Deprecated public static Object! decodeFromSavedState(kotlinx.serialization.DeserializationStrategy!, android.os.Bundle!);
+    method @BytecodeOnly @Deprecated public static Object! decodeFromSavedState(kotlinx.serialization.DeserializationStrategy!, android.os.Bundle!, androidx.savedstate.serialization.SavedStateConfiguration!);
+    method @KotlinOnly public static <T> T decodeFromSavedState(kotlinx.serialization.DeserializationStrategy<T> deserializer, android.os.Bundle savedState, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly @Deprecated public static Object! decodeFromSavedState$default(kotlinx.serialization.DeserializationStrategy!, android.os.Bundle!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
+    method @InaccessibleFromKotlin public static <T> T decodeFromSavedStateNullable(kotlinx.serialization.DeserializationStrategy<? extends T> deserializer, android.os.Bundle savedState);
+    method @InaccessibleFromKotlin public static <T> T decodeFromSavedStateNullable(kotlinx.serialization.DeserializationStrategy<? extends T> deserializer, android.os.Bundle savedState, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly public static Object! decodeFromSavedStateNullable$default(kotlinx.serialization.DeserializationStrategy!, android.os.Bundle!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
   }
 
   public final class SavedStateEncoderKt {
-    method public static <T> android.os.Bundle encodeToSavedState(kotlinx.serialization.SerializationStrategy<? super T> serializer, T value);
-    method public static <T> android.os.Bundle encodeToSavedState(kotlinx.serialization.SerializationStrategy<? super T> serializer, T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly @Deprecated public static android.os.Bundle! encodeToSavedState(kotlinx.serialization.SerializationStrategy!, Object!);
+    method @BytecodeOnly @Deprecated public static android.os.Bundle! encodeToSavedState(kotlinx.serialization.SerializationStrategy!, Object!, androidx.savedstate.serialization.SavedStateConfiguration!);
+    method @KotlinOnly public static <T> android.os.Bundle encodeToSavedState(kotlinx.serialization.SerializationStrategy<T> serializer, T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
     method @KotlinOnly public static inline <reified T> android.os.Bundle encodeToSavedState(T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly @Deprecated public static android.os.Bundle! encodeToSavedState$default(kotlinx.serialization.SerializationStrategy!, Object!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
+    method @InaccessibleFromKotlin public static <T> android.os.Bundle encodeToSavedStateNullable(kotlinx.serialization.SerializationStrategy<? super T> serializer, T value);
+    method @InaccessibleFromKotlin public static <T> android.os.Bundle encodeToSavedStateNullable(kotlinx.serialization.SerializationStrategy<? super T> serializer, T value, optional androidx.savedstate.serialization.SavedStateConfiguration configuration);
+    method @BytecodeOnly public static android.os.Bundle! encodeToSavedStateNullable$default(kotlinx.serialization.SerializationStrategy!, Object!, androidx.savedstate.serialization.SavedStateConfiguration!, int, Object!);
   }
 
   public final class SavedStateRegistryOwnerDelegateKt {
     method @KotlinOnly public static inline <reified T> kotlin.properties.ReadWriteProperty<java.lang.Object?,T> saved(androidx.savedstate.SavedStateRegistryOwner, optional String? key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration, kotlin.jvm.functions.Function0<T> init);
     method @BytecodeOnly @Deprecated public static kotlin.properties.ReadWriteProperty! saved(androidx.savedstate.SavedStateRegistryOwner!, kotlinx.serialization.KSerializer!, String!, androidx.savedstate.serialization.SavedStateConfiguration!, kotlin.jvm.functions.Function0!);
-    method public static <T> kotlin.properties.ReadWriteProperty<java.lang.Object?,T> savedNullable(androidx.savedstate.SavedStateRegistryOwner, kotlinx.serialization.KSerializer<T> serializer, optional String? key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration, kotlin.jvm.functions.Function0<? extends T> init);
+    method @KotlinOnly public static <T> kotlin.properties.ReadWriteProperty<java.lang.Object?,T> saved(androidx.savedstate.SavedStateRegistryOwner, kotlinx.serialization.KSerializer<T> serializer, optional String? key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration, kotlin.jvm.functions.Function0<T> init);
+    method @BytecodeOnly @Deprecated public static kotlin.properties.ReadWriteProperty! saved$default(androidx.savedstate.SavedStateRegistryOwner!, kotlinx.serialization.KSerializer!, String!, androidx.savedstate.serialization.SavedStateConfiguration!, kotlin.jvm.functions.Function0!, int, Object!);
+    method @InaccessibleFromKotlin public static <T> kotlin.properties.ReadWriteProperty<java.lang.Object?,T> savedNullable(androidx.savedstate.SavedStateRegistryOwner, kotlinx.serialization.KSerializer<T> serializer, optional String? key, optional androidx.savedstate.serialization.SavedStateConfiguration configuration, kotlin.jvm.functions.Function0<? extends T> init);
+    method @BytecodeOnly public static kotlin.properties.ReadWriteProperty! savedNullable$default(androidx.savedstate.SavedStateRegistryOwner!, kotlinx.serialization.KSerializer!, String!, androidx.savedstate.serialization.SavedStateConfiguration!, kotlin.jvm.functions.Function0!, int, Object!);
   }
 
 }
@@ -361,7 +392,7 @@ package androidx.savedstate.serialization.serializers {
   public abstract class JavaSerializableSerializer<T extends java.io.Serializable> implements kotlinx.serialization.KSerializer<T> {
     ctor public JavaSerializableSerializer();
     method public final T deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public final kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public final kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public final void serialize(kotlinx.serialization.encoding.Encoder encoder, T value);
     property public final kotlinx.serialization.descriptors.SerialDescriptor descriptor;
   }
@@ -369,7 +400,7 @@ package androidx.savedstate.serialization.serializers {
   public final class MutableStateFlowSerializer<T> implements kotlinx.serialization.KSerializer<kotlinx.coroutines.flow.MutableStateFlow<T>> {
     ctor public MutableStateFlowSerializer(kotlinx.serialization.KSerializer<T> valueSerializer);
     method public kotlinx.coroutines.flow.MutableStateFlow<T> deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public void serialize(kotlinx.serialization.encoding.Encoder encoder, kotlinx.coroutines.flow.MutableStateFlow<T> value);
     property public kotlinx.serialization.descriptors.SerialDescriptor descriptor;
   }
@@ -381,14 +412,14 @@ package androidx.savedstate.serialization.serializers {
   public abstract class ParcelableSerializer<T extends android.os.Parcelable> implements kotlinx.serialization.KSerializer<T> {
     ctor public ParcelableSerializer();
     method public final T deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public final kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public final kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public final void serialize(kotlinx.serialization.encoding.Encoder encoder, T value);
     property public final kotlinx.serialization.descriptors.SerialDescriptor descriptor;
   }
 
   public final class SavedStateSerializer implements kotlinx.serialization.KSerializer<android.os.Bundle> {
     method public android.os.Bundle deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public void serialize(kotlinx.serialization.encoding.Encoder encoder, android.os.Bundle value);
     property public kotlinx.serialization.descriptors.SerialDescriptor descriptor;
     field public static final androidx.savedstate.serialization.serializers.SavedStateSerializer INSTANCE;
@@ -396,7 +427,7 @@ package androidx.savedstate.serialization.serializers {
 
   public final class SizeFSerializer implements kotlinx.serialization.KSerializer<android.util.SizeF> {
     method public android.util.SizeF deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public void serialize(kotlinx.serialization.encoding.Encoder encoder, android.util.SizeF value);
     property public kotlinx.serialization.descriptors.SerialDescriptor descriptor;
     field public static final androidx.savedstate.serialization.serializers.SizeFSerializer INSTANCE;
@@ -404,7 +435,7 @@ package androidx.savedstate.serialization.serializers {
 
   public final class SizeSerializer implements kotlinx.serialization.KSerializer<android.util.Size> {
     method public android.util.Size deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public void serialize(kotlinx.serialization.encoding.Encoder encoder, android.util.Size value);
     property public kotlinx.serialization.descriptors.SerialDescriptor descriptor;
     field public static final androidx.savedstate.serialization.serializers.SizeSerializer INSTANCE;
@@ -413,7 +444,7 @@ package androidx.savedstate.serialization.serializers {
   public final class SparseArraySerializer<T> implements kotlinx.serialization.KSerializer<android.util.SparseArray<T>> {
     ctor public SparseArraySerializer(kotlinx.serialization.KSerializer<T> elementSerializer);
     method public android.util.SparseArray<T> deserialize(kotlinx.serialization.encoding.Decoder decoder);
-    method public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
+    method @InaccessibleFromKotlin public kotlinx.serialization.descriptors.SerialDescriptor getDescriptor();
     method public void serialize(kotlinx.serialization.encoding.Encoder encoder, android.util.SparseArray<T> value);
     property public kotlinx.serialization.descriptors.SerialDescriptor descriptor;
   }
