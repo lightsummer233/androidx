@@ -41,6 +41,7 @@ import androidx.core.content.IntentCompat;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.annotation.internal.DoNotInstrument;
 
 import java.util.Arrays;
@@ -50,6 +51,7 @@ import java.util.List;
  * Tests for {@link TrustedWebActivityIntentBuilder}.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(sdk = {Config.TARGET_SDK})
 @DoNotInstrument
 public class TrustedWebActivityIntentBuilderTest {
 
@@ -88,7 +90,7 @@ public class TrustedWebActivityIntentBuilderTest {
         CustomTabsSession session = TestUtil.makeMockSession();
 
         List<TrustedWebActivityDisplayMode> displayOverride =
-                Arrays.asList(new TrustedWebActivityDisplayMode.WindowControlsOverlay());
+                Arrays.asList(new TrustedWebActivityDisplayMode.WindowControlsOverlayMode());
 
         ImmersiveMode displayMode = new ImmersiveMode(true,
                 LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
@@ -167,6 +169,6 @@ public class TrustedWebActivityIntentBuilderTest {
         assertEquals(displayOverride.size(), displayOverrideBundlesFromIntent.size());
         assertEquals(TrustedWebActivityDisplayMode.fromBundle(
                         displayOverrideBundlesFromIntent.get(0)).getClass(),
-                TrustedWebActivityDisplayMode.WindowControlsOverlay.class);
+                TrustedWebActivityDisplayMode.WindowControlsOverlayMode.class);
     }
 }

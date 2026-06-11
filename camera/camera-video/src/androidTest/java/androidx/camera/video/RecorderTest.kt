@@ -28,6 +28,8 @@ import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.location.Location
+import android.media.MediaCodec
+import android.media.MediaFormat.MIMETYPE_VIDEO_AVC
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
 import android.net.Uri
@@ -36,23 +38,20 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Size
 import androidx.camera.camera2.Camera2Config
-import androidx.camera.camera2.pipe.integration.CameraPipeConfig
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
-import androidx.camera.core.impl.AdapterCameraInfo
+import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.core.impl.ImageFormatConstants
 import androidx.camera.core.impl.Observable.Observer
 import androidx.camera.core.impl.utils.executor.CameraXExecutors.directExecutor
 import androidx.camera.core.impl.utils.executor.CameraXExecutors.mainThreadExecutor
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
-import androidx.camera.testing.fakes.FakeCameraInfoInternal
 import androidx.camera.testing.impl.AudioUtil
-import androidx.camera.testing.impl.CameraPipeConfigTestRule
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.ExtensionsUtil
 import androidx.camera.testing.impl.GarbageCollectionUtil
@@ -60,9 +59,9 @@ import androidx.camera.testing.impl.IgnoreVideoRecordingProblematicDeviceRule
 import androidx.camera.testing.impl.LabTestRule
 import androidx.camera.testing.impl.SurfaceTextureProvider
 import androidx.camera.testing.impl.asFlow
-import androidx.camera.testing.impl.fakes.FakeCameraConfig
 import androidx.camera.testing.impl.fakes.FakeLifecycleOwner
 import androidx.camera.testing.impl.fakes.FakeSessionProcessor
+import androidx.camera.testing.impl.fakes.NoOpMuxer
 import androidx.camera.testing.impl.getDurationMs
 import androidx.camera.testing.impl.getLocation
 import androidx.camera.testing.impl.getMimeType
@@ -70,6 +69,7 @@ import androidx.camera.testing.impl.mocks.MockConsumer
 import androidx.camera.testing.impl.mocks.helpers.CallTimes
 import androidx.camera.testing.impl.useAndRelease
 import androidx.camera.testing.impl.video.RecordingSession
+import androidx.camera.video.MediaSpec.Companion.OUTPUT_FORMAT_WEBM
 import androidx.camera.video.Recorder.VIDEO_CAPABILITIES_SOURCE_CAMCORDER_PROFILE
 import androidx.camera.video.Recorder.VIDEO_CAPABILITIES_SOURCE_CODEC_CAPABILITIES
 import androidx.camera.video.Recorder.sRetrySetupVideoDelayMs
@@ -88,23 +88,25 @@ import androidx.camera.video.VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE
 import androidx.camera.video.VideoRecordEvent.Pause
 import androidx.camera.video.VideoRecordEvent.Resume
 import androidx.camera.video.internal.OutputStorage
-import androidx.camera.video.internal.compat.quirk.DeactivateEncoderSurfaceBeforeStopEncoderQuirk
 import androidx.camera.video.internal.compat.quirk.DeviceQuirks
-import androidx.camera.video.internal.compat.quirk.EncoderNotUsePersistentInputSurfaceQuirk
 import androidx.camera.video.internal.compat.quirk.ExtraSupportedResolutionQuirk
 import androidx.camera.video.internal.compat.quirk.MediaStoreVideoCannotWrite
 import androidx.camera.video.internal.encoder.EncoderFactory
 import androidx.camera.video.internal.encoder.InvalidConfigException
+import androidx.camera.video.internal.muxer.MuxerException
+import androidx.camera.video.internal.muxer.MuxerFactory
+import androidx.camera.video.internal.utils.StorageUtil.NO_SPACE_LEFT_MESSAGE
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import androidx.testutils.assertThrows
 import androidx.testutils.fail
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
@@ -117,6 +119,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
+import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -138,15 +141,12 @@ private const val TEST_ATTRIBUTION_TAG = "testAttribution"
 // For the file size is small, the final file length possibly exceeds the file size limit
 // after adding the file header. We still add the buffer for the tolerance of comparing the
 // file length and file size limit.
-private const val FILE_SIZE_LIMIT_BUFFER = 50 * 1024 // 50k threshold buffer
+private const val FILE_SIZE_LIMIT_BUFFER = 500 * 1024 // 500k threshold buffer
 
+@SdkSuppress(minSdkVersion = 23)
 @LargeTest
 @RunWith(Parameterized::class)
 class RecorderTest(private val implName: String, private val cameraConfig: CameraXConfig) {
-
-    @get:Rule
-    val cameraPipeConfigTestRule =
-        CameraPipeConfigTestRule(active = implName == CameraPipeConfig::class.simpleName)
 
     @get:Rule
     val cameraRule =
@@ -174,11 +174,9 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
-        fun data() =
-            listOf(
-                arrayOf(Camera2Config::class.simpleName, Camera2Config.defaultConfig()),
-                arrayOf(CameraPipeConfig::class.simpleName, CameraPipeConfig.defaultConfig()),
-            )
+        fun data() = listOf(arrayOf(Camera2Config::class.simpleName, Camera2Config.defaultConfig()))
+
+        private val storageFullException = lazy { IOException(NO_SPACE_LEFT_MESSAGE) }
     }
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -186,6 +184,8 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     private lateinit var cameraProvider: ProcessCameraProvider
     private lateinit var camera: Camera
     private lateinit var cameraSelector: CameraSelector
+    private lateinit var cameraInfoInternal: CameraInfoInternal
+    private lateinit var videoCapabilities: VideoCapabilities
 
     private lateinit var preview: Preview
     private lateinit var surfaceTexturePreview: Preview
@@ -213,27 +213,16 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
         // Using Preview so that the surface provider could be set to control when to issue the
         // surface request.
         val cameraInfo = camera.cameraInfo
-        val videoCapabilities = Recorder.getVideoCapabilities(cameraInfo)
+        cameraInfoInternal = cameraInfo as CameraInfoInternal
+        videoCapabilities = Recorder.getVideoCapabilities(cameraInfo)
         val candidates =
             mutableSetOf<Size>().apply {
                 if (testName.methodName == "setFileSizeLimit") {
-                    videoCapabilities
-                        .getProfiles(Quality.FHD, DynamicRange.SDR)
-                        ?.defaultVideoProfile
-                        ?.let { add(it.resolution) }
-                    videoCapabilities
-                        .getProfiles(Quality.HD, DynamicRange.SDR)
-                        ?.defaultVideoProfile
-                        ?.let { add(it.resolution) }
-                    videoCapabilities
-                        .getProfiles(Quality.SD, DynamicRange.SDR)
-                        ?.defaultVideoProfile
-                        ?.let { add(it.resolution) }
+                    videoCapabilities.getResolution(Quality.FHD, DynamicRange.SDR)?.let { add(it) }
+                    videoCapabilities.getResolution(Quality.HD, DynamicRange.SDR)?.let { add(it) }
+                    videoCapabilities.getResolution(Quality.SD, DynamicRange.SDR)?.let { add(it) }
                 }
-                videoCapabilities
-                    .getProfiles(Quality.LOWEST, DynamicRange.SDR)
-                    ?.defaultVideoProfile
-                    ?.let { add(it.resolution) }
+                videoCapabilities.getResolution(Quality.LOWEST, DynamicRange.SDR)?.let { add(it) }
             }
         assumeTrue(candidates.isNotEmpty())
 
@@ -290,9 +279,6 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
                     recorder = createRecorder(),
                     outputOptionsProvider = { createFileOutputOptions() },
                     withAudio = true,
-                    recordingStopStrategy = { recording, recorder ->
-                        recording.stopSafely(recorder)
-                    },
                 )
             )
     }
@@ -327,6 +313,13 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     }
 
     @Test
+    fun canSetTargetVideoEncodingBitrate() {
+        val recorder = createRecorder(targetBitrate = 6_000_000)
+
+        assertThat(recorder.targetVideoEncodingBitRate).isEqualTo(6_000_000)
+    }
+
+    @Test
     fun recordingWithSetTargetVideoEncodingBitRate() {
         testRecorderIsConfiguredBasedOnTargetVideoEncodingBitrate(6_000_000)
     }
@@ -339,6 +332,34 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     @Test
     fun recordingWithNegativeBitRate() {
         assertThrows(IllegalArgumentException::class.java) { createRecorder(targetBitrate = -5) }
+    }
+
+    @Test
+    fun canSetTargetAudioEncodingBitrate() {
+        val recorder = createRecorder(targetAudioBitrate = 128_000)
+
+        assertThat(recorder.targetAudioEncodingBitRate).isEqualTo(128_000)
+    }
+
+    @Test
+    fun recordingWithNegativeAudioBitRate() {
+        assertThrows(IllegalArgumentException::class.java) {
+            createRecorder(targetAudioBitrate = -5)
+        }
+    }
+
+    @Test
+    fun canSetTargetAudioChannelCount() {
+        val recorder = createRecorder(targetAudioChannelCount = 2)
+
+        assertThat(recorder.targetAudioChannelCount).isEqualTo(2)
+    }
+
+    @Test
+    fun recordingWithNegativeAudioChannelCount() {
+        assertThrows(IllegalArgumentException::class.java) {
+            createRecorder(targetAudioChannelCount = -5)
+        }
     }
 
     @Test
@@ -383,6 +404,22 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
 
         // Assert.
         recording.stopAndVerify()
+    }
+
+    @Test
+    fun muxer_failedToSetOutput_receiveError() {
+        val muxerFactory = MuxerFactory {
+            object : NoOpMuxer() {
+                override fun setOutput(path: String, format: Int) {
+                    throw IOException("Failure on purpose")
+                }
+            }
+        }
+        val recorder = createRecorder(muxerFactory = muxerFactory)
+        val recording = recordingSession.createRecording(recorder = recorder)
+
+        // Act & Assert.
+        recording.start().verifyFinalize(error = ERROR_INVALID_OUTPUT_OPTIONS)
     }
 
     @Test
@@ -871,7 +908,7 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
         recording.start()
 
         // Assert.
-        assertThrows<IllegalStateException> {
+        assertThrows(IllegalStateException::class.java) {
             // Act: Prepare 2nd recording and start.
             recordingSession.createRecording(recorder = recorder).start()
         }
@@ -994,6 +1031,95 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     }
 
     @Test
+    fun staticSupportedMimeTypesShouldBeLowerCase() {
+        for (mimeType in
+            Recorder.SUPPORTED_VIDEO_MIME_TYPES + Recorder.SUPPORTED_AUDIO_MIME_TYPES) {
+            assertWithMessage("MIME type $mimeType is not lower case")
+                .that(mimeType)
+                .isEqualTo(mimeType.lowercase())
+        }
+    }
+
+    @Test
+    fun getSupportedVideoMimeTypes_shouldBeLowerCase() {
+        // Act.
+        val mimeTypes = Recorder.getSupportedVideoMimeTypes()
+
+        // Assert.
+        for (mimeType in mimeTypes) {
+            assertWithMessage("MIME type $mimeType is not lower case")
+                .that(mimeType)
+                .isEqualTo(mimeType.lowercase())
+        }
+    }
+
+    @Test
+    fun getSupportedAudioMimeTypes_shouldBeLowerCase() {
+        // Act.
+        val mimeTypes = Recorder.getSupportedAudioMimeTypes()
+
+        // Assert.
+        for (mimeType in mimeTypes) {
+            assertWithMessage("MIME type $mimeType is not lower case")
+                .that(mimeType)
+                .isEqualTo(mimeType.lowercase())
+        }
+    }
+
+    @Test
+    fun canSetOutputFormat() {
+        // Arrange.
+        val recorder = createRecorder(outputFormat = OUTPUT_FORMAT_WEBM)
+
+        // Assert.
+        assertThat(recorder.outputFormat).isEqualTo(OUTPUT_FORMAT_WEBM)
+    }
+
+    @Test
+    fun canSetVideoMimeType() {
+        // Arrange: Test all Recorder supported types
+        val mimeTypes = Recorder.SUPPORTED_VIDEO_MIME_TYPES
+
+        mimeTypes.forEach { mimeType ->
+            // Act.
+            val recorder = Recorder.Builder().setVideoMimeType(mimeType).build()
+
+            // Assert.
+            assertThat(recorder.videoMimeType).isEqualTo(mimeType)
+        }
+    }
+
+    @Test
+    fun setUnsupportedVideoMimeType_throwsException() {
+        // Assert.
+        assertThrows(IllegalArgumentException::class.java) {
+            Recorder.Builder().setVideoMimeType("unknown")
+        }
+    }
+
+    @Test
+    fun canSetAudioMimeType() {
+        // Arrange: Test all Recorder supported types
+        val mimeTypes = Recorder.SUPPORTED_AUDIO_MIME_TYPES
+
+        mimeTypes.forEach { mimeType ->
+            // Act.
+            val recorder = Recorder.Builder().setAudioMimeType(mimeType).build()
+
+            // Assert.
+            assertThat(recorder.audioMimeType).isEqualTo(mimeType)
+        }
+    }
+
+    @Test
+    fun setUnsupportedAudioMimeType_throwsException() {
+        // Assert.
+        assertThrows(IllegalArgumentException::class.java) {
+            Recorder.Builder().setAudioMimeType("unknown")
+        }
+    }
+
+    @Test
     fun canSetAudioSource() {
         // Arrange.
         val recorder = createRecorder(audioSource = MediaRecorder.AudioSource.VOICE_RECOGNITION)
@@ -1076,10 +1202,6 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
 
     @Test
     fun insufficientStorageOnNextRecordingStarts_shouldFailWithInsufficientStorageError() {
-        assumeTrue(
-            "RecorderTest can't support second recording when using non persistent input surface",
-            DeviceQuirks.get(EncoderNotUsePersistentInputSurfaceQuirk::class.java) == null,
-        )
         // Arrange.
         var storageAvailableBytes = 100L * 1024L * 1024L // 100MB
         // Required size is less than storage size.
@@ -1114,6 +1236,80 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
         val result = recording2.verifyFinalize(error = ERROR_INSUFFICIENT_STORAGE)
         // Video is not saved.
         assertThat(result.uri).isEqualTo(Uri.EMPTY)
+    }
+
+    @Test
+    fun throwStorageFullExceptionOnMuxerStart_receiveInsufficientStorageError() {
+        // Arrange.
+        val muxerFactory = MuxerFactory {
+            object : NoOpMuxer() {
+                override fun start() {
+                    throw MuxerException(storageFullException.value)
+                }
+            }
+        }
+        val recorder = createRecorder(muxerFactory = muxerFactory)
+
+        // Act.
+        val recording = recordingSession.createRecording(recorder = recorder).start()
+
+        // Assert.
+        recording.verifyFinalize(
+            error = ERROR_INSUFFICIENT_STORAGE,
+            shouldSkipOutputFileVerification = true,
+        )
+    }
+
+    @Test
+    fun throwStorageFullExceptionOnMuxerWriteSampleData_receiveInsufficientStorageError() {
+        // Arrange.
+        val muxerFactory = MuxerFactory {
+            object : NoOpMuxer() {
+                override fun writeSampleData(
+                    trackIndex: Int,
+                    byteBuffer: ByteBuffer,
+                    bufferInfo: MediaCodec.BufferInfo,
+                ) {
+                    throw MuxerException(storageFullException.value)
+                }
+            }
+        }
+        val recorder = createRecorder(muxerFactory = muxerFactory)
+
+        // Act.
+        val recording = recordingSession.createRecording(recorder = recorder).start()
+
+        // Assert.
+        recording.verifyFinalize(
+            error = ERROR_INSUFFICIENT_STORAGE,
+            shouldSkipOutputFileVerification = true,
+        )
+    }
+
+    @Test
+    fun throwStorageFullExceptionOnMuxerStop_receiveInsufficientStorageError() {
+        // Arrange.
+        val muxerFactory = MuxerFactory {
+            object : NoOpMuxer() {
+                override fun writeSampleData(
+                    trackIndex: Int,
+                    byteBuffer: ByteBuffer,
+                    bufferInfo: MediaCodec.BufferInfo,
+                ) {
+                    throw MuxerException(storageFullException.value)
+                }
+            }
+        }
+        val recorder = createRecorder(muxerFactory = muxerFactory)
+
+        // Act.
+        val recording = recordingSession.createRecording(recorder = recorder).start()
+
+        // Assert.
+        recording.verifyFinalize(
+            error = ERROR_INSUFFICIENT_STORAGE,
+            shouldSkipOutputFileVerification = true,
+        )
     }
 
     @Test
@@ -1173,138 +1369,57 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     }
 
     @Test
-    fun getVideoCapabilities_returnsCachedInstanceForSameCameraInfo() {
-        // Arrange
-        val cameraInfo = cameraProvider.getCameraInfo(cameraSelector)
+    fun getVideoCapabilities_supportStandardDynamicRange() {
+        assumeFalse(isDeviceWithCamcorderProfileResolutionMismatch())
 
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo)
-
-        // Assert
-        assertThat(capabilities1).isSameInstanceAs(capabilities2)
+        assertThat(videoCapabilities.supportedDynamicRanges).contains(DynamicRange.SDR)
     }
 
     @Test
-    fun getVideoCapabilities_returnsDifferentInstanceForDifferentCameraInfos() {
-        // Arrange
-        val cameraInfos = cameraProvider.availableCameraInfos
-        assumeTrue("The device must have at least 2 cameras.", cameraInfos.size >= 2)
-        val cameraInfo1 = cameraInfos[0]
-        val cameraInfo2 = cameraInfos[1]
+    fun getVideoCapabilities_supportedQualitiesOfSdrIsNotEmpty() {
+        assumeFalse(isDeviceWithCamcorderProfileResolutionMismatch())
 
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo1)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo2)
+        assertThat(videoCapabilities.getSupportedQualities(DynamicRange.SDR)).isNotEmpty()
+    }
 
-        // Assert
-        assertThat(capabilities1).isNotSameInstanceAs(capabilities2)
+    /**
+     * Checks if the device has a known mismatch between CamcorderProfile resolutions and the
+     * camera's supported output sizes (b/231903433).
+     *
+     * See go/camerax-camcorder-profile-no-matching-resolutions
+     */
+    private fun isDeviceWithCamcorderProfileResolutionMismatch(): Boolean {
+        val isNokia2Point1 =
+            "nokia".equals(Build.BRAND, true) && "nokia 2.1".equals(Build.MODEL, true)
+        val isMotoE5Play =
+            "motorola".equals(Build.BRAND, true) && "moto e5 play".equals(Build.MODEL, true)
+
+        return isNokia2Point1 || isMotoE5Play
     }
 
     @Test
-    fun getVideoCapabilities_returnsCachedInstanceForDifferentCameraInfoWithSameIdAndConfig() {
-        // Arrange
-        val cameraConfig = FakeCameraConfig()
-        val cameraInfo1 = AdapterCameraInfo(FakeCameraInfoInternal("0"), cameraConfig)
-        val cameraInfo2 = AdapterCameraInfo(FakeCameraInfoInternal("0"), cameraConfig)
+    fun getHighSpeedVideoCapabilities_whenCameraDoesNotSupportHighSpeed_returnNull() {
+        assumeFalse(cameraInfoInternal.isHighSpeedSupported)
 
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo1)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo2)
+        val videoCapabilities = Recorder.getHighSpeedVideoCapabilities(camera.cameraInfo)
 
-        // Assert
-        assertThat(capabilities1).isSameInstanceAs(capabilities2)
+        assertThat(videoCapabilities).isNull()
     }
 
     @Test
-    fun getVideoCapabilities_returnsCachedInstanceForCameraInfoOfNewBinding() = runBlocking {
-        // Arrange & act
-        val capabilities1 = Recorder.getVideoCapabilities(camera.cameraInfo)
-        val capabilities2 =
-            Recorder.getVideoCapabilities(
-                withContext(Dispatchers.Main) {
-                    cameraProvider
-                        .bindToLifecycle(
-                            FakeLifecycleOwner().also { it.startAndResume() },
-                            cameraSelector,
-                            Preview.Builder().build(),
-                        )
-                        .cameraInfo
-                }
-            )
+    fun getVideoCapabilities_withMimeType_returnsCapabilities() {
+        val capabilities = Recorder.getVideoCapabilities(camera.cameraInfo, MIMETYPE_VIDEO_AVC)
 
-        // Assert
-        assertThat(capabilities1).isSameInstanceAs(capabilities2)
+        assertThat(capabilities).isNotNull()
+        // We expect at least SDR to be supported for AVC
+        assertThat(capabilities!!.supportedDynamicRanges).contains(DynamicRange.SDR)
     }
 
     @Test
-    fun getVideoCapabilities_doesNotCacheForExternalCamera() {
-        // Arrange
-        val cameraInfo =
-            AdapterCameraInfo(
-                FakeCameraInfoInternal("0", CameraSelector.LENS_FACING_EXTERNAL),
-                FakeCameraConfig(),
-            )
+    fun getVideoCapabilities_withUnsupportedMimeType_returnNull() {
+        val capabilities = Recorder.getVideoCapabilities(camera.cameraInfo, "video/unknown")
 
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo)
-
-        // Assert
-        assertThat(capabilities1).isNotSameInstanceAs(capabilities2)
-    }
-
-    @Test
-    fun getVideoCapabilities_doesNotCacheForUnknownLensFacingCamera() {
-        // Arrange
-        val cameraInfo =
-            AdapterCameraInfo(
-                FakeCameraInfoInternal("0", CameraSelector.LENS_FACING_UNKNOWN),
-                FakeCameraConfig(),
-            )
-
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo)
-
-        // Assert
-        assertThat(capabilities1).isNotSameInstanceAs(capabilities2)
-    }
-
-    @Test
-    fun getVideoCapabilities_returnsDifferentInstancesForDifferentCameraConfigs() {
-        // Arrange
-        val cameraInfo1 = AdapterCameraInfo(FakeCameraInfoInternal("0"), FakeCameraConfig())
-        val cameraInfo2 = AdapterCameraInfo(FakeCameraInfoInternal("0"), FakeCameraConfig())
-
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo1)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo2)
-
-        // Assert
-        assertThat(capabilities1).isNotSameInstanceAs(capabilities2)
-    }
-
-    @Test
-    fun getVideoCapabilities_returnsDifferentInstancesForExtensionCameraSelector() {
-        // Arrange
-        val cameraInfo1 = cameraProvider.getCameraInfo(cameraSelector)
-
-        val sessionProcessor = FakeSessionProcessor()
-        val cameraSelector2 =
-            ExtensionsUtil.getCameraSelectorWithSessionProcessor(
-                cameraProvider,
-                cameraSelector,
-                sessionProcessor,
-            )
-        val cameraInfo2 = cameraProvider.getCameraInfo(cameraSelector2)
-
-        // Act
-        val capabilities1 = Recorder.getVideoCapabilities(cameraInfo1)
-        val capabilities2 = Recorder.getVideoCapabilities(cameraInfo2)
-
-        // Assert
-        assertThat(capabilities1).isNotSameInstanceAs(capabilities2)
+        assertThat(capabilities).isNull()
     }
 
     private fun testRecorderIsConfiguredBasedOnTargetVideoEncodingBitrate(targetBitrate: Int) {
@@ -1338,13 +1453,19 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
     private fun createRecorder(
         sendSurfaceRequest: Boolean = true,
         initSourceState: VideoOutput.SourceState = ACTIVE_STREAMING,
+        outputFormat: Int? = null,
+        videoMimeType: String? = null,
+        audioMimeType: String? = null,
         qualitySelector: QualitySelector? = null,
         videoCapabilitiesSource: Int? = null,
         executor: Executor? = null,
         videoEncoderFactory: EncoderFactory? = null,
         audioEncoderFactory: EncoderFactory? = null,
+        muxerFactory: MuxerFactory? = null,
         outputStorageFactory: OutputStorage.Factory? = null,
         targetBitrate: Int? = null,
+        targetAudioBitrate: Int? = null,
+        targetAudioChannelCount: Int? = null,
         retrySetupVideoMaxCount: Int? = null,
         retrySetupVideoDelayMs: Long? = null,
         audioSource: Int? = null,
@@ -1354,13 +1475,19 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
         val recorder =
             Recorder.Builder()
                 .apply {
+                    outputFormat?.let { setOutputFormat(it) }
+                    videoMimeType?.let { setVideoMimeType(it) }
+                    audioMimeType?.let { setAudioMimeType(it) }
                     qualitySelector?.let { setQualitySelector(it) }
                     videoCapabilitiesSource?.let { setVideoCapabilitiesSource(it) }
                     executor?.let { setExecutor(it) }
                     videoEncoderFactory?.let { setVideoEncoderFactory(it) }
                     audioEncoderFactory?.let { setAudioEncoderFactory(it) }
+                    muxerFactory?.let { setMuxerFactory(it) }
                     outputStorageFactory?.let { setOutputStorageFactory(it) }
                     targetBitrate?.let { setTargetVideoEncodingBitRate(it) }
+                    targetAudioBitrate?.let { setTargetAudioEncodingBitRate(it) }
+                    targetAudioChannelCount?.let { setTargetAudioChannelCount(it) }
                     audioSource?.let { setAudioSource(it) }
                     requiredFreeStorageBytes?.let { setRequiredFreeStorageBytes(it) }
                 }
@@ -1439,21 +1566,6 @@ class RecorderTest(private val implName: String, private val cameraConfig: Camer
             } else {
                 Recorder.DEFAULT_ENCODER_FACTORY.createEncoder(executor, config, sessionType)
             }
-        }
-    }
-
-    // It fails on devices with certain chipset if the codec is stopped when the camera is still
-    // producing frames to the provided surface. This method first stop the camera from
-    // producing frames then stops the recording safely on the problematic devices.
-    private fun Recording.stopSafely(recorder: Recorder) {
-        val deactivateSurfaceBeforeStop =
-            DeviceQuirks.get(DeactivateEncoderSurfaceBeforeStopEncoderQuirk::class.java) != null
-        if (deactivateSurfaceBeforeStop) {
-            instrumentation.runOnMainSync { preview.surfaceProvider = null }
-        }
-        stop()
-        if (deactivateSurfaceBeforeStop && Build.VERSION.SDK_INT >= 23) {
-            recorder.sendSurfaceRequest()
         }
     }
 

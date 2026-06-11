@@ -17,7 +17,6 @@
 package androidx.work.multiprocess
 
 import android.annotation.SuppressLint
-import android.app.job.JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY
 import android.content.Context
 import android.os.Build
 import androidx.concurrent.futures.CallbackToFutureAdapter
@@ -31,6 +30,8 @@ import androidx.work.ForegroundUpdater
 import androidx.work.OneTimeWorkRequest
 import androidx.work.ProgressUpdater
 import androidx.work.WorkInfo
+import androidx.work.WorkInfo.Companion.STOP_REASON_CANCELLED_BY_APP
+import androidx.work.WorkInfo.Companion.STOP_REASON_CONSTRAINT_CONNECTIVITY
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.impl.Processor
@@ -48,6 +49,7 @@ import androidx.work.multiprocess.RemoteListenableWorker.ARGUMENT_PACKAGE_NAME
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -90,9 +92,13 @@ public class RemoteListenableWorkerTest {
                 .build()
         mTaskExecutor =
             object : TaskExecutor {
+                private val workCoroutineScope = CoroutineScope(taskCoroutineDispatcher)
+
                 override fun getMainThreadExecutor() = mExecutor
 
                 override fun getSerialTaskExecutor() = SerialExecutorImpl(mExecutor)
+
+                override fun getCoroutineScope(): CoroutineScope = workCoroutineScope
             }
         mScheduler = mock(Scheduler::class.java)
         mForegroundProcessor = mock(ForegroundProcessor::class.java)
@@ -185,7 +191,9 @@ public class RemoteListenableWorkerTest {
             // Exclude <= API 27, from tests because it causes a SIGSEGV.
             return
         }
-        testUnbindService<RemoteSuccessWorker>()
+        val delegatingWorker = buildDelegatingWorker<RemoteSuccessWorker>()
+        delegatingWorker.startWork().get()
+        assertNull(delegatingWorker.client.connection)
     }
 
     @Test
@@ -195,7 +203,23 @@ public class RemoteListenableWorkerTest {
             // Exclude <= API 27, from tests because it causes a SIGSEGV.
             return
         }
-        testUnbindService<RemoteFailureWorker>()
+        val delegatingWorker = buildDelegatingWorker<RemoteFailureWorker>()
+        delegatingWorker.startWork().get()
+        assertNull(delegatingWorker.client.connection)
+    }
+
+    @Test
+    @MediumTest
+    public fun testUnbindService_stopWorker() {
+        if (Build.VERSION.SDK_INT <= 27) {
+            // Exclude <= API 27, from tests because it causes a SIGSEGV.
+            return
+        }
+        val delegatingWorker = buildDelegatingWorker<RemoteStopWorker>()
+        delegatingWorker.startWork()
+        delegatingWorker.client.connection!!.mFuture.get()
+        delegatingWorker.stop(STOP_REASON_CANCELLED_BY_APP)
+        assertNull(delegatingWorker.client.connection)
     }
 
     public inline fun <reified T : RemoteListenableWorker> buildRequest(): OneTimeWorkRequest {
@@ -226,7 +250,8 @@ public class RemoteListenableWorkerTest {
             .build()
     }
 
-    private inline fun <reified T : RemoteListenableWorker> testUnbindService() {
+    private inline fun <reified T : RemoteListenableWorker> buildDelegatingWorker():
+        RemoteListenableDelegatingWorker {
         val request = buildRequest<T>()
         val inputData =
             Data.Builder()
@@ -257,8 +282,7 @@ public class RemoteListenableWorkerTest {
                 RemoteListenableDelegatingWorker::class.java.name,
                 parameters,
             ) as RemoteListenableDelegatingWorker
-        worker.startWork().get()
-        assertNull(worker.client.connection)
+        return worker
     }
 }
 

@@ -28,8 +28,11 @@ import org.gradle.api.provider.ValueSourceParameters
  * them.
  */
 internal fun Project.fetchDevelocityKeysIfNeeded() {
+    // Playground users don't need Develocity set up
+    if (ProjectLayoutType.isPlayground(this)) return
+
     // We are in CI, so we should not fetch these keys
-    if (System.getenv("BUILD_NUMBER") != null) return
+    if (System.getenv("IS_ANDROIDX_CI") != null) return
 
     // User does not have remote cache enabled, so we will not have access to GCP
     if (System.getenv("USE_ANDROIDX_REMOTE_BUILD_CACHE") !in setOf("gcp", "true")) return
@@ -37,8 +40,14 @@ internal fun Project.fetchDevelocityKeysIfNeeded() {
     val keys = File("${System.getenv("GRADLE_USER_HOME")}/develocity/keys.properties")
 
     // User already has the keys
-    if (keys.exists()) return
-
+    if (keys.exists()) {
+        if (keys.readText().startsWith("ge.androidx.dev=")) {
+            // User has the old key
+            keys.delete()
+        } else {
+            return
+        }
+    }
     keys.parentFile.mkdirs()
 
     val keysProvider = providers.of(DevelocityKeysValueSource::class.java) {}

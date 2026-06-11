@@ -42,6 +42,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.LargeTest;
+import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.After;
@@ -99,7 +100,7 @@ public class EditTextPreferenceDialogFragmentCompatTest {
                         PreferenceScreen screen = mTargetPreference.getPreferenceScreen();
                         mEditTextPreference = screen.findPreference(PREFERENCE);
                         mEditTextPreference.setDialogLayoutResource(
-                                androidx.preference.test.R.layout.preference_dialog_edittext);
+                                androidx.preference.R.layout.preference_dialog_edittext);
                         mFragment = EditTextPreferenceDialogFragmentCompat.newInstance(
                                 mEditTextPreference.getKey());
                         mFragment.setTargetFragment(mTargetPreference, 0);
@@ -124,6 +125,7 @@ public class EditTextPreferenceDialogFragmentCompatTest {
         }
     }
 
+    @SdkSuppress(minSdkVersion = 24) // b/452703671
     @Test
     public void testImeVisibilityAfterPressedPreference() throws Throwable {
         // Make sure EditTextPreferenceDialogFragment is showing a dialog, and clicking

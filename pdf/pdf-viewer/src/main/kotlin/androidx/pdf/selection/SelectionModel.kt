@@ -17,25 +17,22 @@
 package androidx.pdf.selection
 
 import android.annotation.SuppressLint
-import android.graphics.PointF
 import android.os.Parcel
 import android.os.Parcelable
-import androidx.annotation.VisibleForTesting
+import android.util.SparseArray
 import androidx.core.util.isEmpty
 import androidx.pdf.PdfPoint
-import androidx.pdf.PdfRect
 import androidx.pdf.content.PageSelection
-import androidx.pdf.selection.model.TextSelection
+import androidx.pdf.content.toViewSelection
+import androidx.pdf.leftCenter
+import androidx.pdf.rightCenter
 import androidx.pdf.view.pdfPointFromParcel
 import androidx.pdf.view.writeToParcel
 import kotlin.collections.firstOrNull
-import kotlin.collections.lastOrNull
 
 /** Value class containing all data necessary to display UI related to content selection */
 @SuppressLint("BanParcelableUsage")
-internal class SelectionModel
-@VisibleForTesting
-internal constructor(
+internal class SelectionModel(
     val documentSelection: DocumentSelection,
     val startBoundary: UiSelectionBoundary,
     val endBoundary: UiSelectionBoundary,
@@ -75,72 +72,53 @@ internal constructor(
 
     companion object {
         /**
-         * Combines multiple selections from different pages into a single [SelectionModel].
+         * Creates a [SelectionModel] from multiple selections from different pages.
          *
-         * @param currentSelection The current selection, can be `null` if no selection yet exists.
-         * @param newPageSelections New [androidx.pdf.content.PageSelection] objects on different
+         * @param pageSelections New [androidx.pdf.content.PageSelection] objects on different
          *   pages.
          * @return A [SelectionModel] that encompasses all selections, or `null` if none were found.
          */
-        fun getCombinedSelectionModel(
-            currentSelection: DocumentSelection,
-            newPageSelections: List<PageSelection?>,
-        ): SelectionModel? {
+        fun create(pageSelections: List<PageSelection?>): SelectionModel? {
+            val selectedContents = SparseArray<List<Selection>>()
+            pageSelections.forEach { newPageSelection ->
+                if (newPageSelection != null) {
+                    selectedContents[newPageSelection.page] = newPageSelection.toViewSelection()
+                }
+            }
 
-            val selection = mergeSelection(currentSelection, newPageSelections)
-            if (selection.selectedContents.isEmpty()) return null
+            if (selectedContents.isEmpty()) return null
 
-            // Finding the first selection bound of first page in the selection
-            val firstPage = selection.selectedContents.keyAt(0)
-            val firstBound: PointF =
-                selection.selectedContents[firstPage].firstOrNull()?.bounds?.firstOrNull()?.let {
-                    PointF(it.left, it.bottom)
-                } ?: PointF(0f, 0f)
+            val selection = DocumentSelection(selectedContents)
+            val selectionBounds = selection.getSelectionEndpoints()
 
-            // Finding the last selection bound of last page in the selection
-            val lastPage = selection.selectedContents.keyAt(selection.selectedContents.size() - 1)
-            val lastBound: PointF =
-                selection.selectedContents[lastPage].lastOrNull()?.bounds?.lastOrNull()?.let {
-                    PointF(it.right, it.bottom)
-                } ?: PointF(0f, 0f)
-
-            val isRtl = newPageSelections.firstOrNull()?.start?.isRtl ?: false
+            val isRtl = pageSelections.firstOrNull()?.start?.isRtl ?: false
             return SelectionModel(
                 selection,
-                UiSelectionBoundary(PdfPoint(firstPage, firstBound), isRtl),
-                UiSelectionBoundary(PdfPoint(lastPage, lastBound), isRtl),
+                UiSelectionBoundary(selectionBounds.first, isRtl),
+                UiSelectionBoundary(selectionBounds.second, isRtl),
             )
         }
 
         /**
-         * Returns a merged [DocumentSelection] from [currentSelection] with a list of
-         * [newPageSelections]
+         * Creates a [SelectionModel] from the provided [selection] on a specific page.
+         *
+         * @param pageNum The page number where the selection exists.
+         * @param selection The selected content.
+         * @param isRtl Whether the selection direction is Right-to-Left.
+         * @return A [SelectionModel] representing the content selection, or `null` if the selection
+         *   bounds are empty.
          */
-        private fun mergeSelection(
-            currentSelection: DocumentSelection,
-            newPageSelections: List<PageSelection?>,
-        ): DocumentSelection {
+        fun create(pageNum: Int, selection: Selection, isRtl: Boolean): SelectionModel? {
+            if (selection.bounds.isEmpty()) return null
 
-            // Process new selection
-            newPageSelections.forEach { newPageSelection ->
-                if (newPageSelection != null) {
-                    currentSelection.selectedContents[newPageSelection.page] =
-                        listOf(newPageSelection.toViewSelection())
-                }
-            }
+            val selectedContents =
+                SparseArray<List<Selection>>(1).apply { put(pageNum, listOf(selection)) }
 
-            return DocumentSelection(currentSelection.selectedContents)
-        }
-
-        /**
-         * Returns a [Selection] as exposed in the [androidx.pdf.view.PdfView] API from a
-         * [PageSelection] as produced by the [androidx.pdf.PdfDocument] API
-         */
-        private fun PageSelection.toViewSelection(): Selection {
-            val flattenedBounds =
-                this.selectedTextContents.map { it.bounds }.flatten().map { PdfRect(this.page, it) }
-            val concatenatedText = this.selectedTextContents.joinToString(" ") { it.text }
-            return TextSelection(concatenatedText, flattenedBounds)
+            return SelectionModel(
+                DocumentSelection(selectedContents),
+                UiSelectionBoundary(selection.bounds.first().leftCenter, isRtl),
+                UiSelectionBoundary(selection.bounds.last().rightCenter, isRtl),
+            )
         }
 
         @JvmField
@@ -164,13 +142,13 @@ internal constructor(
  */
 @SuppressLint("BanParcelableUsage")
 internal class UiSelectionBoundary(val location: PdfPoint, val isRtl: Boolean) : Parcelable {
-    constructor(parcel: Parcel) : this(pdfPointFromParcel(parcel), parcel.readBoolean())
+    constructor(parcel: Parcel) : this(pdfPointFromParcel(parcel), parcel.readInt() == 1)
 
     override fun describeContents(): Int = 0
 
     override fun writeToParcel(dest: Parcel, flags: Int) {
         location.writeToParcel(dest)
-        dest.writeBoolean(isRtl)
+        dest.writeInt(if (isRtl) 1 else 0)
     }
 
     override fun equals(other: Any?): Boolean {

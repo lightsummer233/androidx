@@ -22,6 +22,8 @@ import android.os.Build
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import androidx.camera.testing.impl.AndroidUtil
+import androidx.camera.viewfinder.core.FrameRenderedListener
 import androidx.camera.viewfinder.core.ImplementationMode
 import androidx.camera.viewfinder.core.TransformationInfo
 import androidx.camera.viewfinder.core.ViewfinderSurfaceRequest
@@ -50,13 +52,16 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.ComposeTestRule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.TruthJUnit.assume
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.cos
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -66,8 +71,12 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,7 +93,8 @@ class ViewfinderTest(private val implementationMode: ImplementationMode) {
             arrayOf(ImplementationMode.EXTERNAL, ImplementationMode.EMBEDDED)
     }
 
-    @get:Rule val rule = createComposeRule()
+    val testDispatcher = StandardTestDispatcher()
+    @get:Rule val rule = createComposeRule(testDispatcher)
 
     @Test
     fun coordinatesTransformationSameSizeNoRotation(): Unit = runBlocking {
@@ -222,7 +232,7 @@ class ViewfinderTest(private val implementationMode: ImplementationMode) {
                         // A new surface would need to be created on API 28 and lower, wait for
                         // the new surface session
                         allowNextSessionCompletion()
-
+                        rule.awaitIdle()
                         val newSurfaceSession =
                             withTimeoutOrNull(5.seconds) {
                                 awaitSurfaceSession { it !== surfaceSession }
@@ -236,44 +246,87 @@ class ViewfinderTest(private val implementationMode: ImplementationMode) {
 
     @Test
     fun viewfinderInPagerWithDefaultOffscreenPageCount_afterMoveOffThenOnScreen_validSurfaceIsAvailable():
-        Unit = runBlocking {
-        testPageableWithSession(beyondViewportPageCount = 0) {
-            val firstSurfaceSession = awaitSurfaceSession()
-            assertThat(firstSurfaceSession.surface.isValid).isTrue()
+        Unit =
+        runTest(testDispatcher) {
+            assumeFalse(
+                "Test fails on cuttlefish b/467137284",
+                Build.MODEL.contains("Cuttlefish", ignoreCase = true),
+            )
+            testPageableWithSession(beyondViewportPageCount = 0) {
+                val firstSurfaceSession = awaitSurfaceSession()
+                assertThat(firstSurfaceSession.surface.isValid).isTrue()
 
-            scrollToPage(1)
+                scrollToPage(1)
 
-            rule.awaitIdleWithPausedRendering()
-            // Moving off screen will remove the View from the composition, so the session should
-            // be completed.
-            allowNextSessionCompletion()
+                rule.awaitIdleWithPausedRendering()
+                // Moving off screen will remove the View from the composition, so the session
+                // should
+                // be completed.
+                allowNextSessionCompletion()
 
-            scrollToPage(0)
-            rule.awaitIdleWithPausedRendering()
-            val secondSurfaceSession = awaitSurfaceSession()
+                scrollToPage(0)
+                rule.awaitIdleWithPausedRendering()
+                val secondSurfaceSession = awaitSurfaceSession()
 
-            assertThat(secondSurfaceSession.surface.isValid).isTrue()
+                assertThat(secondSurfaceSession.surface.isValid).isTrue()
+            }
         }
-    }
 
     @Test
     fun viewfinderInPagerWithOneOffscreenPageCount_afterMoveOffThenOnScreen_validSurfaceIsAvailable():
-        Unit = runBlocking {
-        // When the beyondViewportPageCount keeps the underlying View alive, we don't expect
-        // the session to be recreated since the composable is never removed from the composition.
-        testPageableWithSession(beyondViewportPageCount = 1) {
-            val surfaceSession = awaitSurfaceSession()
-            assertThat(surfaceSession.surface.isValid).isTrue()
+        Unit =
+        runTest(testDispatcher) {
+            // When the beyondViewportPageCount keeps the underlying View alive, we don't expect
+            // the session to be recreated since the composable is never removed from the
+            // composition.
+            testPageableWithSession(beyondViewportPageCount = 1) {
+                val surfaceSession = awaitSurfaceSession()
+                assertThat(surfaceSession.surface.isValid).isTrue()
 
-            scrollToPage(1)
-            rule.awaitIdleWithPausedRendering()
+                scrollToPage(1)
+                rule.awaitIdleWithPausedRendering()
 
-            scrollToPage(0)
-            rule.awaitIdleWithPausedRendering()
+                scrollToPage(0)
+                rule.awaitIdleWithPausedRendering()
 
-            assertThat(surfaceSession.surface.isValid).isTrue()
+                assertThat(surfaceSession.surface.isValid).isTrue()
+            }
         }
-    }
+
+    @Test
+    fun frameRenderedListener_isInvokedWhenSurfaceIsDrawn(): Unit =
+        runTest(testDispatcher) {
+            assumeFalse(
+                "FrameRenderedListener may not be invoked on emulator environments due to GL/rendering limitations or cause crashes",
+                AndroidUtil.isEmulator(),
+            )
+            assumeTrue(implementationMode == ImplementationMode.EMBEDDED)
+
+            testWithSession(withRenderAnimation = true) {
+                val surfaceSession = awaitSurfaceSession()
+                val listenerInvokedCount = AtomicInteger(0)
+                val listener = FrameRenderedListener { _ -> listenerInvokedCount.incrementAndGet() }
+                val executor = Executor { it.run() }
+
+                surfaceSession.addFrameRenderedListener(executor, listener)
+
+                // Wait for frames to be rendered and the listener to be called
+                withTimeoutOrNull(2.seconds) {
+                    while (listenerInvokedCount.get() == 0) {
+                        kotlinx.coroutines.delay(10)
+                    }
+                }
+
+                assertThat(listenerInvokedCount.get()).isGreaterThan(0)
+
+                surfaceSession.removeFrameRenderedListener(listener)
+                val countAfterRemoval = listenerInvokedCount.get()
+
+                // Wait a bit to ensure no more invocations happen
+                delay(500) // render loop is running continuously
+                assertThat(listenerInvokedCount.get()).isEqualTo(countAfterRemoval)
+            }
+        }
 
     private interface SessionTestScope {
 

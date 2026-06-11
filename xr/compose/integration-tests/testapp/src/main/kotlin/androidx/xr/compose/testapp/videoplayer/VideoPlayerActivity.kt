@@ -71,20 +71,24 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.xr.arcore.ArDevice
 import androidx.xr.compose.platform.LocalSpatialCapabilities
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialColumn
 import androidx.xr.compose.subspace.SpatialPanel
 import androidx.xr.compose.subspace.layout.SubspaceModifier
-import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.size
+import androidx.xr.compose.subspace.layout.transformingMovable
 import androidx.xr.compose.testapp.R
+import androidx.xr.compose.testapp.common.isDrmSupported
+import androidx.xr.compose.testapp.common.isMvHevcSupported
 import androidx.xr.compose.testapp.ui.components.CommonTestScaffold
 import androidx.xr.compose.unit.DpVolumeSize
 import androidx.xr.runtime.Config
+import androidx.xr.runtime.DeviceTrackingMode
 import androidx.xr.runtime.Session
 import androidx.xr.runtime.SessionCreateSuccess
-import androidx.xr.runtime.internal.Dimensions
+import androidx.xr.runtime.math.FloatSize2d
 import androidx.xr.runtime.math.FloatSize3d
 import androidx.xr.runtime.math.IntSize2d
 import androidx.xr.runtime.math.Pose
@@ -94,7 +98,6 @@ import androidx.xr.scenecore.MovableComponent
 import androidx.xr.scenecore.PanelEntity
 import androidx.xr.scenecore.SurfaceEntity
 import androidx.xr.scenecore.Texture
-import androidx.xr.scenecore.TextureSampler
 import androidx.xr.scenecore.scene
 import java.io.File
 import java.nio.file.Paths
@@ -102,6 +105,7 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "JXR-SurfaceEntity-VideoPlayerActivity"
 
+@SuppressLint("RestrictedApiAndroidX") // SurfaceEntity.primaryAlphaMaskTexture
 class VideoPlayerActivity : ComponentActivity() {
     private var exoPlayer: ExoPlayer? = null
     private val activity = this
@@ -116,6 +120,7 @@ class VideoPlayerActivity : ComponentActivity() {
     private var controlPanelEntity: PanelEntity? = null
 
     private lateinit var session: Session
+    private lateinit var arDevice: ArDevice
 
     private var alphaMaskTexture: Texture? = null
 
@@ -125,27 +130,30 @@ class VideoPlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        session = (Session.create(this) as SessionCreateSuccess).session
-        session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
-        session.configure(Config(headTracking = Config.HeadTrackingMode.LAST_KNOWN))
-
-        checkExternalStoragePermission()
-
-        // Load texture
         lifecycleScope.launch {
-            alphaMaskTexture =
-                Texture.create(
-                    session,
-                    Paths.get("textures", "alpha_mask.png"),
-                    TextureSampler.create(),
+            val sessionResult = Session.create(context = this@VideoPlayerActivity)
+            if (sessionResult is SessionCreateSuccess) {
+                session = sessionResult.session
+                session.scene.spatialEnvironment.preferredPassthroughOpacity = 0.0f
+                session.configure(
+                    Config.Builder().setDeviceTracking(DeviceTrackingMode.SPATIAL).build()
                 )
-        }
+                arDevice = ArDevice.getInstance(session)
 
-        setContent {
-            if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
-                SpatialVideoPlayerUi()
+                checkExternalStoragePermission()
+
+                // Load texture
+                alphaMaskTexture = Texture.create(session, Paths.get("textures", "alpha_mask.png"))
+
+                setContent {
+                    if (LocalSpatialCapabilities.current.isSpatialUiEnabled) {
+                        SpatialVideoPlayerUi()
+                    } else {
+                        VideoPlayerUi()
+                    }
+                }
             } else {
-                VideoPlayerUi()
+                finish()
             }
         }
     }
@@ -155,7 +163,9 @@ class VideoPlayerActivity : ComponentActivity() {
         Subspace {
             SpatialColumn {
                 SpatialPanel(
-                    modifier = SubspaceModifier.size(DpVolumeSize(960.dp, 720.dp, 0.dp)).movable()
+                    modifier =
+                        SubspaceModifier.size(DpVolumeSize(960.dp, 720.dp, 0.dp))
+                            .transformingMovable()
                 ) {
                     VideoPlayerTestActivityUI(true, getString(R.string.video_player_test))
                 }
@@ -173,7 +183,7 @@ class VideoPlayerActivity : ComponentActivity() {
         exoPlayer?.release()
         exoPlayer = null
         if (alphaMaskTexture != null) {
-            alphaMaskTexture!!.dispose()
+            alphaMaskTexture!!.close()
             alphaMaskTexture = null
         }
     }
@@ -223,12 +233,12 @@ class VideoPlayerActivity : ComponentActivity() {
         videoPlaying = false
         exoPlayer?.release()
         exoPlayer = null
-        surfaceEntity!!.dispose()
+        surfaceEntity!!.parent = null
         surfaceEntity = null
     }
 
     fun getCanvasAspectRatio(
-        stereoMode: Int,
+        stereoMode: SurfaceEntity.StereoMode,
         videoWidth: Int,
         videoHeight: Int,
         pixelAspectRatio: Float,
@@ -251,14 +261,7 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun quad() {
-        surfaceEntity!!.canvasShape = SurfaceEntity.CanvasShape.Quad(1.0f, 1.0f)
-        // Move the Quad-shaped canvas to a spot in front of the User.
-        surfaceEntity!!.setPose(
-            session.scene.spatialUser.head?.transformPoseTo(
-                Pose(Vector3(0.0f, 0.0f, -1.5f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f)),
-                session.scene.activitySpace,
-            )!!
-        )
+        surfaceEntity!!.shape = SurfaceEntity.Shape.Quad(FloatSize2d(0.8f, 0.8f))
     }
 
     @Composable
@@ -305,10 +308,10 @@ class VideoPlayerActivity : ComponentActivity() {
                     val modifier = Modifier.weight(1F)
                     ApiButton("Toggle Passthrough", modifier) { togglePassthrough(session) }
                     ApiButton("Switch to FSM", modifier) {
-                        session.scene.requestFullSpaceMode()
+                        session.scene.requestFullSpace()
                         checkExternalStoragePermission()
                     }
-                    ApiButton("Switch to HSM", modifier) { session.scene.requestHomeSpaceMode() }
+                    ApiButton("Switch to HSM", modifier) { session.scene.requestHomeSpace() }
                 }
             }
         }
@@ -353,13 +356,13 @@ class VideoPlayerActivity : ComponentActivity() {
                         VideoButton(
                             VideoPlayerButtons.MVHEVC_LEFT_PRIMARY_BUTTON.ordinal,
                             modifier,
-                            true,
+                            isMvHevcSupported(),
                         )
 
                         VideoButton(
                             VideoPlayerButtons.MVHEVC_RIGHT_PRIMARY_BUTTON.ordinal,
                             modifier,
-                            true,
+                            isMvHevcSupported(),
                         )
                     }
                 }
@@ -383,7 +386,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         VideoButton(
                             VideoPlayerButtons.NAVER_180_MVHEVC_BUTTON.ordinal,
                             modifier,
-                            true,
+                            isMvHevcSupported(),
                         )
                     }
                 }
@@ -415,7 +418,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         VideoButton(
                             VideoPlayerButtons.GALAXY_360_MVHEVC_BUTTON.ordinal,
                             modifier,
-                            true,
+                            isMvHevcSupported(),
                         )
                     }
                 }
@@ -446,9 +449,15 @@ class VideoPlayerActivity : ComponentActivity() {
                         VideoButton(
                             VideoPlayerButtons.DRM_PROTECTED_MVHEVC_LEFT_PRIMARY_BUTTON.ordinal,
                             modifier,
-                            true,
+                            isMvHevcSupported(),
                         )
                     }
+                }
+                if (!isMvHevcSupported()) {
+                    ApiText(text = "MV-HEVC is not supported on this device")
+                }
+                if (!isDrmSupported()) {
+                    ApiText(text = "DRM is not supported on this device")
                 }
             }
         }
@@ -476,8 +485,8 @@ class VideoPlayerActivity : ComponentActivity() {
                 value = featherRadiusX,
                 onValueChange = {
                     featherRadiusX = it
-                    surfaceEntity!!.edgeFeather =
-                        SurfaceEntity.EdgeFeatheringParams.SmoothFeather(
+                    surfaceEntity!!.edgeFeatheringParams =
+                        SurfaceEntity.EdgeFeatheringParams.RectangleFeather(
                             featherRadiusX,
                             featherRadiusY,
                         )
@@ -489,8 +498,8 @@ class VideoPlayerActivity : ComponentActivity() {
                 value = featherRadiusY,
                 onValueChange = {
                     featherRadiusY = it
-                    surfaceEntity!!.edgeFeather =
-                        SurfaceEntity.EdgeFeatheringParams.SmoothFeather(
+                    surfaceEntity!!.edgeFeatheringParams =
+                        SurfaceEntity.EdgeFeatheringParams.RectangleFeather(
                             featherRadiusX,
                             featherRadiusY,
                         )
@@ -554,12 +563,11 @@ class VideoPlayerActivity : ComponentActivity() {
                     ApiButton("Set Quad", modifier) { quad() }
 
                     ApiButton("Set Vr360", modifier) {
-                        surfaceEntity!!.canvasShape = SurfaceEntity.CanvasShape.Vr360Sphere(1.0f)
+                        surfaceEntity!!.shape = SurfaceEntity.Shape.Sphere(1.0f)
                     }
 
                     ApiButton("Set Vr180", modifier) {
-                        surfaceEntity!!.canvasShape =
-                            SurfaceEntity.CanvasShape.Vr180Hemisphere(1.0f)
+                        surfaceEntity!!.shape = SurfaceEntity.Shape.Hemisphere(1.0f)
                     }
                 }
 
@@ -589,10 +597,10 @@ class VideoPlayerActivity : ComponentActivity() {
             VideoPlayerButtons.GALAXY_360_MVHEVC_BUTTON.ordinal,
             VideoPlayerButtons.NAVER_180_MVHEVC_BUTTON.ordinal,
             VideoPlayerButtons.NAVER_180_BUTTON.ordinal -> {
-                session.scene.spatialUser.head?.transformPoseTo(
-                    Pose.Identity,
+                session.scene.perceptionSpace.transformPoseTo(
+                    arDevice.state.value.devicePose,
                     session.scene.activitySpace,
-                )!!
+                )
             }
 
             else -> {
@@ -635,28 +643,34 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     private fun createSurfaceEntity(
-        stereoMode: Int,
+        stereoMode: SurfaceEntity.StereoMode,
         pose: Pose,
-        canvasShape: SurfaceEntity.CanvasShape,
+        canvasShape: SurfaceEntity.Shape,
         protected: Boolean = false,
     ) {
         // Create SurfaceEntity and MovableComponent if they don't exist.
         if (surfaceEntity == null) {
             val surfaceContentLevel =
                 if (protected) {
-                    SurfaceEntity.ContentSecurityLevel.PROTECTED
+                    SurfaceEntity.SurfaceProtection.PROTECTED
                 } else {
-                    SurfaceEntity.ContentSecurityLevel.NONE
+                    SurfaceEntity.SurfaceProtection.NONE
                 }
 
             surfaceEntity =
-                SurfaceEntity.create(session, stereoMode, pose, canvasShape, surfaceContentLevel)
+                SurfaceEntity.create(
+                    session = session,
+                    pose = pose,
+                    shape = canvasShape,
+                    stereoMode = stereoMode,
+                    surfaceProtection = surfaceContentLevel,
+                    parent = session.scene.activitySpace,
+                )
             // Make the video player movable (to make it easier to look at it from different
             // angles and distances)
-            movableComponent = MovableComponent.createSystemMovable(session)
-            // The quad has a radius of 1.0 meters
-            movableComponent!!.size = FloatSize3d(1.0f, 1.0f, 1.0f)
-            // component?.size = coordinates.size.toDimensionsInMeters(density)
+            movableComponent = MovableComponent.createSystemMovable(session, scaleInZ = false)
+            // The quad has a radius of 0.8 meters
+            movableComponent!!.size = FloatSize3d(0.8f, 0.8f, .001f)
             surfaceEntity!!.addComponent(movableComponent!!)
         }
     }
@@ -694,8 +708,8 @@ class VideoPlayerActivity : ComponentActivity() {
 
     private fun setupExoPlayer(
         videoUri: String,
-        stereoMode: Int,
-        canvasShape: SurfaceEntity.CanvasShape,
+        stereoMode: SurfaceEntity.StereoMode,
+        canvasShape: SurfaceEntity.Shape,
         protected: Boolean,
     ) {
         val drmLicenseUrl = "https://proxy.uat.widevine.com/proxy?provider=widevine_test"
@@ -737,12 +751,13 @@ class VideoPlayerActivity : ComponentActivity() {
                         getCanvasAspectRatio(stereoMode, width, height, currentPixelAspectRatio)
                     // Set the dimensions of the Quad canvas to the video dimensions and attach the
                     // a MovableComponent.
-                    if (canvasShape is SurfaceEntity.CanvasShape.Quad) {
-                        surfaceEntity?.canvasShape =
-                            SurfaceEntity.CanvasShape.Quad(dimensions.width, dimensions.height)
+                    if (canvasShape is SurfaceEntity.Shape.Quad) {
+                        surfaceEntity?.shape =
+                            SurfaceEntity.Shape.Quad(
+                                FloatSize2d(dimensions.width, dimensions.height)
+                            )
                         movableComponent?.size =
-                            (surfaceEntity?.dimensions ?: Dimensions(1.0f, 1.0f, 1.0f))
-                                as FloatSize3d
+                            (surfaceEntity?.dimensions ?: FloatSize3d(1.0f, 1.0f, 1.0f))
                     }
                 }
 
@@ -802,8 +817,8 @@ class VideoPlayerActivity : ComponentActivity() {
     }
 
     companion object {
-        val defaultPose = Pose(Vector3(0.0f, 0.0f, -1.5f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f))
-        val defaultCanvasShape = SurfaceEntity.CanvasShape.Quad(1.0f, 1.0f)
+        val defaultPose = Pose(Vector3(0.0f, -0.8f, 0.0f), Quaternion(0.0f, 0.0f, 0.0f, 1.0f))
+        val defaultShape = SurfaceEntity.Shape.Quad(FloatSize2d(1.0f, 1.0f))
         var videoAttributesMap: IntObjectMap<VideoAttributes> =
             MutableIntObjectMap<VideoAttributes>(9).apply {
                 put(
@@ -814,7 +829,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.TOP_BOTTOM,
                         false,
                         defaultPose,
-                        defaultCanvasShape,
+                        defaultShape,
                     ),
                 )
                 put(
@@ -825,7 +840,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.MULTIVIEW_LEFT_PRIMARY,
                         false,
                         defaultPose,
-                        defaultCanvasShape,
+                        defaultShape,
                     ),
                 )
                 put(
@@ -836,7 +851,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.MULTIVIEW_RIGHT_PRIMARY,
                         false,
                         defaultPose,
-                        defaultCanvasShape,
+                        defaultShape,
                     ),
                 )
                 put(
@@ -847,7 +862,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.SIDE_BY_SIDE,
                         false,
                         defaultPose,
-                        SurfaceEntity.CanvasShape.Vr180Hemisphere(1.0f),
+                        SurfaceEntity.Shape.Hemisphere(1.0f),
                     ),
                 )
                 put(
@@ -858,7 +873,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.MULTIVIEW_LEFT_PRIMARY,
                         false,
                         defaultPose,
-                        SurfaceEntity.CanvasShape.Vr180Hemisphere(1.0f),
+                        SurfaceEntity.Shape.Hemisphere(1.0f),
                     ),
                 )
                 put(
@@ -869,7 +884,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.TOP_BOTTOM,
                         false,
                         defaultPose,
-                        SurfaceEntity.CanvasShape.Vr360Sphere(1.0f),
+                        SurfaceEntity.Shape.Sphere(1.0f),
                     ),
                 )
                 put(
@@ -880,7 +895,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.MULTIVIEW_LEFT_PRIMARY,
                         false,
                         defaultPose,
-                        SurfaceEntity.CanvasShape.Vr360Sphere(1.0f),
+                        SurfaceEntity.Shape.Sphere(1.0f),
                     ),
                 )
                 put(
@@ -891,7 +906,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.SIDE_BY_SIDE,
                         true,
                         defaultPose,
-                        defaultCanvasShape,
+                        defaultShape,
                     ),
                 )
                 put(
@@ -902,7 +917,7 @@ class VideoPlayerActivity : ComponentActivity() {
                         SurfaceEntity.StereoMode.MULTIVIEW_LEFT_PRIMARY,
                         true,
                         defaultPose,
-                        defaultCanvasShape,
+                        defaultShape,
                     ),
                 )
             }
@@ -923,9 +938,9 @@ class VideoPlayerActivity : ComponentActivity() {
     data class VideoAttributes(
         val buttonText: String,
         val videoPath: String,
-        val stereoMode: Int,
+        val stereoMode: SurfaceEntity.StereoMode,
         val protected: Boolean,
         var pose: Pose,
-        var canvasShape: SurfaceEntity.CanvasShape,
+        var canvasShape: SurfaceEntity.Shape,
     )
 }

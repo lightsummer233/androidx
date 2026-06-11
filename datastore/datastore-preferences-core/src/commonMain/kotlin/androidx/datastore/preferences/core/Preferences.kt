@@ -27,11 +27,12 @@ public abstract class Preferences internal constructor() {
      * Key for values stored in Preferences. Type T is the type of the value associated with the
      * Key.
      *
-     * T must be one of the following: Boolean, Int, Long, Float, String, Set<String>.
+     * T must be one of the following: Boolean, Int, Long, Float, String, Set<String>, Double,
+     * ByteArray.
      *
      * Construct Keys for your data type using: [booleanPreferencesKey], [intPreferencesKey],
      * [longPreferencesKey], [floatPreferencesKey], [stringPreferencesKey],
-     * [stringSetPreferencesKey]
+     * [stringSetPreferencesKey], [doublePreferencesKey], [byteArrayPreferencesKey].
      */
     public class Key<T> internal constructor(public val name: String) {
         /**
@@ -105,6 +106,29 @@ public abstract class Preferences internal constructor() {
      */
     public fun toMutablePreferences(): MutablePreferences {
         return MutablePreferences(asMap().toMutableMap(), startFrozen = false)
+    }
+
+    /**
+     * Creates a new read-only Preferences with the changes from [block].
+     *
+     * The [block] runs on a [MutablePreferences] copy of this `Preferences` object, so any changes
+     * inside the block will be present in the returned `Preferences` object.
+     *
+     * Example:
+     * ```
+     * val newPrefs = prefs.copy { preferences ->
+     *     preferences[COUNTER_KEY] = 1
+     * }
+     * ```
+     *
+     * @param block The lambda to apply to a mutable copy of these preferences.
+     * @return A new read-only `Preferences` object with the applied changes.
+     */
+    fun copy(block: (MutablePreferences) -> Unit): Preferences {
+        return MutablePreferences(asMap().toMutableMap(), startFrozen = false).also {
+            block(it)
+            it.freeze()
+        }
     }
 
     /**
