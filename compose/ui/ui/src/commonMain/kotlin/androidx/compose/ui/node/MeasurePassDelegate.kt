@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.node
 
+import androidx.collection.MutableObjectList
 import androidx.compose.runtime.collection.MutableVector
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -177,13 +178,28 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
         clearPlaceOrder()
         forEachChildAlignmentLinesOwner { it.alignmentLines.usedDuringParentLayout = false }
 
+        var childrenPlacingForAlignment: MutableObjectList<LayoutNode>? = null
         if (innerCoordinator.isPlacingForAlignment) {
-            layoutNode.children.fastForEach { it.outerCoordinator.isPlacingForAlignment = true }
+            layoutNode.children.fastForEach {
+                val isPlacingForAlignment = it.outerCoordinator.isPlacingForAlignment
+                if (isPlacingForAlignment) {
+                    // This is an edge case that might only happen during recursive alignment
+                    // calculations, so we allocate the list here to preserve correctness instead of
+                    // reserving a field for this.
+                    childrenPlacingForAlignment = childrenPlacingForAlignment ?: MutableObjectList()
+                    childrenPlacingForAlignment.add(it)
+                }
+                it.outerCoordinator.isPlacingForAlignment = innerCoordinator.isPlacingForAlignment
+            }
         }
+
         innerCoordinator.measureResult.placeChildren()
 
         if (innerCoordinator.isPlacingForAlignment) {
-            layoutNode.children.fastForEach { it.outerCoordinator.isPlacingForAlignment = false }
+            layoutNode.children.fastForEach {
+                val wasPlacingForAlignment = childrenPlacingForAlignment?.contains(it) == true
+                it.outerCoordinator.isPlacingForAlignment = wasPlacingForAlignment
+            }
         }
 
         checkChildrenPlaceOrderForUpdates()
@@ -260,6 +276,7 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
     private fun markSubtreeAsNotPlaced() {
         if (isPlaced) {
             isPlaced = false
+            layoutNode.requireOwner().rectManager.remove(layoutNode)
             layoutNode.forEachCoordinatorIncludingInner {
                 it.onUnplaced()
 
@@ -280,7 +297,7 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                 // force update the layout position as we want to trigger the callbacks when the
                 // node became placed even if the final position didn't change while it wasn't
                 // placed.
-                requireOwner().rectManager.onLayoutPositionChanged(layoutNode, forceUpdate = true)
+                requireOwner().rectManager.recalculateRectIfDirty(layoutNode)
 
                 // if the node was not placed previous remeasure request could have been ignored
                 if (measurePending) {
@@ -462,7 +479,7 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
         if (layoutNode.isOutMostLookaheadRoot) {
             lookaheadPassDelegate!!.run {
                 measuredByParent = LayoutNode.UsageByParent.NotUsed
-                measure(constraints)
+                traceMeasureLayout("Compose:lookaheadMeasure") { measure(constraints) }
             }
         }
         trackMeasurementByParent(layoutNode)
@@ -601,7 +618,9 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
     ) {
         withComposeStackTrace(layoutNode) {
             isPlacedByParent = true
-            if (position != lastPosition || needsCoordinatesUpdate) {
+            if (
+                position != lastPosition || layerBlock !== lastLayerBlock || needsCoordinatesUpdate
+            ) {
                 if (
                     layoutNodeLayoutDelegate.coordinatesAccessedDuringModifierPlacement ||
                         layoutNodeLayoutDelegate.coordinatesAccessedDuringPlacement ||
@@ -610,7 +629,6 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                     layoutPending = true
                     needsCoordinatesUpdate = false
                 }
-                notifyChildrenUsingCoordinatesWhilePlacing()
             }
 
             lookaheadPassDelegate?.onApproachPlacement()
@@ -825,6 +843,12 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
         return alignmentLines.getLastCalculation()
     }
 
+    override var isPlacingForAlignment: Boolean
+        get() = innerCoordinator.isPlacingForAlignment
+        set(value) {
+            innerCoordinator.isPlacingForAlignment = value
+        }
+
     override val parentAlignmentLinesOwner: AlignmentLinesOwner?
         get() = layoutNode.parent?.layoutDelegate?.alignmentLinesOwner
 
@@ -851,17 +875,20 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
      * same frame), it might be worth using a flag so that this call becomes cheap after the first
      * one.
      */
-    fun notifyChildrenUsingCoordinatesWhilePlacing() {
-        if (layoutNodeLayoutDelegate.childrenAccessingCoordinatesDuringPlacement > 0) {
+    fun requestLayoutIfCoordinatesAreUsedAndNotifyChildren() {
+        if (
+            layoutNode.isPlaced &&
+                layoutNodeLayoutDelegate.childrenAccessingCoordinatesDuringPlacement > 0
+        ) {
+            val childLayoutDelegate = layoutNode.layoutDelegate
+            val accessed =
+                childLayoutDelegate.coordinatesAccessedDuringPlacement ||
+                    childLayoutDelegate.coordinatesAccessedDuringModifierPlacement
+            if (accessed && !childLayoutDelegate.layoutPending) {
+                layoutNode.requestRelayout()
+            }
             layoutNode.forEachChild { child ->
-                val childLayoutDelegate = child.layoutDelegate
-                val accessed =
-                    childLayoutDelegate.coordinatesAccessedDuringPlacement ||
-                        childLayoutDelegate.coordinatesAccessedDuringModifierPlacement
-                if (accessed && !childLayoutDelegate.layoutPending) {
-                    child.requestRelayout()
-                }
-                childLayoutDelegate.measurePassDelegate.notifyChildrenUsingCoordinatesWhilePlacing()
+                child.measurePassDelegate.requestLayoutIfCoordinatesAreUsedAndNotifyChildren()
             }
         }
     }

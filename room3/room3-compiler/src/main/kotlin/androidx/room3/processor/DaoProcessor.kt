@@ -32,7 +32,6 @@ import androidx.room3.compiler.processing.XTypeElement
 import androidx.room3.verifier.DatabaseVerifier
 import androidx.room3.vo.Dao
 import androidx.room3.vo.KotlinBoxedPrimitiveFunctionDelegate
-import androidx.room3.vo.KotlinDefaultFunctionDelegate
 import androidx.room3.vo.Warning
 
 class DaoProcessor(
@@ -68,8 +67,6 @@ class DaoProcessor(
                 deleteFunctions = emptyList(),
                 updateFunctions = emptyList(),
                 transactionFunctions = emptyList(),
-                kotlinBoxedPrimitiveFunctionDelegates = emptyList(),
-                kotlinDefaultFunctionDelegates = emptyList(),
                 constructorParamType = null,
             )
         }
@@ -229,28 +226,10 @@ class DaoProcessor(
                 emptyList()
             }
 
-        val kotlinDefaultFunctionDelegates =
-            if (element.isInterface()) {
-                val allProcessedFunctions =
-                    functions.values.flatten() + transactionFunctions.map { it.element }
-                allFunctions
-                    .filterNot { allProcessedFunctions.contains(it) }
-                    .mapNotNull { function ->
-                        if (function.hasKotlinDefaultImpl()) {
-                            KotlinDefaultFunctionDelegate(element = function)
-                        } else {
-                            null
-                        }
-                    }
-            } else {
-                emptySequence()
-            }
-
         val constructors = element.getConstructors()
-        val goodConstructor =
-            constructors.firstOrNull {
-                it.parameters.singleOrNull()?.type?.isAssignableFrom(dbType) == true
-            }
+        val goodConstructor = constructors.firstOrNull {
+            it.parameters.singleOrNull()?.type?.isAssignableFrom(dbType) == true
+        }
         val constructorParamType =
             if (goodConstructor != null) {
                 goodConstructor.parameters[0].type.asTypeName()
@@ -288,8 +267,6 @@ class DaoProcessor(
             updateFunctions = updateFunctions,
             upsertFunctions = upsertFunctions,
             transactionFunctions = transactionFunctions.toList(),
-            kotlinBoxedPrimitiveFunctionDelegates = kotlinBoxedPrimitiveBridgeFunctions,
-            kotlinDefaultFunctionDelegates = kotlinDefaultFunctionDelegates.toList(),
             constructorParamType = constructorParamType,
         )
     }
@@ -315,42 +292,40 @@ class DaoProcessor(
     private fun matchKotlinBoxedPrimitiveFunctions(
         unannotatedFunctions: List<XMethodElement>,
         annotatedFunctions: List<XMethodElement>,
-    ) =
-        unannotatedFunctions.mapNotNull { unannotated ->
-            annotatedFunctions
-                .firstOrNull {
-                    if (it.jvmName != unannotated.jvmName) {
-                        return@firstOrNull false
-                    }
-                    if (it.parameters.size != unannotated.parameters.size) {
-                        return@firstOrNull false
+    ) = unannotatedFunctions.mapNotNull { unannotated ->
+        annotatedFunctions
+            .firstOrNull {
+                if (it.jvmName != unannotated.jvmName) {
+                    return@firstOrNull false
+                }
+                if (it.parameters.size != unannotated.parameters.size) {
+                    return@firstOrNull false
+                }
+
+                // Get unannotated as a member of annotated's enclosing type before comparing
+                // in case unannotated contains type parameters that need to be resolved.
+                val annotatedEnclosingType = it.enclosingElement.type
+                val unannotatedType =
+                    if (annotatedEnclosingType == null) {
+                        unannotated.executableType
+                    } else {
+                        unannotated.asMemberOf(annotatedEnclosingType)
                     }
 
-                    // Get unannotated as a member of annotated's enclosing type before comparing
-                    // in case unannotated contains type parameters that need to be resolved.
-                    val annotatedEnclosingType = it.enclosingElement.type
-                    val unannotatedType =
-                        if (annotatedEnclosingType == null) {
-                            unannotated.executableType
-                        } else {
-                            unannotated.asMemberOf(annotatedEnclosingType)
-                        }
-
-                    if (!it.returnType.boxed().isSameType(unannotatedType.returnType.boxed())) {
+                if (!it.returnType.boxed().isSameType(unannotatedType.returnType.boxed())) {
+                    return@firstOrNull false
+                }
+                for (i in it.parameters.indices) {
+                    if (
+                        it.parameters[i].type.boxed() != unannotatedType.parameterTypes[i].boxed()
+                    ) {
                         return@firstOrNull false
                     }
-                    for (i in it.parameters.indices) {
-                        if (
-                            it.parameters[i].type.boxed() !=
-                                unannotatedType.parameterTypes[i].boxed()
-                        ) {
-                            return@firstOrNull false
-                        }
-                    }
-                    return@firstOrNull true
                 }
-                ?.let { matchingFunction ->
-                    KotlinBoxedPrimitiveFunctionDelegate(unannotated, matchingFunction)
-                }
-        }
+                return@firstOrNull true
+            }
+            ?.let { matchingFunction ->
+                KotlinBoxedPrimitiveFunctionDelegate(unannotated, matchingFunction)
+            }
+    }
 }

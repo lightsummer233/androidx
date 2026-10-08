@@ -16,9 +16,7 @@
 
 package androidx.room3.vo
 
-import androidx.room3.compiler.codegen.CodeLanguage
 import androidx.room3.compiler.codegen.XCodeBlock
-import androidx.room3.compiler.codegen.XCodeBlock.Builder.Companion.applyTo
 import androidx.room3.compiler.processing.XExecutableElement
 import androidx.room3.compiler.processing.isConstructor
 import androidx.room3.compiler.processing.isMethod
@@ -36,6 +34,7 @@ data class Constructor(val element: XExecutableElement, val params: List<Param>)
                 is Param.PropertyParam -> it.property === property
                 is Param.EmbeddedParam -> it.embedded.property === property
                 is Param.RelationParam -> it.relation.property === property
+                else -> false
             }
         }
     }
@@ -50,41 +49,42 @@ data class Constructor(val element: XExecutableElement, val params: List<Param>)
                 )
             }
             element.isMethod() -> {
-                builder.applyTo { language ->
-                    // TODO when we generate Kotlin code, we need to handle not having enclosing
-                    //  elements.
-                    val methodName =
-                        when (language) {
-                            CodeLanguage.JAVA -> element.jvmName
-                            CodeLanguage.KOTLIN -> element.name
-                        }
-                    addStatement(
-                        "%L = %T.%L(%L)",
-                        outVar,
-                        element.enclosingElement.asClassName(),
-                        methodName,
-                        args,
-                    )
-                }
+                builder.addStatement(
+                    "%L = %T.%L(%L)",
+                    outVar,
+                    element.enclosingElement.asClassName(),
+                    element.name,
+                    args,
+                )
             }
             else -> throw IllegalStateException("Invalid constructor kind ${element.kindName()}")
         }
     }
 
-    sealed class Param {
+    sealed class Param(val name: String, val hasDefaultValue: Boolean) {
 
         abstract fun log(): String
 
-        class PropertyParam(val property: Property) : Param() {
+        class PropertyParam(name: String, hasDefaultValue: Boolean, val property: Property) :
+            Param(name, hasDefaultValue) {
             override fun log(): String = property.getPath()
         }
 
-        class EmbeddedParam(val embedded: EmbeddedProperty) : Param() {
+        class EmbeddedParam(
+            name: String,
+            hasDefaultValue: Boolean,
+            val embedded: EmbeddedProperty,
+        ) : Param(name, hasDefaultValue) {
             override fun log(): String = embedded.property.getPath()
         }
 
-        class RelationParam(val relation: Relation) : Param() {
+        class RelationParam(name: String, hasDefaultValue: Boolean, val relation: Relation) :
+            Param(name, hasDefaultValue) {
             override fun log(): String = relation.property.getPath()
+        }
+
+        class UnmatchedDefaultValueParam(name: String) : Param(name, true) {
+            override fun log(): String = "unmatched"
         }
     }
 }

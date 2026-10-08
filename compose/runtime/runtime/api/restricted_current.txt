@@ -1,4 +1,5 @@
-// Signature format: 4.0
+// Signature format: 5.0
+// - surface=restricted-non-atomic-group
 package androidx.compose.runtime {
 
   public abstract class AbstractApplier<T> implements androidx.compose.runtime.Applier<T> {
@@ -22,7 +23,7 @@ package androidx.compose.runtime {
   }
 
   public final class ActualJvm_jvmKt {
-    method @BytecodeOnly @Deprecated @kotlin.PublishedApi internal static <R> R! synchronized(Object!, kotlin.jvm.functions.Function0<? extends R!>!);
+    method @BytecodeOnly @Deprecated @kotlin.PublishedApi internal static <R> R synchronized(Object!, kotlin.jvm.functions.Function0<? extends R>!);
   }
 
   @kotlin.jvm.JvmDefaultWithCompatibility public interface Applier<N> {
@@ -33,8 +34,8 @@ package androidx.compose.runtime {
     method public void insertBottomUp(int index, N instance);
     method public void insertTopDown(int index, N instance);
     method public void move(int from, int to, int count);
-    method public default void onBeginChanges();
-    method public default void onEndChanges();
+    method @EmptySuper public default void onBeginChanges();
+    method @EmptySuper public default void onEndChanges();
     method public void remove(int index, int count);
     method public default void reuse();
     method public void up();
@@ -47,8 +48,8 @@ package androidx.compose.runtime {
     ctor public BroadcastFrameClock(optional kotlin.jvm.functions.Function0<kotlin.Unit>? onNewAwaiters);
     method public void cancel(optional java.util.concurrent.CancellationException cancellationException);
     method @BytecodeOnly public static void cancel$default(androidx.compose.runtime.BroadcastFrameClock!, java.util.concurrent.CancellationException!, int, Object!);
-    method @BytecodeOnly public <R> R! fold(R!, kotlin.jvm.functions.Function2<? super R!,? super kotlin.coroutines.CoroutineContext.Element!,? extends R!>);
-    method @BytecodeOnly public <E extends kotlin.coroutines.CoroutineContext.Element> E? get(kotlin.coroutines.CoroutineContext.Key<E!>);
+    method @BytecodeOnly public <R> R fold(R, kotlin.jvm.functions.Function2<? super R,? super kotlin.coroutines.CoroutineContext.Element!,? extends R>);
+    method @BytecodeOnly public <E extends kotlin.coroutines.CoroutineContext.Element> E? get(kotlin.coroutines.CoroutineContext.Key<E>);
     method @InaccessibleFromKotlin public boolean getHasAwaiters();
     method @BytecodeOnly public kotlin.coroutines.CoroutineContext minusKey(kotlin.coroutines.CoroutineContext.Key<? extends java.lang.Object!>);
     method @BytecodeOnly public kotlin.coroutines.CoroutineContext plus(kotlin.coroutines.CoroutineContext);
@@ -74,16 +75,28 @@ package androidx.compose.runtime {
     property public abstract String scheme;
   }
 
+  @androidx.compose.runtime.ComposeCompilerApi @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER}) public @interface ComposableInferredTargetConstraints {
+    ctor @KotlinOnly public ComposableInferredTargetConstraints(String positional, String indexed);
+    method @InaccessibleFromKotlin public abstract String indexed();
+    method @InaccessibleFromKotlin public abstract String positional();
+    property public abstract String indexed;
+    property public abstract String positional;
+  }
+
   @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.TYPE, kotlin.annotation.AnnotationTarget.TYPE_PARAMETER}) public @interface ComposableOpenTarget {
     ctor @KotlinOnly public ComposableOpenTarget(int index);
     method @InaccessibleFromKotlin public abstract int index();
     property public abstract int index;
   }
 
-  @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FILE, kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.TYPE, kotlin.annotation.AnnotationTarget.TYPE_PARAMETER}) public @interface ComposableTarget {
+  @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FILE, kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.TYPE, kotlin.annotation.AnnotationTarget.TYPE_PARAMETER}) public @interface ComposableTarget {
     ctor @KotlinOnly public ComposableTarget(String applier);
     method @InaccessibleFromKotlin public abstract String applier();
     property public abstract String applier;
+  }
+
+  @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FILE, kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER, kotlin.annotation.AnnotationTarget.TYPE, kotlin.annotation.AnnotationTarget.TYPE_PARAMETER}) public static @interface ComposableTarget.Container {
+    method public abstract androidx.compose.runtime.ComposableTarget[] value();
   }
 
   @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets=kotlin.annotation.AnnotationTarget.ANNOTATION_CLASS) public @interface ComposableTargetMarker {
@@ -109,30 +122,30 @@ package androidx.compose.runtime {
     method @BytecodeOnly @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.runtime.InternalComposeApi @androidx.compose.runtime.ReadOnlyComposable @org.jetbrains.annotations.TestOnly public static androidx.compose.runtime.CompositionContext getCurrentCompositionContext(androidx.compose.runtime.Composer?, int);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.runtime.CompositionLocalContext getCurrentCompositionLocalContext(androidx.compose.runtime.Composer?, int);
     method @BytecodeOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public static androidx.compose.runtime.RecomposeScope getCurrentRecomposeScope(androidx.compose.runtime.Composer?, int);
-    method @kotlin.PublishedApi internal static void invalidApplier();
+    method @BytecodeOnly @kotlin.PublishedApi internal static void invalidApplier();
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T key(java.lang.Object?... keys, kotlin.jvm.functions.Function0<T> block);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! key(Object![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T!>, androidx.compose.runtime.Composer?, int);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! remember(Object?, Object?, Object?, kotlin.jvm.functions.Function0<? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T key(Object![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T remember(Object?, Object?, Object?, kotlin.jvm.functions.Function0<? extends T>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T remember(Object? key1, Object? key2, Object? key3, kotlin.jvm.functions.Function0<T> calculation);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! remember(Object?, Object?, kotlin.jvm.functions.Function0<? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T remember(Object?, Object?, kotlin.jvm.functions.Function0<? extends T>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T remember(Object? key1, Object? key2, kotlin.jvm.functions.Function0<T> calculation);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! remember(Object?, kotlin.jvm.functions.Function0<? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T remember(Object?, kotlin.jvm.functions.Function0<? extends T>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T remember(Object? key1, kotlin.jvm.functions.Function0<T> calculation);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T remember(java.lang.Object?... keys, kotlin.jvm.functions.Function0<T> calculation);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! remember(Object![], kotlin.jvm.functions.Function0<? extends T!>, androidx.compose.runtime.Composer?, int);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! remember(kotlin.jvm.functions.Function0<? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T remember(Object![], kotlin.jvm.functions.Function0<? extends T>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T remember(kotlin.jvm.functions.Function0<? extends T>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T remember(kotlin.jvm.functions.Function0<T> calculation);
     method @KotlinOnly @androidx.compose.runtime.Composable public static androidx.compose.runtime.CompositionContext rememberCompositionContext();
     method @BytecodeOnly @androidx.compose.runtime.Composable public static androidx.compose.runtime.CompositionContext rememberCompositionContext(androidx.compose.runtime.Composer?, int);
-    property public static androidx.compose.runtime.Composer currentComposer;
-    property @Deprecated public static int currentCompositeKeyHash;
-    property public static long currentCompositeKeyHashCode;
-    property @SuppressCompatibility @androidx.compose.runtime.InternalComposeApi public static androidx.compose.runtime.CompositionContext currentCompositionContext;
-    property public static androidx.compose.runtime.CompositionLocalContext currentCompositionLocalContext;
-    property public static androidx.compose.runtime.RecomposeScope currentRecomposeScope;
+    property @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public static androidx.compose.runtime.Composer currentComposer;
+    property @Deprecated @androidx.compose.runtime.Composable @androidx.compose.runtime.ExplicitGroupsComposable public static int currentCompositeKeyHash;
+    property @androidx.compose.runtime.Composable @androidx.compose.runtime.ExplicitGroupsComposable public static long currentCompositeKeyHashCode;
+    property @SuppressCompatibility @androidx.compose.runtime.Composable @androidx.compose.runtime.InternalComposeApi @androidx.compose.runtime.ReadOnlyComposable @org.jetbrains.annotations.TestOnly public static androidx.compose.runtime.CompositionContext currentCompositionContext;
+    property @androidx.compose.runtime.Composable public static androidx.compose.runtime.CompositionLocalContext currentCompositionLocalContext;
+    property @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public static androidx.compose.runtime.RecomposeScope currentRecomposeScope;
   }
 
-  @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY, kotlin.annotation.AnnotationTarget.TYPEALIAS}) public @interface ComposeCompilerApi {
+  @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY, kotlin.annotation.AnnotationTarget.TYPEALIAS}) public @interface ComposeCompilerApi {
   }
 
   public interface ComposeNodeLifecycleCallback {
@@ -142,14 +155,13 @@ package androidx.compose.runtime {
   }
 
   @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi public final class ComposeRuntimeFlags {
-    property public boolean isMovableContentUsageTrackingEnabled;
-    property public boolean isMovingNestedMovableContentEnabled;
+    method @InaccessibleFromKotlin public static boolean isLinkBufferComposerEnabled();
+    method @InaccessibleFromKotlin public static void setLinkBufferComposerEnabled(boolean);
+    property public static boolean isLinkBufferComposerEnabled;
     field public static final androidx.compose.runtime.ComposeRuntimeFlags INSTANCE;
-    field public static boolean isMovableContentUsageTrackingEnabled;
-    field public static boolean isMovingNestedMovableContentEnabled;
   }
 
-  public sealed interface Composer {
+  public sealed nonexhaustive interface Composer {
     method @androidx.compose.runtime.ComposeCompilerApi public <V, T> void apply(V value, kotlin.jvm.functions.Function2<? super T,? super V,kotlin.Unit> block);
     method @SuppressCompatibility @androidx.compose.runtime.InternalComposeApi public androidx.compose.runtime.CompositionContext buildContext();
     method @androidx.compose.runtime.ComposeCompilerApi public default boolean changed(boolean value);
@@ -244,6 +256,12 @@ package androidx.compose.runtime {
 
   public final class ComposerKt {
     method @androidx.compose.runtime.ComposeCompilerApi public static inline <T> T cache(androidx.compose.runtime.Composer, boolean invalid, kotlin.jvm.functions.Function0<? extends T> block);
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getCompositionLocalMap();
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getInvocation();
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getProvider();
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getProviderMaps();
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getProviderValues();
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getReference();
     method @androidx.compose.runtime.ComposeCompilerApi public static boolean isTraceInProgress();
     method @androidx.compose.runtime.ComposeCompilerApi public static void sourceInformation(androidx.compose.runtime.Composer composer, String sourceInformation);
     method @androidx.compose.runtime.ComposeCompilerApi public static void sourceInformationMarkerEnd(androidx.compose.runtime.Composer composer);
@@ -251,32 +269,13 @@ package androidx.compose.runtime {
     method @androidx.compose.runtime.ComposeCompilerApi public static void traceEventEnd();
     method @androidx.compose.runtime.ComposeCompilerApi public static void traceEventStart(int key, int dirty1, int dirty2, String info);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.ComposeCompilerApi public static void traceEventStart(int, String!);
-    property @kotlin.PublishedApi internal static Object compositionLocalMap;
-    property @kotlin.PublishedApi internal static int compositionLocalMapKey;
-    property @kotlin.PublishedApi internal static Object invocation;
-    property @kotlin.PublishedApi internal static int invocationKey;
-    property @kotlin.PublishedApi internal static Object provider;
-    property @kotlin.PublishedApi internal static int providerKey;
-    property @kotlin.PublishedApi internal static Object providerMaps;
-    property @kotlin.PublishedApi internal static int providerMapsKey;
-    property @kotlin.PublishedApi internal static Object providerValues;
-    property @kotlin.PublishedApi internal static int providerValuesKey;
-    property @kotlin.PublishedApi internal static Object reference;
-    property @kotlin.PublishedApi internal static int referenceKey;
-    property @kotlin.PublishedApi internal static int reuseKey;
-    field @kotlin.PublishedApi internal static final Object compositionLocalMap;
-    field @kotlin.PublishedApi internal static final int compositionLocalMapKey = 202; // 0xca
-    field @kotlin.PublishedApi internal static final Object invocation;
-    field @kotlin.PublishedApi internal static final int invocationKey = 200; // 0xc8
-    field @kotlin.PublishedApi internal static final Object provider;
-    field @kotlin.PublishedApi internal static final int providerKey = 201; // 0xc9
-    field @kotlin.PublishedApi internal static final Object providerMaps;
-    field @kotlin.PublishedApi internal static final int providerMapsKey = 204; // 0xcc
-    field @kotlin.PublishedApi internal static final Object providerValues;
-    field @kotlin.PublishedApi internal static final int providerValuesKey = 203; // 0xcb
-    field @kotlin.PublishedApi internal static final Object reference;
-    field @kotlin.PublishedApi internal static final int referenceKey = 206; // 0xce
-    field @kotlin.PublishedApi internal static final int reuseKey = 207; // 0xcf
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int compositionLocalMapKey = 202; // 0xca
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int invocationKey = 200; // 0xc8
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int providerKey = 201; // 0xc9
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int providerMapsKey = 204; // 0xcc
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int providerValuesKey = 203; // 0xcb
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int referenceKey = 206; // 0xce
+    field @BytecodeOnly @kotlin.PublishedApi internal static final int reuseKey = 207; // 0xcf
   }
 
   public final class CompositeKeyHashCode_jvmKt {
@@ -304,17 +303,13 @@ package androidx.compose.runtime {
 
   public final class CompositionKt {
     method public static androidx.compose.runtime.Composition Composition(androidx.compose.runtime.Applier<? extends java.lang.Object?> applier, androidx.compose.runtime.CompositionContext parent);
-    method @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi public static androidx.compose.runtime.Composition Composition(androidx.compose.runtime.Applier<? extends java.lang.Object?> applier, androidx.compose.runtime.CompositionContext parent, kotlin.coroutines.CoroutineContext recomposeCoroutineContext);
     method @org.jetbrains.annotations.TestOnly public static androidx.compose.runtime.ControlledComposition ControlledComposition(androidx.compose.runtime.Applier<? extends java.lang.Object?> applier, androidx.compose.runtime.CompositionContext parent);
-    method @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi @org.jetbrains.annotations.TestOnly public static androidx.compose.runtime.ControlledComposition ControlledComposition(androidx.compose.runtime.Applier<? extends java.lang.Object?> applier, androidx.compose.runtime.CompositionContext parent, kotlin.coroutines.CoroutineContext recomposeCoroutineContext);
     method public static androidx.compose.runtime.ReusableComposition ReusableComposition(androidx.compose.runtime.Applier<? extends java.lang.Object?> applier, androidx.compose.runtime.CompositionContext parent);
-    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi public static kotlin.coroutines.CoroutineContext getRecomposeCoroutineContext(androidx.compose.runtime.ControlledComposition);
-    property @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi public static kotlin.coroutines.CoroutineContext androidx.compose.runtime.ControlledComposition.recomposeCoroutineContext;
   }
 
-  @androidx.compose.runtime.Stable public abstract sealed class CompositionLocal<T> {
-    method @BytecodeOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public final T! getCurrent(androidx.compose.runtime.Composer?, int);
-    property public final inline T current;
+  @androidx.compose.runtime.Stable public abstract sealed exhaustive class CompositionLocal<T> {
+    method @BytecodeOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public final T getCurrent(androidx.compose.runtime.Composer?, int);
+    property @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable public final inline T current;
   }
 
   public interface CompositionLocalAccessorScope {
@@ -335,14 +330,16 @@ package androidx.compose.runtime {
     method public static <T> androidx.compose.runtime.ProvidableCompositionLocal<T> compositionLocalOf(optional androidx.compose.runtime.SnapshotMutationPolicy<T> policy, kotlin.jvm.functions.Function0<? extends T> defaultFactory);
     method @BytecodeOnly public static androidx.compose.runtime.ProvidableCompositionLocal! compositionLocalOf$default(androidx.compose.runtime.SnapshotMutationPolicy!, kotlin.jvm.functions.Function0!, int, Object!);
     method public static <T> androidx.compose.runtime.ProvidableCompositionLocal<T> compositionLocalWithComputedDefaultOf(kotlin.jvm.functions.Function1<? super androidx.compose.runtime.CompositionLocalAccessorScope,? extends T> defaultComputation);
+    method public static <T> androidx.compose.runtime.ProvidableCompositionLocal<T> compositionLocalWithHostDefaultOf(androidx.compose.runtime.HostDefaultKey<T> key);
     method public static <T> androidx.compose.runtime.ProvidableCompositionLocal<T> staticCompositionLocalOf(kotlin.jvm.functions.Function0<? extends T> defaultFactory);
+    method public static <T> androidx.compose.runtime.ProvidableCompositionLocal<T> staticCompositionLocalWithComputedDefaultOf(kotlin.jvm.functions.Function1<? super androidx.compose.runtime.CompositionLocalAccessorScope,? extends T> defaultComputation);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T withCompositionLocal(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object?> value, kotlin.jvm.functions.Function0<T> content);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! withCompositionLocal(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object!>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T withCompositionLocal(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object!>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline <T> T withCompositionLocals(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object?>... values, kotlin.jvm.functions.Function0<T> content);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T! withCompositionLocals(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object!>![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> T withCompositionLocals(androidx.compose.runtime.ProvidedValue<? extends java.lang.Object!>![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,? extends T>, androidx.compose.runtime.Composer?, int);
   }
 
-  public sealed interface CompositionLocalMap {
+  public sealed nonexhaustive interface CompositionLocalMap {
     method public operator <T> T get(androidx.compose.runtime.CompositionLocal<T> key);
     field public static final androidx.compose.runtime.CompositionLocalMap.Companion Companion;
   }
@@ -352,7 +349,7 @@ package androidx.compose.runtime {
     property public androidx.compose.runtime.CompositionLocalMap Empty;
   }
 
-  @kotlin.PublishedApi internal final class CompositionScopedCoroutineScopeCanceller implements androidx.compose.runtime.RememberObserver {
+  @BytecodeOnly @kotlin.PublishedApi internal final class CompositionScopedCoroutineScopeCanceller implements androidx.compose.runtime.RememberObserver {
     ctor public CompositionScopedCoroutineScopeCanceller(kotlinx.coroutines.CoroutineScope coroutineScope);
     method @InaccessibleFromKotlin public kotlinx.coroutines.CoroutineScope getCoroutineScope();
     method public void onAbandoned();
@@ -374,7 +371,12 @@ package androidx.compose.runtime {
     method public void traceEventStart(int key, int dirty1, int dirty2, String info);
   }
 
-  public sealed interface ControlledComposition extends androidx.compose.runtime.Composition {
+  public final class ComputedStateKt {
+    method @androidx.compose.runtime.snapshots.StateFactoryMarker public static <T> androidx.compose.runtime.State<T> computedStateOf(optional androidx.compose.runtime.SnapshotMutationPolicy<T> policy, kotlin.jvm.functions.Function0<? extends T> calculation);
+    method @BytecodeOnly @androidx.compose.runtime.snapshots.StateFactoryMarker public static androidx.compose.runtime.State! computedStateOf$default(androidx.compose.runtime.SnapshotMutationPolicy!, kotlin.jvm.functions.Function0!, int, Object!);
+  }
+
+  public sealed nonexhaustive interface ControlledComposition extends androidx.compose.runtime.Composition {
     method public void abandonChanges();
     method public void applyChanges();
     method public void applyLateChanges();
@@ -422,6 +424,8 @@ package androidx.compose.runtime {
   }
 
   public final class EffectsKt {
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void DisposableEffect(Object?, Object?, Object?, Object?, kotlin.jvm.functions.Function1<? super androidx.compose.runtime.DisposableEffectScope!,? extends androidx.compose.runtime.DisposableEffectResult!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void DisposableEffect(Object? key1, Object? key2, Object? key3, Object? key4, kotlin.jvm.functions.Function1<androidx.compose.runtime.DisposableEffectScope,androidx.compose.runtime.DisposableEffectResult> effect);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void DisposableEffect(Object?, Object?, Object?, kotlin.jvm.functions.Function1<? super androidx.compose.runtime.DisposableEffectScope!,? extends androidx.compose.runtime.DisposableEffectResult!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void DisposableEffect(Object? key1, Object? key2, Object? key3, kotlin.jvm.functions.Function1<androidx.compose.runtime.DisposableEffectScope,androidx.compose.runtime.DisposableEffectResult> effect);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void DisposableEffect(Object?, Object?, kotlin.jvm.functions.Function1<? super androidx.compose.runtime.DisposableEffectScope!,? extends androidx.compose.runtime.DisposableEffectResult!>, androidx.compose.runtime.Composer?, int);
@@ -432,6 +436,8 @@ package androidx.compose.runtime {
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void DisposableEffect(Object![], kotlin.jvm.functions.Function1<? super androidx.compose.runtime.DisposableEffectScope!,? extends androidx.compose.runtime.DisposableEffectResult!>, androidx.compose.runtime.Composer?, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void DisposableEffect(kotlin.jvm.functions.Function1<? super androidx.compose.runtime.DisposableEffectScope!,? extends androidx.compose.runtime.DisposableEffectResult!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @Deprecated @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void DisposableEffect(kotlin.jvm.functions.Function1<androidx.compose.runtime.DisposableEffectScope,androidx.compose.runtime.DisposableEffectResult> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void LaunchedEffect(Object?, Object?, Object?, Object?, kotlin.jvm.functions.Function2<? super kotlinx.coroutines.CoroutineScope!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void LaunchedEffect(Object? key1, Object? key2, Object? key3, Object? key4, kotlin.jvm.functions.Function2<kotlinx.coroutines.CoroutineScope,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> block);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void LaunchedEffect(Object?, Object?, Object?, kotlin.jvm.functions.Function2<? super kotlinx.coroutines.CoroutineScope!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void LaunchedEffect(Object? key1, Object? key2, Object? key3, kotlin.jvm.functions.Function2<kotlinx.coroutines.CoroutineScope,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> block);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void LaunchedEffect(Object?, Object?, kotlin.jvm.functions.Function2<? super kotlinx.coroutines.CoroutineScope!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
@@ -442,9 +448,19 @@ package androidx.compose.runtime {
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void LaunchedEffect(Object![], kotlin.jvm.functions.Function2<? super kotlinx.coroutines.CoroutineScope!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static void LaunchedEffect(kotlin.jvm.functions.Function2<? super kotlinx.coroutines.CoroutineScope!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @Deprecated @androidx.compose.runtime.Composable public static void LaunchedEffect(kotlin.jvm.functions.Function2<kotlinx.coroutines.CoroutineScope,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> block);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(Object? key1, Object? key2, Object? key3, Object? key4, kotlin.jvm.functions.Function0<kotlin.Unit> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(Object?, Object?, Object?, Object?, kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(Object? key1, Object? key2, Object? key3, kotlin.jvm.functions.Function0<kotlin.Unit> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(Object?, Object?, Object?, kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(Object? key1, Object? key2, kotlin.jvm.functions.Function0<kotlin.Unit> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(Object?, Object?, kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(Object? key1, kotlin.jvm.functions.Function0<kotlin.Unit> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(Object?, kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(java.lang.Object?... keys, kotlin.jvm.functions.Function0<kotlin.Unit> effect);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(Object![], kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.ExplicitGroupsComposable @androidx.compose.runtime.NonRestartableComposable public static void SideEffect(kotlin.jvm.functions.Function0<kotlin.Unit> effect);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static void SideEffect(kotlin.jvm.functions.Function0<kotlin.Unit!>, androidx.compose.runtime.Composer?, int);
-    method @kotlin.PublishedApi internal static kotlinx.coroutines.CoroutineScope createCompositionCoroutineScope(kotlin.coroutines.CoroutineContext coroutineContext, androidx.compose.runtime.Composer composer);
+    method @BytecodeOnly @kotlin.PublishedApi internal static kotlinx.coroutines.CoroutineScope createCompositionCoroutineScope(kotlin.coroutines.CoroutineContext, androidx.compose.runtime.Composer);
     method @BytecodeOnly @androidx.compose.runtime.Composable public static kotlinx.coroutines.CoroutineScope rememberCoroutineScope(kotlin.jvm.functions.Function0<? extends kotlin.coroutines.CoroutineContext!>?, androidx.compose.runtime.Composer?, int, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static inline kotlinx.coroutines.CoroutineScope rememberCoroutineScope(optional kotlin.jvm.functions.Function0<kotlin.coroutines.CoroutineContext> getContext);
   }
@@ -463,6 +479,18 @@ package androidx.compose.runtime {
     method @InaccessibleFromKotlin @androidx.compose.runtime.snapshots.AutoboxingStateValueProperty(preferredPropertyName="floatValue") public default Float getValue();
     property public abstract float floatValue;
     property @androidx.compose.runtime.snapshots.AutoboxingStateValueProperty(preferredPropertyName="floatValue") public default Float value;
+  }
+
+  public interface HostDefaultKey<T> {
+  }
+
+  public interface HostDefaultProvider {
+    method public <T> T getHostDefault(androidx.compose.runtime.HostDefaultKey<T> key);
+  }
+
+  public final class HostDefaultProviderKt {
+    method @InaccessibleFromKotlin public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.runtime.HostDefaultProvider> getLocalHostDefaultProvider();
+    property public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.runtime.HostDefaultProvider> LocalHostDefaultProvider;
   }
 
   public final class HotReloaderKt {
@@ -513,7 +541,7 @@ package androidx.compose.runtime {
 
   @SuppressCompatibility @androidx.compose.runtime.InternalComposeApi public final class MovableContent<P> {
     ctor public MovableContent(kotlin.jvm.functions.Function1<? super P,kotlin.Unit> content);
-    ctor @BytecodeOnly public MovableContent(kotlin.jvm.functions.Function3<? super P!,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
+    ctor @BytecodeOnly public MovableContent(kotlin.jvm.functions.Function3<? super P,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
     method @InaccessibleFromKotlin public kotlin.jvm.functions.Function1<P,kotlin.Unit> getContent();
     property public kotlin.jvm.functions.Function1<P,kotlin.Unit> content;
   }
@@ -524,14 +552,14 @@ package androidx.compose.runtime {
     method @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2> kotlin.jvm.functions.Function2<P1,P2,kotlin.Unit> movableContentOf(kotlin.jvm.functions.Function2<? super P1,? super P2,kotlin.Unit> content);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3> kotlin.jvm.functions.Function3<P1,P2,P3,kotlin.Unit> movableContentOf(kotlin.jvm.functions.Function3<? super P1,? super P2,? super P3,kotlin.Unit> content);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3, P4> kotlin.jvm.functions.Function4<P1,P2,P3,P4,kotlin.Unit> movableContentOf(kotlin.jvm.functions.Function4<? super P1,? super P2,? super P3,? super P4,kotlin.Unit> content);
-    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3> kotlin.jvm.functions.Function5<P1!,P2!,P3!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentOf(kotlin.jvm.functions.Function5<? super P1!,? super P2!,? super P3!,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
-    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3, P4> kotlin.jvm.functions.Function6<P1!,P2!,P3!,P4!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentOf(kotlin.jvm.functions.Function6<? super P1!,? super P2!,? super P3!,? super P4!,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
+    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3> kotlin.jvm.functions.Function5<P1,P2,P3,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentOf(kotlin.jvm.functions.Function5<? super P1,? super P2,? super P3,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
+    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <P1, P2, P3, P4> kotlin.jvm.functions.Function6<P1,P2,P3,P4,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentOf(kotlin.jvm.functions.Function6<? super P1,? super P2,? super P3,? super P4,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <R> kotlin.jvm.functions.Function1<R,kotlin.Unit> movableContentWithReceiverOf(kotlin.jvm.functions.Function1<? super R,kotlin.Unit> content);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <R, P> kotlin.jvm.functions.Function2<R,P,kotlin.Unit> movableContentWithReceiverOf(kotlin.jvm.functions.Function2<? super R,? super P,kotlin.Unit> content);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2> kotlin.jvm.functions.Function3<R,P1,P2,kotlin.Unit> movableContentWithReceiverOf(kotlin.jvm.functions.Function3<? super R,? super P1,? super P2,kotlin.Unit> content);
     method @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2, P3> kotlin.jvm.functions.Function4<R,P1,P2,P3,kotlin.Unit> movableContentWithReceiverOf(kotlin.jvm.functions.Function4<? super R,? super P1,? super P2,? super P3,kotlin.Unit> content);
-    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2> kotlin.jvm.functions.Function5<R!,P1!,P2!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentWithReceiverOf(kotlin.jvm.functions.Function5<? super R!,? super P1!,? super P2!,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
-    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2, P3> kotlin.jvm.functions.Function6<R!,P1!,P2!,P3!,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentWithReceiverOf(kotlin.jvm.functions.Function6<? super R!,? super P1!,? super P2!,? super P3!,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
+    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2> kotlin.jvm.functions.Function5<R,P1,P2,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentWithReceiverOf(kotlin.jvm.functions.Function5<? super R,? super P1,? super P2,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
+    method @BytecodeOnly @androidx.compose.runtime.annotation.RememberInComposition public static <R, P1, P2, P3> kotlin.jvm.functions.Function6<R,P1,P2,P3,androidx.compose.runtime.Composer!,java.lang.Integer!,kotlin.Unit!> movableContentWithReceiverOf(kotlin.jvm.functions.Function6<? super R,? super P1,? super P2,? super P3,? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
   }
 
   @SuppressCompatibility @androidx.compose.runtime.InternalComposeApi public final class MovableContentState {
@@ -584,7 +612,7 @@ package androidx.compose.runtime {
   @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.SOURCE) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.PROPERTY_GETTER}) public @interface NonSkippableComposable {
   }
 
-  public sealed interface PausableComposition extends androidx.compose.runtime.ReusableComposition {
+  public sealed nonexhaustive interface PausableComposition extends androidx.compose.runtime.ReusableComposition {
     method public androidx.compose.runtime.PausedComposition setPausableContent(kotlin.jvm.functions.Function0<kotlin.Unit> content);
     method @BytecodeOnly public androidx.compose.runtime.PausedComposition setPausableContent(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
     method public androidx.compose.runtime.PausedComposition setPausableContentWithReuse(kotlin.jvm.functions.Function0<kotlin.Unit> content);
@@ -597,8 +625,8 @@ package androidx.compose.runtime {
 
   public final class PausableMonotonicFrameClock implements androidx.compose.runtime.MonotonicFrameClock {
     ctor public PausableMonotonicFrameClock(androidx.compose.runtime.MonotonicFrameClock frameClock);
-    method @BytecodeOnly public <R> R! fold(R!, kotlin.jvm.functions.Function2<? super R!,? super kotlin.coroutines.CoroutineContext.Element!,? extends R!>);
-    method @BytecodeOnly public <E extends kotlin.coroutines.CoroutineContext.Element> E? get(kotlin.coroutines.CoroutineContext.Key<E!>);
+    method @BytecodeOnly public <R> R fold(R, kotlin.jvm.functions.Function2<? super R,? super kotlin.coroutines.CoroutineContext.Element!,? extends R>);
+    method @BytecodeOnly public <E extends kotlin.coroutines.CoroutineContext.Element> E? get(kotlin.coroutines.CoroutineContext.Key<E>);
     method @InaccessibleFromKotlin public boolean isPaused();
     method @BytecodeOnly public kotlin.coroutines.CoroutineContext minusKey(kotlin.coroutines.CoroutineContext.Key<? extends java.lang.Object!>);
     method public void pause();
@@ -608,7 +636,7 @@ package androidx.compose.runtime {
     property public boolean isPaused;
   }
 
-  public sealed interface PausedComposition {
+  public sealed nonexhaustive interface PausedComposition {
     method public void apply();
     method public void cancel();
     method @InaccessibleFromKotlin public boolean isApplied();
@@ -653,7 +681,7 @@ package androidx.compose.runtime {
   }
 
   public final class RecomposeScopeImplKt {
-    method @kotlin.PublishedApi internal static int updateChangedFlags(int flags);
+    method @BytecodeOnly @kotlin.PublishedApi internal static int updateChangedFlags(int);
   }
 
   public final class Recomposer extends androidx.compose.runtime.CompositionContext {
@@ -671,7 +699,6 @@ package androidx.compose.runtime {
     method public void pauseCompositionFrameClock();
     method public void resumeCompositionFrameClock();
     method public suspend Object? runRecomposeAndApplyChanges(kotlin.coroutines.Continuation<? super kotlin.Unit>);
-    method @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi public suspend Object? runRecomposeConcurrentlyAndApplyChanges(kotlin.coroutines.CoroutineContext recomposeCoroutineContext, kotlin.coroutines.Continuation<? super kotlin.Unit>);
     method public androidx.compose.runtime.CancellationHandle scheduleFrameEndCallback(kotlin.jvm.functions.Function0<kotlin.Unit> action);
     property public long changeCount;
     property public kotlinx.coroutines.flow.StateFlow<androidx.compose.runtime.Recomposer.State> currentState;
@@ -695,12 +722,21 @@ package androidx.compose.runtime {
     enum_constant public static final androidx.compose.runtime.Recomposer.State ShuttingDown;
   }
 
+  @SuppressCompatibility @androidx.compose.runtime.tooling.ComposeToolingApi public interface RecomposerErrorInformation {
+    method @InaccessibleFromKotlin public Throwable getCause();
+    method @InaccessibleFromKotlin public boolean isRecoverable();
+    property public abstract Throwable cause;
+    property public abstract boolean isRecoverable;
+  }
+
   public interface RecomposerInfo {
     method @InaccessibleFromKotlin public long getChangeCount();
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.runtime.tooling.ComposeToolingApi public default kotlinx.coroutines.flow.StateFlow<androidx.compose.runtime.RecomposerErrorInformation?> getErrorState();
     method @InaccessibleFromKotlin public boolean getHasPendingWork();
     method @InaccessibleFromKotlin public kotlinx.coroutines.flow.Flow<androidx.compose.runtime.Recomposer.State> getState();
     method @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeRuntimeApi public default androidx.compose.runtime.tooling.CompositionObserverHandle? observe(androidx.compose.runtime.tooling.CompositionRegistrationObserver observer);
     property public abstract long changeCount;
+    property @SuppressCompatibility @androidx.compose.runtime.tooling.ComposeToolingApi public default kotlinx.coroutines.flow.StateFlow<androidx.compose.runtime.RecomposerErrorInformation?> errorState;
     property public abstract boolean hasPendingWork;
     property public abstract kotlinx.coroutines.flow.Flow<androidx.compose.runtime.Recomposer.State> state;
   }
@@ -715,7 +751,7 @@ package androidx.compose.runtime {
     method public void onRemembered();
   }
 
-  public sealed interface ReusableComposition extends androidx.compose.runtime.Composition {
+  public sealed nonexhaustive interface ReusableComposition extends androidx.compose.runtime.Composition {
     method public void deactivate();
     method public void setContentWithReuse(kotlin.jvm.functions.Function0<kotlin.Unit> content);
     method @BytecodeOnly public void setContentWithReuse(kotlin.jvm.functions.Function2<? super androidx.compose.runtime.Composer!,? super java.lang.Integer!,kotlin.Unit!>);
@@ -735,14 +771,18 @@ package androidx.compose.runtime {
     method @BytecodeOnly public static <T> androidx.compose.runtime.Composer constructor-impl(androidx.compose.runtime.Composer);
     method @BytecodeOnly public androidx.compose.runtime.Composer! unbox-impl();
     method @KotlinOnly public inline void update(kotlin.jvm.functions.Function1<androidx.compose.runtime.Updater<T>,kotlin.Unit> block);
-    method @BytecodeOnly public static void update-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super androidx.compose.runtime.Updater<T!>!,kotlin.Unit!>);
-    property @kotlin.PublishedApi internal androidx.compose.runtime.Composer composer;
+    method @BytecodeOnly public static void update-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super androidx.compose.runtime.Updater<T>!,kotlin.Unit!>);
   }
 
   public final class SnapshotDoubleStateKt {
     method public static inline operator double getValue(androidx.compose.runtime.DoubleState, Object? thisObj, kotlin.reflect.KProperty<? extends java.lang.Object?> property);
     method @androidx.compose.runtime.snapshots.StateFactoryMarker public static androidx.compose.runtime.MutableDoubleState mutableDoubleStateOf(double value);
     method public static inline operator void setValue(androidx.compose.runtime.MutableDoubleState, Object? thisObj, kotlin.reflect.KProperty<? extends java.lang.Object?> property, double value);
+  }
+
+  @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeRuntimeApi public final class SnapshotFlowManager {
+    ctor public SnapshotFlowManager();
+    method public void dispose();
   }
 
   public final class SnapshotIntStateKt {
@@ -770,10 +810,12 @@ package androidx.compose.runtime {
   }
 
   public final class SnapshotStateKt {
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T extends R, R> androidx.compose.runtime.State<R!> collectAsState(kotlinx.coroutines.flow.Flow<? extends T!>, R!, kotlin.coroutines.CoroutineContext?, androidx.compose.runtime.Composer?, int, int);
-    method @KotlinOnly @androidx.compose.runtime.Composable public static <T extends R, R> androidx.compose.runtime.State<R> collectAsState(kotlinx.coroutines.flow.Flow<T>, R initial, optional kotlin.coroutines.CoroutineContext context);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> collectAsState(kotlinx.coroutines.flow.StateFlow<? extends T!>, kotlin.coroutines.CoroutineContext?, androidx.compose.runtime.Composer?, int, int);
-    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> collectAsState(kotlinx.coroutines.flow.StateFlow<T>, optional kotlin.coroutines.CoroutineContext context);
+    method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static androidx.compose.runtime.State! collectAsState(kotlinx.coroutines.flow.Flow!, Object!, kotlin.coroutines.CoroutineContext!, androidx.compose.runtime.Composer!, int, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T extends R, R> androidx.compose.runtime.State<R> collectAsState(kotlinx.coroutines.flow.Flow<? extends T>, R, kotlin.coroutines.CoroutineContext?, androidx.compose.runtime.SnapshotMutationPolicy<R>?, androidx.compose.runtime.Composer?, int, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T extends R, R> androidx.compose.runtime.State<R> collectAsState(kotlinx.coroutines.flow.Flow<T>, R initial, optional kotlin.coroutines.CoroutineContext context, optional androidx.compose.runtime.SnapshotMutationPolicy<R> mutationPolicy);
+    method @BytecodeOnly @Deprecated @androidx.compose.runtime.Composable public static androidx.compose.runtime.State! collectAsState(kotlinx.coroutines.flow.StateFlow!, kotlin.coroutines.CoroutineContext!, androidx.compose.runtime.Composer!, int, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> collectAsState(kotlinx.coroutines.flow.StateFlow<? extends T>, kotlin.coroutines.CoroutineContext?, androidx.compose.runtime.SnapshotMutationPolicy<T>?, androidx.compose.runtime.Composer?, int, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> collectAsState(kotlinx.coroutines.flow.StateFlow<T>, optional kotlin.coroutines.CoroutineContext context, optional androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy);
     method @androidx.compose.runtime.snapshots.StateFactoryMarker public static <T> androidx.compose.runtime.State<T> derivedStateOf(androidx.compose.runtime.SnapshotMutationPolicy<T> policy, kotlin.jvm.functions.Function0<? extends T> calculation);
     method @androidx.compose.runtime.snapshots.StateFactoryMarker public static <T> androidx.compose.runtime.State<T> derivedStateOf(kotlin.jvm.functions.Function0<? extends T> calculation);
     method public static inline operator <T> T getValue(androidx.compose.runtime.State<? extends T>, Object? thisObj, kotlin.reflect.KProperty<? extends java.lang.Object?> property);
@@ -786,20 +828,35 @@ package androidx.compose.runtime {
     method @androidx.compose.runtime.snapshots.StateFactoryMarker public static <T> androidx.compose.runtime.snapshots.SnapshotStateSet<T> mutableStateSetOf();
     method @androidx.compose.runtime.snapshots.StateFactoryMarker public static <T> androidx.compose.runtime.snapshots.SnapshotStateSet<T> mutableStateSetOf(T... elements);
     method public static <T> androidx.compose.runtime.SnapshotMutationPolicy<T> neverEqualPolicy();
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> produceState(T!, Object?, Object?, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T!>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, Object?, androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, Object? key3, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, Object?, Object?, androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, Object? key3, Object? key4, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, Object?, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, Object? key3, Object? key4, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, Object? key3, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> produceState(T!, Object?, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T!>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, Object? key2, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> produceState(T!, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T!>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object?, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, Object? key1, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
+    method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, java.lang.Object?... keys, androidx.compose.runtime.SnapshotMutationPolicy<T> mutationPolicy, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, java.lang.Object?... keys, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> produceState(T!, Object![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T!>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> produceState(T!, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T!>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object![], androidx.compose.runtime.SnapshotMutationPolicy<T>, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, Object![], kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T, kotlin.jvm.functions.Function2<? super androidx.compose.runtime.ProduceStateScope<T>!,? super kotlin.coroutines.Continuation<? super kotlin.Unit!>!,? extends java.lang.Object!>, androidx.compose.runtime.Composer?, int);
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> produceState(T initialValue, kotlin.jvm.functions.Function2<androidx.compose.runtime.ProduceStateScope<T>,kotlin.coroutines.Continuation<? super kotlin.Unit>,?> producer);
     method public static <T> androidx.compose.runtime.SnapshotMutationPolicy<T> referentialEqualityPolicy();
     method @KotlinOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> rememberUpdatedState(T newValue);
-    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T!> rememberUpdatedState(T!, androidx.compose.runtime.Composer?, int);
+    method @BytecodeOnly @androidx.compose.runtime.Composable public static <T> androidx.compose.runtime.State<T> rememberUpdatedState(T, androidx.compose.runtime.Composer?, int);
     method public static inline operator <T> void setValue(androidx.compose.runtime.MutableState<T>, Object? thisObj, kotlin.reflect.KProperty<? extends java.lang.Object?> property, T value);
+    method @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeRuntimeApi public static <T> kotlinx.coroutines.flow.Flow<T> snapshotFlow(androidx.compose.runtime.SnapshotFlowManager manager, kotlin.jvm.functions.Function0<? extends T> block);
     method public static <T> kotlinx.coroutines.flow.Flow<T> snapshotFlow(kotlin.jvm.functions.Function0<? extends T> block);
     method public static <T> androidx.compose.runtime.SnapshotMutationPolicy<T> structuralEqualityPolicy();
     method public static <T> androidx.compose.runtime.snapshots.SnapshotStateList<T> toMutableStateList(java.util.Collection<? extends T>);
@@ -817,18 +874,22 @@ package androidx.compose.runtime {
     method @BytecodeOnly public static <T> androidx.compose.runtime.Composer constructor-impl(androidx.compose.runtime.Composer);
     method @KotlinOnly public void init(kotlin.jvm.functions.Function1<T,kotlin.Unit> block);
     method @KotlinOnly public <V> void init(V value, kotlin.jvm.functions.Function2<T,V,kotlin.Unit> block);
-    method @BytecodeOnly public static void init-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super T!,kotlin.Unit!>);
-    method @BytecodeOnly public static <V> void init-impl(androidx.compose.runtime.Composer!, V!, kotlin.jvm.functions.Function2<? super T!,? super V!,kotlin.Unit!>);
+    method @BytecodeOnly public static void init-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super T,kotlin.Unit!>);
+    method @BytecodeOnly public static <V> void init-impl(androidx.compose.runtime.Composer!, V, kotlin.jvm.functions.Function2<? super T,? super V,kotlin.Unit!>);
     method @KotlinOnly public void reconcile(kotlin.jvm.functions.Function1<T,kotlin.Unit> block);
-    method @BytecodeOnly public static void reconcile-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super T!,kotlin.Unit!>);
+    method @BytecodeOnly public static void reconcile-impl(androidx.compose.runtime.Composer!, kotlin.jvm.functions.Function1<? super T,kotlin.Unit!>);
     method @KotlinOnly public <V> void set(V value, kotlin.jvm.functions.Function2<T,V,kotlin.Unit> block);
-    method @BytecodeOnly @Deprecated public static void set-impl(androidx.compose.runtime.Composer!, int, kotlin.jvm.functions.Function2<? super T!,? super java.lang.Integer!,kotlin.Unit!>!);
-    method @BytecodeOnly public static <V> void set-impl(androidx.compose.runtime.Composer!, V!, kotlin.jvm.functions.Function2<? super T!,? super V!,kotlin.Unit!>);
+    method @BytecodeOnly @Deprecated public static void set-impl(androidx.compose.runtime.Composer!, int, kotlin.jvm.functions.Function2<? super T,? super java.lang.Integer!,kotlin.Unit!>!);
+    method @BytecodeOnly public static <V> void set-impl(androidx.compose.runtime.Composer!, V, kotlin.jvm.functions.Function2<? super T,? super V,kotlin.Unit!>);
     method @BytecodeOnly public androidx.compose.runtime.Composer! unbox-impl();
     method @KotlinOnly public <V> void update(V value, kotlin.jvm.functions.Function2<T,V,kotlin.Unit> block);
-    method @BytecodeOnly @Deprecated public static void update-impl(androidx.compose.runtime.Composer!, int, kotlin.jvm.functions.Function2<? super T!,? super java.lang.Integer!,kotlin.Unit!>!);
-    method @BytecodeOnly public static <V> void update-impl(androidx.compose.runtime.Composer!, V!, kotlin.jvm.functions.Function2<? super T!,? super V!,kotlin.Unit!>);
-    property @kotlin.PublishedApi internal androidx.compose.runtime.Composer composer;
+    method @BytecodeOnly @Deprecated public static void update-impl(androidx.compose.runtime.Composer!, int, kotlin.jvm.functions.Function2<? super T,? super java.lang.Integer!,kotlin.Unit!>!);
+    method @BytecodeOnly public static <V> void update-impl(androidx.compose.runtime.Composer!, V, kotlin.jvm.functions.Function2<? super T,? super V,kotlin.Unit!>);
+  }
+
+  public interface ViewTreeHostDefaultKey<T> extends androidx.compose.runtime.HostDefaultKey<T> {
+    method @InaccessibleFromKotlin @IdRes public int getTagKey();
+    property @IdRes public abstract int tagKey;
   }
 
   @Deprecated public typealias CheckResult = androidx.annotation.CheckResult;
@@ -840,7 +901,7 @@ package androidx.compose.runtime {
 package androidx.compose.runtime.collection {
 
   public final class MutableVector<T> implements java.util.RandomAccess {
-    ctor @kotlin.PublishedApi internal MutableVector(@kotlin.PublishedApi T?[] content, int size);
+    ctor @BytecodeOnly @kotlin.PublishedApi internal MutableVector(T[], int);
     method public void add(int index, T element);
     method public boolean add(T element);
     method public inline boolean addAll(androidx.compose.runtime.collection.MutableVector<T> elements);
@@ -872,7 +933,7 @@ package androidx.compose.runtime.collection {
     method public inline void forEachReversed(kotlin.jvm.functions.Function1<? super T,kotlin.Unit> block);
     method public inline void forEachReversedIndexed(kotlin.jvm.functions.Function2<? super java.lang.Integer,? super T,kotlin.Unit> block);
     method public inline operator T get(int index);
-    method @kotlin.PublishedApi internal T?[] getContent();
+    method @BytecodeOnly @kotlin.PublishedApi internal T[] getContent();
     method @InaccessibleFromKotlin public inline kotlin.ranges.IntRange getIndices();
     method @InaccessibleFromKotlin public inline int getLastIndex();
     method @InaccessibleFromKotlin public int getSize();
@@ -899,25 +960,24 @@ package androidx.compose.runtime.collection {
     method public T removeAt(int index);
     method public inline void removeIf(kotlin.jvm.functions.Function1<? super T,java.lang.Boolean> predicate);
     method public void removeRange(int start, int end);
-    method @kotlin.PublishedApi internal void resizeStorage(int capacity);
+    method @BytecodeOnly @kotlin.PublishedApi internal void resizeStorage(int);
     method public boolean retainAll(java.util.Collection<? extends T> elements);
     method public inline boolean reversedAny(kotlin.jvm.functions.Function1<? super T,java.lang.Boolean> predicate);
     method public operator T set(int index, T element);
-    method @kotlin.PublishedApi internal void setSize(int newSize);
+    method @BytecodeOnly @kotlin.PublishedApi internal void setSize(int);
     method public void sortWith(java.util.Comparator<T> comparator);
     method public inline int sumBy(kotlin.jvm.functions.Function1<? super T,java.lang.Integer> selector);
-    method @kotlin.PublishedApi internal inline Void throwNoSuchElementException();
-    method @kotlin.PublishedApi internal Void throwNoSuchElementException(String message);
-    property @kotlin.PublishedApi internal T?[] content;
+    method @BytecodeOnly @kotlin.PublishedApi internal Void throwNoSuchElementException();
+    method @BytecodeOnly @kotlin.PublishedApi internal Void throwNoSuchElementException(String);
     property public inline kotlin.ranges.IntRange indices;
     property public inline int lastIndex;
     property public int size;
+    field @BytecodeOnly @kotlin.PublishedApi internal T?[] content;
   }
 
   public final class MutableVectorKt {
     method @KotlinOnly public static inline <reified T> androidx.compose.runtime.collection.MutableVector<T> MutableVector(optional int capacity);
     method @KotlinOnly public static inline <reified T> androidx.compose.runtime.collection.MutableVector<T> MutableVector(int size, kotlin.jvm.functions.Function1<java.lang.Integer,T> init);
-    method @BytecodeOnly public static androidx.compose.runtime.collection.MutableVector! MutableVector$default(int, int, Object!);
     method @KotlinOnly public static inline <reified T> androidx.compose.runtime.collection.MutableVector<T> mutableVectorOf();
     method @KotlinOnly public static inline <reified T> androidx.compose.runtime.collection.MutableVector<T> mutableVectorOf(T... elements);
   }
@@ -946,7 +1006,7 @@ package androidx.compose.runtime.internal {
     method @BytecodeOnly @androidx.compose.runtime.Composable @androidx.compose.runtime.ComposeCompilerApi public static androidx.compose.runtime.internal.ComposableLambdaN rememberComposableLambdaN(int, boolean, int, Object, androidx.compose.runtime.Composer?, int);
   }
 
-  @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.CONSTRUCTOR}) public @interface Decoy {
+  @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.CONSTRUCTOR}) public @interface Decoy {
     ctor @KotlinOnly public Decoy(String targetName, java.lang.String... signature);
     method @InaccessibleFromKotlin public abstract String[] signature();
     method @InaccessibleFromKotlin public abstract String targetName();
@@ -954,7 +1014,7 @@ package androidx.compose.runtime.internal {
     property public abstract String targetName;
   }
 
-  @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.CONSTRUCTOR}) public @interface DecoyImplementation {
+  @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeApi @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.FUNCTION, kotlin.annotation.AnnotationTarget.CONSTRUCTOR}) public @interface DecoyImplementation {
     ctor @KotlinOnly public DecoyImplementation(String name, long id);
     method @InaccessibleFromKotlin public abstract long id();
     method @InaccessibleFromKotlin public abstract String name();
@@ -966,7 +1026,7 @@ package androidx.compose.runtime.internal {
     method @androidx.compose.runtime.ComposeCompilerApi public static Void illegalDecoyCallException(String fName);
   }
 
-  @androidx.compose.runtime.ComposeCompilerApi @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.RUNTIME) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION}) public @interface FunctionKeyMeta {
+  @androidx.compose.runtime.ComposeCompilerApi @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION}) public @interface FunctionKeyMeta {
     ctor @KotlinOnly public FunctionKeyMeta(int key, int startOffset, int endOffset);
     method @InaccessibleFromKotlin public abstract int endOffset();
     method @InaccessibleFromKotlin public abstract int key();
@@ -976,7 +1036,7 @@ package androidx.compose.runtime.internal {
     property public abstract int startOffset;
   }
 
-  @androidx.compose.runtime.ComposeCompilerApi @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.RUNTIME) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION}) public static @interface FunctionKeyMeta.Container {
+  @androidx.compose.runtime.ComposeCompilerApi @kotlin.annotation.Repeatable @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) @kotlin.annotation.Target(allowedTargets={kotlin.annotation.AnnotationTarget.CLASS, kotlin.annotation.AnnotationTarget.FUNCTION}) public static @interface FunctionKeyMeta.Container {
     method public abstract androidx.compose.runtime.internal.FunctionKeyMeta[] value();
   }
 
@@ -1019,7 +1079,7 @@ package androidx.compose.runtime.internal {
 package androidx.compose.runtime.platform {
 
   public final class Synchronization_androidKt {
-    method @kotlin.PublishedApi internal static inline <R> R synchronized(Object lock, kotlin.jvm.functions.Function0<? extends R> block);
+    method @BytecodeOnly @kotlin.PublishedApi internal static <R> R synchronized(Object, kotlin.jvm.functions.Function0<? extends R>);
   }
 
 }
@@ -1059,7 +1119,7 @@ package androidx.compose.runtime.snapshots {
     method public boolean hasPendingChanges();
     method public androidx.compose.runtime.snapshots.MutableSnapshot takeNestedMutableSnapshot(optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver, optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? writeObserver);
     method @BytecodeOnly public static androidx.compose.runtime.snapshots.MutableSnapshot! takeNestedMutableSnapshot$default(androidx.compose.runtime.snapshots.MutableSnapshot!, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function1!, int, Object!);
-    method public androidx.compose.runtime.snapshots.Snapshot takeNestedSnapshot(kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver);
+    method public androidx.compose.runtime.snapshots.Snapshot takeNestedSnapshot(optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver);
     property public boolean readOnly;
     property public androidx.compose.runtime.snapshots.Snapshot root;
   }
@@ -1068,23 +1128,22 @@ package androidx.compose.runtime.snapshots {
     method public void dispose();
   }
 
-  public abstract sealed class Snapshot {
+  public abstract sealed nonexhaustive class Snapshot {
     method public void dispose();
     method public final inline <T> T enter(kotlin.jvm.functions.Function0<? extends T> block);
     method @InaccessibleFromKotlin @Deprecated public int getId();
-    method @BytecodeOnly @kotlin.PublishedApi internal abstract kotlin.jvm.functions.Function1<java.lang.Object!,kotlin.Unit!>? getReadObserver();
+    method @BytecodeOnly @kotlin.PublishedApi internal abstract kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? getReadObserver();
     method @InaccessibleFromKotlin public abstract boolean getReadOnly();
     method @InaccessibleFromKotlin public abstract androidx.compose.runtime.snapshots.Snapshot getRoot();
     method @InaccessibleFromKotlin public long getSnapshotId();
     method public abstract boolean hasPendingChanges();
-    method @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? makeCurrent();
-    method @kotlin.PublishedApi internal void restoreCurrent(androidx.compose.runtime.snapshots.Snapshot? snapshot);
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? makeCurrent();
+    method @BytecodeOnly @kotlin.PublishedApi internal void restoreCurrent(androidx.compose.runtime.snapshots.Snapshot?);
     method public abstract androidx.compose.runtime.snapshots.Snapshot takeNestedSnapshot(optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver);
     method @BytecodeOnly public static androidx.compose.runtime.snapshots.Snapshot! takeNestedSnapshot$default(androidx.compose.runtime.snapshots.Snapshot!, kotlin.jvm.functions.Function1!, int, Object!);
     method public final androidx.compose.runtime.snapshots.Snapshot? unsafeEnter();
     method public final void unsafeLeave(androidx.compose.runtime.snapshots.Snapshot? oldSnapshot);
     property @Deprecated public int id;
-    property @kotlin.PublishedApi internal abstract kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver;
     property public abstract boolean readOnly;
     property public abstract androidx.compose.runtime.snapshots.Snapshot root;
     property public long snapshotId;
@@ -1093,22 +1152,22 @@ package androidx.compose.runtime.snapshots {
   }
 
   public static final class Snapshot.Companion {
-    method @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot createNonObservableSnapshot();
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot createNonObservableSnapshot();
     method @InaccessibleFromKotlin public androidx.compose.runtime.snapshots.Snapshot getCurrent();
     method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? getCurrentThreadSnapshot();
     method public inline <T> T global(kotlin.jvm.functions.Function0<? extends T> block);
     method @InaccessibleFromKotlin public boolean isApplyObserverNotificationPending();
     method @InaccessibleFromKotlin public boolean isInSnapshot();
-    method @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot makeCurrentNonObservable(androidx.compose.runtime.snapshots.Snapshot? previous);
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot makeCurrentNonObservable(androidx.compose.runtime.snapshots.Snapshot?);
     method public void notifyObjectsInitialized();
     method public <T> T observe(optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver, optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? writeObserver, kotlin.jvm.functions.Function0<? extends T> block);
     method @BytecodeOnly public static Object! observe$default(androidx.compose.runtime.snapshots.Snapshot.Companion!, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function0!, int, Object!);
     method @SuppressCompatibility @androidx.compose.runtime.InternalComposeApi public int openSnapshotCount();
     method public androidx.compose.runtime.snapshots.ObserverHandle registerApplyObserver(kotlin.jvm.functions.Function2<? super java.util.Set<?>,? super androidx.compose.runtime.snapshots.Snapshot,kotlin.Unit> observer);
     method public androidx.compose.runtime.snapshots.ObserverHandle registerGlobalWriteObserver(kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit> observer);
-    method @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? removeCurrent();
-    method @kotlin.PublishedApi internal void restoreCurrent(androidx.compose.runtime.snapshots.Snapshot? previous);
-    method @kotlin.PublishedApi internal void restoreNonObservable(androidx.compose.runtime.snapshots.Snapshot? previous, androidx.compose.runtime.snapshots.Snapshot nonObservable, kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? observer);
+    method @BytecodeOnly @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? removeCurrent();
+    method @BytecodeOnly @kotlin.PublishedApi internal void restoreCurrent(androidx.compose.runtime.snapshots.Snapshot?);
+    method @BytecodeOnly @kotlin.PublishedApi internal void restoreNonObservable(androidx.compose.runtime.snapshots.Snapshot?, androidx.compose.runtime.snapshots.Snapshot, kotlin.jvm.functions.Function1<java.lang.Object!,kotlin.Unit!>?);
     method public void sendApplyNotifications();
     method public androidx.compose.runtime.snapshots.MutableSnapshot takeMutableSnapshot(optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? readObserver, optional kotlin.jvm.functions.Function1<java.lang.Object,kotlin.Unit>? writeObserver);
     method @BytecodeOnly public static androidx.compose.runtime.snapshots.MutableSnapshot! takeMutableSnapshot$default(androidx.compose.runtime.snapshots.Snapshot.Companion!, kotlin.jvm.functions.Function1!, kotlin.jvm.functions.Function1!, int, Object!);
@@ -1118,7 +1177,6 @@ package androidx.compose.runtime.snapshots {
     method public inline <T> T withoutReadObservation(kotlin.jvm.functions.Function0<? extends T> block);
     property public static int PreexistingSnapshotId;
     property public androidx.compose.runtime.snapshots.Snapshot current;
-    property @kotlin.PublishedApi internal androidx.compose.runtime.snapshots.Snapshot? currentThreadSnapshot;
     property public boolean isApplyObserverNotificationPending;
     property public boolean isInSnapshot;
   }
@@ -1129,7 +1187,7 @@ package androidx.compose.runtime.snapshots {
     property public androidx.compose.runtime.snapshots.Snapshot snapshot;
   }
 
-  public abstract sealed class SnapshotApplyResult {
+  public abstract sealed exhaustive class SnapshotApplyResult {
     method public abstract void check();
     method @InaccessibleFromKotlin public abstract boolean getSucceeded();
     property public abstract boolean succeeded;
@@ -1168,20 +1226,20 @@ package androidx.compose.runtime.snapshots {
   }
 
   public final class SnapshotKt {
-    method @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T current(T r);
-    method @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T current(T r, androidx.compose.runtime.snapshots.Snapshot snapshot);
-    method @kotlin.PublishedApi internal static void notifyWrite(androidx.compose.runtime.snapshots.Snapshot snapshot, androidx.compose.runtime.snapshots.StateObject state);
+    method @BytecodeOnly @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T current(T);
+    method @BytecodeOnly @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T current(T, androidx.compose.runtime.snapshots.Snapshot);
+    method @BytecodeOnly @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T current(T, androidx.compose.runtime.snapshots.StateObject);
+    method @BytecodeOnly @kotlin.PublishedApi internal static Object getLock();
+    method @BytecodeOnly @kotlin.PublishedApi internal static androidx.compose.runtime.snapshots.Snapshot getSnapshotInitializer();
+    method @BytecodeOnly @kotlin.PublishedApi internal static void notifyWrite(androidx.compose.runtime.snapshots.Snapshot, androidx.compose.runtime.snapshots.StateObject);
     method public static <T extends androidx.compose.runtime.snapshots.StateRecord> T readable(T, androidx.compose.runtime.snapshots.StateObject state);
     method public static <T extends androidx.compose.runtime.snapshots.StateRecord> T readable(T, androidx.compose.runtime.snapshots.StateObject state, androidx.compose.runtime.snapshots.Snapshot snapshot);
-    method @kotlin.PublishedApi internal static inline <T> T sync(kotlin.jvm.functions.Function0<? extends T> block);
-    method public static inline <T extends androidx.compose.runtime.snapshots.StateRecord, R> R withCurrent(T, kotlin.jvm.functions.Function1<? super T,? extends R> block);
+    method @BytecodeOnly @kotlin.PublishedApi internal static <T> T sync(kotlin.jvm.functions.Function0<? extends T>);
+    method public static inline <T extends androidx.compose.runtime.snapshots.StateRecord, R> R withCurrent(T, androidx.compose.runtime.snapshots.StateObject state, kotlin.jvm.functions.Function1<? super T,? extends R> block);
+    method @Deprecated public static inline <T extends androidx.compose.runtime.snapshots.StateRecord, R> R withCurrent(T, kotlin.jvm.functions.Function1<? super T,? extends R> block);
     method public static inline <T extends androidx.compose.runtime.snapshots.StateRecord, R> R writable(T, androidx.compose.runtime.snapshots.StateObject state, androidx.compose.runtime.snapshots.Snapshot snapshot, kotlin.jvm.functions.Function1<? super T,? extends R> block);
     method public static inline <T extends androidx.compose.runtime.snapshots.StateRecord, R> R writable(T, androidx.compose.runtime.snapshots.StateObject state, kotlin.jvm.functions.Function1<? super T,? extends R> block);
-    method @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T writableRecord(T, androidx.compose.runtime.snapshots.StateObject state, androidx.compose.runtime.snapshots.Snapshot snapshot);
-    property @kotlin.PublishedApi internal static Object lock;
-    property @kotlin.PublishedApi internal static androidx.compose.runtime.snapshots.Snapshot snapshotInitializer;
-    field @kotlin.PublishedApi internal static final Object lock;
-    field @kotlin.PublishedApi internal static final androidx.compose.runtime.snapshots.Snapshot snapshotInitializer;
+    method @BytecodeOnly @kotlin.PublishedApi internal static <T extends androidx.compose.runtime.snapshots.StateRecord> T writableRecord(T, androidx.compose.runtime.snapshots.StateObject, androidx.compose.runtime.snapshots.Snapshot);
   }
 
   public interface SnapshotMutableState<T> extends androidx.compose.runtime.MutableState<T> {
@@ -1209,7 +1267,7 @@ package androidx.compose.runtime.snapshots {
     method public java.util.ListIterator<T> listIterator();
     method public java.util.ListIterator<T> listIterator(int index);
     method public void prependStateRecord(androidx.compose.runtime.snapshots.StateRecord value);
-    method @BytecodeOnly public T! remove(int);
+    method @BytecodeOnly public T remove(int);
     method public boolean remove(T element);
     method public boolean removeAll(java.util.Collection<? extends T> elements);
     method public T removeAt(int index);
@@ -1219,7 +1277,7 @@ package androidx.compose.runtime.snapshots {
     method @BytecodeOnly public int size();
     method public java.util.List<T> subList(int fromIndex, int toIndex);
     method @BytecodeOnly public Object![]! toArray();
-    method @BytecodeOnly public <T> T![]! toArray(T![]!);
+    method @BytecodeOnly public <T> T[]! toArray(T[]!);
     method public java.util.List<T> toList();
     method public void writeToParcel(android.os.Parcel parcel, int flags);
     property public androidx.compose.runtime.snapshots.StateRecord firstStateRecord;
@@ -1236,7 +1294,7 @@ package androidx.compose.runtime.snapshots {
     method public void clear();
     method public boolean containsKey(K key);
     method public boolean containsValue(V value);
-    method @BytecodeOnly public java.util.Set<java.util.Map.Entry<K!,V!>!>! entrySet();
+    method @BytecodeOnly public java.util.Set<java.util.Map.Entry<K,V>!>! entrySet();
     method public V? get(K key);
     method @InaccessibleFromKotlin public java.util.Set<java.util.Map.Entry<K,V>> getEntries();
     method @InaccessibleFromKotlin public androidx.compose.runtime.snapshots.StateRecord getFirstStateRecord();
@@ -1244,14 +1302,14 @@ package androidx.compose.runtime.snapshots {
     method @InaccessibleFromKotlin public int getSize();
     method @InaccessibleFromKotlin public java.util.Collection<V> getValues();
     method public boolean isEmpty();
-    method @BytecodeOnly public java.util.Set<K!>! keySet();
+    method @BytecodeOnly public java.util.Set<K>! keySet();
     method public void prependStateRecord(androidx.compose.runtime.snapshots.StateRecord value);
     method public V? put(K key, V value);
     method public void putAll(java.util.Map<? extends K,? extends V> from);
     method public V? remove(K key);
     method @BytecodeOnly public int size();
     method public java.util.Map<K,V> toMap();
-    method @BytecodeOnly public java.util.Collection<V!>! values();
+    method @BytecodeOnly public java.util.Collection<V>! values();
     property public java.util.Set<java.util.Map.Entry<K,V>> entries;
     property public androidx.compose.runtime.snapshots.StateRecord firstStateRecord;
     property public java.util.Set<K> keys;
@@ -1289,7 +1347,7 @@ package androidx.compose.runtime.snapshots {
     method public boolean retainAll(java.util.Collection<? extends T> elements);
     method @BytecodeOnly public int size();
     method @BytecodeOnly public Object![]! toArray();
-    method @BytecodeOnly public <T> T![]! toArray(T![]!);
+    method @BytecodeOnly public <T> T[]! toArray(T[]!);
     method public java.util.Set<T> toSet();
     method public void writeToParcel(android.os.Parcel parcel, int flags);
     property public androidx.compose.runtime.snapshots.StateRecord firstStateRecord;
@@ -1336,10 +1394,10 @@ package @SuppressCompatibility androidx.compose.runtime.snapshots.tooling {
   }
 
   @SuppressCompatibility @androidx.compose.runtime.ExperimentalComposeRuntimeApi public interface SnapshotObserver {
-    method public default void onApplied(androidx.compose.runtime.snapshots.Snapshot snapshot, java.util.Set<?> changed);
-    method public default void onCreated(androidx.compose.runtime.snapshots.Snapshot snapshot, androidx.compose.runtime.snapshots.Snapshot? parent, androidx.compose.runtime.snapshots.tooling.SnapshotInstanceObservers? observers);
+    method @EmptySuper public default void onApplied(androidx.compose.runtime.snapshots.Snapshot snapshot, java.util.Set<?> changed);
+    method @EmptySuper public default void onCreated(androidx.compose.runtime.snapshots.Snapshot snapshot, androidx.compose.runtime.snapshots.Snapshot? parent, androidx.compose.runtime.snapshots.tooling.SnapshotInstanceObservers? observers);
     method public default androidx.compose.runtime.snapshots.tooling.SnapshotInstanceObservers? onPreCreate(androidx.compose.runtime.snapshots.Snapshot? parent, boolean readonly);
-    method public default void onPreDispose(androidx.compose.runtime.snapshots.Snapshot snapshot);
+    method @EmptySuper public default void onPreDispose(androidx.compose.runtime.snapshots.Snapshot snapshot);
   }
 
   @SuppressCompatibility public final class SnapshotObserverKt {
@@ -1370,6 +1428,12 @@ package androidx.compose.runtime.tooling {
   @SuppressCompatibility @kotlin.RequiresOptIn(message="This API is for tooling only and is likely to change in the future.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) public @interface ComposeToolingApi {
   }
 
+  @SuppressCompatibility @androidx.compose.runtime.tooling.ComposeToolingApi public final class ComposeToolingFlags {
+    property public boolean isVerboseTracingEnabled;
+    field public static final androidx.compose.runtime.tooling.ComposeToolingFlags INSTANCE;
+    field public static boolean isVerboseTracingEnabled;
+  }
+
   public interface CompositionData {
     method public default androidx.compose.runtime.tooling.CompositionGroup? find(Object identityToFind);
     method @InaccessibleFromKotlin public Iterable<androidx.compose.runtime.tooling.CompositionGroup> getCompositionGroups();
@@ -1382,7 +1446,7 @@ package androidx.compose.runtime.tooling {
     method public static androidx.compose.runtime.tooling.CompositionInstance? findCompositionInstance(androidx.compose.runtime.tooling.CompositionData);
   }
 
-  public sealed interface CompositionErrorContext {
+  public sealed nonexhaustive interface CompositionErrorContext {
     method public boolean attachComposeStackTrace(Throwable, Object composeNode);
   }
 
@@ -1475,6 +1539,18 @@ package androidx.compose.runtime.tooling {
     property public String? inlineClass;
     property public String? name;
     property public int sortedIndex;
+  }
+
+  @SuppressCompatibility @androidx.compose.runtime.InternalComposeTracingApi public final class RecompositionTracer {
+    ctor public RecompositionTracer(androidx.compose.runtime.tooling.RecompositionTracer.TraceCollector traceCollector);
+    method public androidx.compose.runtime.CancellationHandle installTracing(kotlin.coroutines.CoroutineContext coroutineContext);
+  }
+
+  @SuppressCompatibility @androidx.compose.runtime.InternalComposeTracingApi public static interface RecompositionTracer.TraceCollector {
+    method public void beginSection(String sectionName, java.util.List<java.lang.Long> flowIds);
+    method public void endSection();
+    method public void instantEvent(String sectionName, java.util.List<java.lang.StackTraceElement> stackTrace, int id, java.util.List<java.lang.Long> flowIds);
+    method public boolean isEnabled();
   }
 
   @SuppressCompatibility @androidx.compose.runtime.tooling.ComposeToolingApi public final class SourceInformation {

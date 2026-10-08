@@ -70,6 +70,8 @@ import androidx.camera.camera2.pipe.testing.CameraPipeSimulator
 import androidx.camera.camera2.pipe.testing.FakeCameraBackend
 import androidx.camera.camera2.pipe.testing.FakeCameraDevices
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
+import androidx.camera.camera2.testing.TestShadowWindowManager
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraSelector.LensFacing
 import androidx.camera.core.CameraX
@@ -113,6 +115,7 @@ import androidx.camera.core.impl.UseCaseConfig
 import androidx.camera.core.impl.UseCaseConfigFactory
 import androidx.camera.core.impl.UseCaseConfigFactory.CaptureType
 import androidx.camera.core.impl.stabilization.StabilizationMode
+import androidx.camera.core.impl.stabilization.VideoStabilization
 import androidx.camera.core.impl.utils.CompareSizesByArea
 import androidx.camera.core.internal.StreamSpecsCalculator
 import androidx.camera.core.internal.utils.SizeUtil.RESOLUTION_1080P
@@ -157,14 +160,15 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowCameraCharacteristics
 import org.robolectric.shadows.ShadowCameraManager
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.util.ReflectionHelpers
 
 @Suppress("DEPRECATION")
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS], shadows = [TestShadowWindowManager::class])
 class SupportedSurfaceCombinationTest {
     private val streamUseCaseOption: androidx.camera.core.impl.Config.Option<Long> =
         androidx.camera.core.impl.Config.Option.create(
@@ -281,6 +285,8 @@ class SupportedSurfaceCombinationTest {
         DisplayInfoManager.releaseInstance()
         // Drain the main looper to clear LiveData observers triggered by shutdown
         ShadowLooper.idleMainLooper()
+        // Restore Build fields (e.g. BRAND, MANUFACTURER) overridden by device-specific tests.
+        ShadowBuild.reset()
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////
@@ -696,7 +702,6 @@ class SupportedSurfaceCombinationTest {
         }
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun checkSurfaceCombinationSupportForHighSpeed() {
         setupCamera(
@@ -1842,13 +1847,15 @@ class SupportedSurfaceCombinationTest {
         supportedHighSpeedSizeAndFpsMap: Map<Size, List<Range<Int>>>? =
             commonHighSpeedSupportedSizeFpsMap,
         compareExpectedFps: Range<Int>? = null,
-    ) {
-        getSuggestedSpecsAndVerify(
+        findSupportedFrameRateRanges: Boolean = false,
+    ): SurfaceStreamSpecQueryResult {
+        return getSuggestedSpecsAndVerify(
             useCasesExpectedSizeMap,
             capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO),
             useCasesOutputSizesMap = useCasesOutputSizesMap,
             supportedHighSpeedSizeAndFpsMap = supportedHighSpeedSizeAndFpsMap,
             compareExpectedFps = compareExpectedFps,
+            findSupportedFrameRateRanges = findSupportedFrameRateRanges,
             expectedSessionType = SESSION_TYPE_HIGH_SPEED,
         )
     }
@@ -1867,15 +1874,18 @@ class SupportedSurfaceCombinationTest {
         supportedHighSpeedSizeAndFpsMap: Map<Size, List<Range<Int>>>? = null,
         dynamicRangeProfiles: DynamicRangeProfiles? = null,
         default10BitProfile: Long? = null,
-        isPreviewStabilizationOn: Boolean = false,
+        videoStabilization: VideoStabilization = VideoStabilization.UNSPECIFIED,
         hasVideoCapture: Boolean = false,
-        findMaxSupportedFrameRate: Boolean = false,
+        findSupportedFrameRateRanges: Boolean = false,
         expectedSessionType: Int = SESSION_TYPE_REGULAR,
         maxFpsBySizeMap: Map<Size, Int> = emptyMap(),
+        minFrameDurationMap: Map<Size, Long> = emptyMap(),
         isFeatureComboInvocation: Boolean = false,
         featureCombinationQuery: FeatureCombinationQuery = NO_OP_FEATURE_COMBINATION_QUERY,
         deviceFPSRanges: Array<Range<Int>> = defaultFpsRanges,
         expectedStreamUseCaseMap: Map<UseCase, StreamUseCase?>? = null,
+        sessionConfigQueryVersion: Int = Build.VERSION_CODES.VANILLA_ICE_CREAM,
+        availableAeModes: IntArray? = null,
     ): SurfaceStreamSpecQueryResult {
         setupCamera(
             hardwareLevel = hardwareLevel,
@@ -1885,7 +1895,10 @@ class SupportedSurfaceCombinationTest {
             supportedFormats = supportedOutputFormats,
             supportedHighSpeedSizeAndFpsMap = supportedHighSpeedSizeAndFpsMap,
             maxFpsBySizeMap = maxFpsBySizeMap,
+            minFrameDurationMap = minFrameDurationMap,
             deviceFPSRanges = deviceFPSRanges,
+            sessionConfigQueryVersion = sessionConfigQueryVersion,
+            availableAeModes = availableAeModes,
         )
         val supportedSurfaceCombination =
             SupportedSurfaceCombination(
@@ -1905,10 +1918,10 @@ class SupportedSurfaceCombinationTest {
                 cameraMode,
                 attachedSurfaceInfoList,
                 useCaseConfigToOutputSizesMap,
-                isPreviewStabilizationOn,
+                videoStabilization,
                 hasVideoCapture,
                 isFeatureComboInvocation,
-                findMaxSupportedFrameRate,
+                findSupportedFrameRateRanges,
             )
         val suggestedStreamSpecsForNewUseCases = result.useCaseStreamSpecs
         val suggestedStreamSpecsForOldSurfaces = result.attachedSurfaceStreamSpecs
@@ -2181,6 +2194,7 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedSizeMap,
                 cameraMode = CameraMode.CONCURRENT_CAMERA,
                 dynamicRangeProfiles = HLG10_CONSTRAINED,
+                capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
             )
         }
     }
@@ -2202,6 +2216,7 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedSizeMap,
                 cameraMode = ULTRA_HIGH_RESOLUTION_CAMERA,
                 dynamicRangeProfiles = HLG10_CONSTRAINED,
+                capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
             )
         }
     }
@@ -2239,6 +2254,43 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
+    // b/570642640: Profiles and the recommended 10-bit profile are listed without the
+    // DYNAMIC_RANGE_TEN_BIT capability, so no 10-bit dynamic range can be resolved.
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun getSupportedStreamSpecThrows_whenHdrProfilesListedWithoutTenBitCapability() {
+        val useCase =
+            createUseCase(CaptureType.PREVIEW, dynamicRange = DynamicRange.HDR_UNSPECIFIED_10_BIT)
+        val useCaseExpectedSizeMap =
+            mapOf(
+                useCase to Size(0, 0) // Should throw before verifying size
+            )
+
+        Assert.assertThrows(IllegalArgumentException::class.java) {
+            getSuggestedSpecsAndVerify(
+                useCaseExpectedSizeMap,
+                dynamicRangeProfiles = HDR10_UNCONSTRAINED,
+                default10BitProfile = DynamicRangeProfiles.HDR10,
+            )
+        }
+    }
+
+    // b/570642640
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun dynamicRangeResolver_resolvesUnspecifiedToSdr_whenTenBitCapabilityAbsent() {
+        val useCase = createUseCase(CaptureType.PREVIEW, dynamicRange = DynamicRange.UNSPECIFIED)
+        val useCaseExpectedSizeMap = mapOf(useCase to maximumSize)
+        val useCaseExpectedDynamicRangeMap = mapOf(useCase to SDR)
+
+        getSuggestedSpecsAndVerify(
+            useCaseExpectedSizeMap,
+            dynamicRangeProfiles = HLG10_UNCONSTRAINED,
+            default10BitProfile = DynamicRangeProfiles.HLG10,
+            useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
+        )
+    }
+
     @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
     @Test
     fun dynamicRangeResolver_returnsDolbyVision8_dueToSupportedDynamicRanges() {
@@ -2257,6 +2309,7 @@ class SupportedSurfaceCombinationTest {
         getSuggestedSpecsAndVerify(
             useCaseExpectedSizeMap,
             dynamicRangeProfiles = DOLBY_VISION_8B_UNCONSTRAINED,
+            capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
             useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
         )
     }
@@ -2279,6 +2332,7 @@ class SupportedSurfaceCombinationTest {
         getSuggestedSpecsAndVerify(
             useCaseExpectedSizeMap,
             dynamicRangeProfiles = DOLBY_VISION_8B_UNCONSTRAINED,
+            capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
             useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
         )
     }
@@ -2324,6 +2378,7 @@ class SupportedSurfaceCombinationTest {
         getSuggestedSpecsAndVerify(
             useCaseExpectedSizeMap,
             dynamicRangeProfiles = DOLBY_VISION_8B_UNCONSTRAINED,
+            capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
             useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
         )
     }
@@ -2533,6 +2588,7 @@ class SupportedSurfaceCombinationTest {
             useCaseExpectedSizeMap,
             useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
             dynamicRangeProfiles = DOLBY_VISION_8B_SDR_UNCONSTRAINED,
+            capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
         )
     }
 
@@ -2562,6 +2618,7 @@ class SupportedSurfaceCombinationTest {
             useCaseExpectedSizeMap,
             useCasesExpectedDynamicRangeMap = useCaseExpectedDynamicRangeMap,
             dynamicRangeProfiles = DOLBY_VISION_8B_SDR_UNCONSTRAINED,
+            capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
         )
     }
 
@@ -2800,6 +2857,20 @@ class SupportedSurfaceCombinationTest {
         getSuggestedSpecsAndVerify(
             useCaseExpectedResultMap,
             hardwareLevel = INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED,
+        )
+    }
+
+    @Test
+    fun getSuggestedStreamSpec_roundingMaxFps() {
+        // Device supports 60fps but min frame duration is 16666667ns (which is 59.99fps).
+        // With rounding, it should be treated as 60fps.
+        val useCase = createUseCase(CaptureType.PREVIEW, targetFrameRate = Range<Int>(60, 60))
+        val useCaseExpectedResultMap =
+            mutableMapOf<UseCase, Size>().apply { put(useCase, Size(1920, 1080)) }
+        getSuggestedSpecsAndVerify(
+            useCaseExpectedResultMap,
+            hardwareLevel = INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED,
+            minFrameDurationMap = mapOf(Size(1920, 1080) to 16666667L), // 59.99 fps
         )
     }
 
@@ -3365,7 +3436,7 @@ class SupportedSurfaceCombinationTest {
     }
 
     @Test
-    fun getSuggestedStreamSpec_singleUseCase_returnMaxSupportedFrameRate() {
+    fun getSuggestedStreamSpec_singleUseCase_returnSupportedFrameRateRanges() {
         // Arrange.
         val useCase = createUseCase(CaptureType.PREVIEW)
 
@@ -3387,16 +3458,46 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedResultMap,
                 hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
-                findMaxSupportedFrameRate = true,
+                findSupportedFrameRateRanges = true,
             )
 
         // Verify.
-        assertThat(result.maxSupportedFrameRate).isEqualTo(35)
+        assertThat(result.supportedFrameRateRanges)
+            .containsExactly(Range(10, 22), Range(22, 22), Range(30, 30))
     }
 
     @Test
-    fun getSuggestedStreamSpec_singleUseCaseWithTargetFpsSet_returnMaxSupportedFrameRate() {
+    fun getSuggestedStreamSpec_findSupportedFrameRateRangesIsFalse_supportedFrameRateRangesIsNull() {
         // Arrange.
+        val useCase = createUseCase(CaptureType.PREVIEW)
+        val useCasesOutputSizesMap =
+            mapOf(
+                useCase to
+                    listOf(
+                        Size(3840, 2160), // MaxFps = 25
+                        Size(1920, 1080), // MaxFps = 35
+                    )
+            )
+        val useCaseExpectedResultMap = mapOf(useCase to Size(3840, 2160))
+
+        // Act.
+        val result =
+            getSuggestedSpecsAndVerify(
+                useCaseExpectedResultMap,
+                hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
+                useCasesOutputSizesMap = useCasesOutputSizesMap,
+                findSupportedFrameRateRanges = false,
+            )
+
+        // Verify.
+        assertThat(result.supportedFrameRateRanges).isNull()
+    }
+
+    @Test
+    fun getSuggestedStreamSpec_singleUseCaseWithTargetFpsSet_returnSupportedFrameRateRanges() {
+        // Arrange.
+        // If targetFrameRate were honored, 3840x2160 (maxFps 25) couldn't meet 30fps and 1920x1080
+        // would be picked. Getting 3840x2160 proves findSupportedFrameRateRanges skips it.
         val useCase = createUseCase(CaptureType.PREVIEW, targetFrameRate = Range(30, 30))
 
         val useCasesOutputSizesMap =
@@ -3417,16 +3518,19 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedResultMap,
                 hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
-                findMaxSupportedFrameRate = true,
+                findSupportedFrameRateRanges = true,
             )
 
         // Verify.
-        assertThat(result.maxSupportedFrameRate).isEqualTo(35)
+        assertThat(result.supportedFrameRateRanges)
+            .containsExactly(Range(10, 22), Range(22, 22), Range(30, 30))
     }
 
     @Test
-    fun getSuggestedStreamSpec_singleUseCaseWithStrictFpsSet_returnMaxSupportedFrameRate() {
+    fun getSuggestedStreamSpec_singleUseCaseWithStrictFpsSet_returnSupportedFrameRateRanges() {
         // Arrange.
+        // If targetFrameRate were honored, 3840x2160 (maxFps 25) couldn't meet 30fps and 1920x1080
+        // would be picked. Getting 3840x2160 proves findSupportedFrameRateRanges skips it.
         val useCase =
             createUseCase(
                 CaptureType.PREVIEW,
@@ -3452,15 +3556,16 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedResultMap,
                 hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
-                findMaxSupportedFrameRate = true,
+                findSupportedFrameRateRanges = true,
             )
 
         // Verify.
-        assertThat(result.maxSupportedFrameRate).isEqualTo(35)
+        assertThat(result.supportedFrameRateRanges)
+            .containsExactly(Range(10, 22), Range(22, 22), Range(30, 30))
     }
 
     @Test
-    fun getSuggestedStreamSpec_multipleUseCases_returnMaxSupportedFrameRate() {
+    fun getSuggestedStreamSpec_multipleUseCases_returnSupportedFrameRateRanges() {
         // Arrange.
         val useCase1 = createUseCase(CaptureType.PREVIEW)
         val useCase2 = createUseCase(CaptureType.VIDEO_CAPTURE)
@@ -3491,16 +3596,20 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedResultMap,
                 hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
-                findMaxSupportedFrameRate = true,
+                findSupportedFrameRateRanges = true,
             )
 
         // Verify.
-        assertThat(result.maxSupportedFrameRate).isEqualTo(35)
+        assertThat(result.supportedFrameRateRanges)
+            .containsExactly(Range(10, 22), Range(22, 22), Range(30, 30))
     }
 
     @Test
-    fun getSuggestedStreamSpec_multipleUseCasesWithTargetFpsSet_returnMaxSupportedFrameRate() {
+    fun getSuggestedStreamSpec_multipleUseCasesWithTargetFpsSet_returnSupportedFrameRateRanges() {
         // Arrange.
+        // If targetFrameRate were honored, 3840x2160 + 1280x720 (maxFps 25) couldn't meet 30fps and
+        // 1920x1080 + 1280x720 would be picked. Getting the former proves
+        // findSupportedFrameRateRanges skips it.
         val useCase1 = createUseCase(CaptureType.PREVIEW, targetFrameRate = Range(30, 30))
         val useCase2 = createUseCase(CaptureType.VIDEO_CAPTURE, targetFrameRate = Range(30, 30))
 
@@ -3530,11 +3639,12 @@ class SupportedSurfaceCombinationTest {
                 useCaseExpectedResultMap,
                 hardwareLevel = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
-                findMaxSupportedFrameRate = true,
+                findSupportedFrameRateRanges = true,
             )
 
         // Verify.
-        assertThat(result.maxSupportedFrameRate).isEqualTo(35)
+        assertThat(result.supportedFrameRateRanges)
+            .containsExactly(Range(10, 22), Range(22, 22), Range(30, 30))
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////
@@ -3736,8 +3846,8 @@ class SupportedSurfaceCombinationTest {
 
     @Test
     fun applyResolutionCorrectorWorkaroundCorrectly() {
-        ReflectionHelpers.setStaticField(Build::class.java, "BRAND", "Samsung")
-        ReflectionHelpers.setStaticField(Build::class.java, "MODEL", "SM-J710MN")
+        ShadowBuild.setBrand("Samsung")
+        ShadowBuild.setModel("SM-J710MN")
         setupCamera(hardwareLevel = INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED)
         val supportedSurfaceCombination =
             SupportedSurfaceCombination(
@@ -3796,6 +3906,23 @@ class SupportedSurfaceCombinationTest {
             captureTypes = listOf(CaptureType.PREVIEW),
             expectedSizes = listOf(previewSize),
             expectedStreamUseCases = listOf(StreamUseCase.PREVIEW_VIDEO_STILL),
+        )
+    }
+
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun canPopulateStreamUseCaseAsPreviewType_withSinglePreviewOnSamsungWithLowLightBoost() {
+        ShadowBuild.setBrand("Samsung")
+        ShadowBuild.setManufacturer("Samsung")
+        populateStreamUseCaseTypesForUseCases(
+            captureTypes = listOf(CaptureType.PREVIEW),
+            expectedSizes = listOf(previewSize),
+            expectedStreamUseCases = listOf(StreamUseCase.PREVIEW),
+            availableAeModes =
+                intArrayOf(
+                    CameraMetadata.CONTROL_AE_MODE_ON,
+                    CameraMetadata.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY,
+                ),
         )
     }
 
@@ -4005,6 +4132,7 @@ class SupportedSurfaceCombinationTest {
         useCaseConfigStreamUseCases: List<StreamUseCase?>? = null,
         streamUseCasesOverride: List<StreamUseCase?>? = null,
         attachedSurfaceInfoList: List<AttachedSurfaceInfo> = emptyList(),
+        availableAeModes: IntArray? = null,
     ) {
         val useCasesOutputSizesMap = mutableMapOf<UseCase, List<Size>>()
         val useCaseExpectedSizeResultMap = mutableMapOf<UseCase, Size>()
@@ -4029,6 +4157,7 @@ class SupportedSurfaceCombinationTest {
                 attachedSurfaceInfoList = attachedSurfaceInfoList,
                 hardwareLevel = INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED,
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
+                availableAeModes = availableAeModes,
             )
         assertThat(result.useCaseStreamSpecs.size).isEqualTo(captureTypes.size)
 
@@ -4066,7 +4195,6 @@ class SupportedSurfaceCombinationTest {
             FRAME_RATE_UNLIMITED,
         )
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_returnsCorrectSizeAndFpsRange() {
         val targetFrameRate = Range.create(240, 240)
@@ -4100,7 +4228,6 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_noTargetFps_useDefaultFps() {
         val sessionType = SESSION_TYPE_HIGH_SPEED
@@ -4120,7 +4247,6 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_singleSurface_returnsCorrectSizeAndClosestFps() {
         val previewUseCase =
@@ -4138,7 +4264,6 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_multipleSurfaces_returnsCorrectSizeAndClosetMaxFps() {
         val targetFrameRate = Range.create(30, 480)
@@ -4168,7 +4293,6 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_noCommonSize_throwException() {
         val targetFrameRate = Range.create(240, 240)
@@ -4199,7 +4323,6 @@ class SupportedSurfaceCombinationTest {
         }
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSuggestedStreamSpec_highSpeed_tooManyUseCases_throwException() {
         val targetFrameRate = Range.create(240, 240)
@@ -4239,6 +4362,93 @@ class SupportedSurfaceCombinationTest {
                 useCasesOutputSizesMap = useCasesOutputSizesMap,
             )
         }
+    }
+
+    @Test
+    fun getSuggestedStreamSpec_highSpeed_findSupportedFrameRateRanges_returnsSupportedFpsRanges() {
+        val previewUseCase =
+            createUseCase(CaptureType.PREVIEW, sessionType = SESSION_TYPE_HIGH_SPEED)
+        val videoUseCase =
+            createUseCase(
+                CaptureType.VIDEO_CAPTURE,
+                sessionType = SESSION_TYPE_HIGH_SPEED,
+                customMaxFpsMap = mapOf(RESOLUTION_1080P to 240),
+            )
+        val useCasesOutputSizesMap =
+            mapOf(
+                previewUseCase to listOf(RESOLUTION_1080P),
+                videoUseCase to listOf(RESOLUTION_1080P),
+            )
+        val useCaseExpectedResultMap =
+            mapOf(previewUseCase to RESOLUTION_1080P, videoUseCase to RESOLUTION_1080P)
+        val customHighSpeedSizeAndFpsMap =
+            mapOf(
+                RESOLUTION_1080P to listOf(Range.create(30, 240), Range.create(240, 240)),
+                RESOLUTION_720P to
+                    listOf(
+                        Range.create(30, 120),
+                        Range.create(120, 120),
+                        Range.create(30, 240),
+                        Range.create(240, 240),
+                    ),
+            )
+
+        val result =
+            getSuggestedSpecsAndVerifyForHighSpeed(
+                useCaseExpectedResultMap,
+                useCasesOutputSizesMap = useCasesOutputSizesMap,
+                supportedHighSpeedSizeAndFpsMap = customHighSpeedSizeAndFpsMap,
+                findSupportedFrameRateRanges = true,
+            )
+
+        assertThat(result.supportedFrameRateRanges).containsExactly(Range.create(240, 240))
+    }
+
+    @Test
+    fun getSuggestedStreamSpec_highSpeedStrictFps_selectsSizeSupportingTargetFps() {
+        val targetFrameRate = Range.create(120, 120)
+        // High-speed frame rate is set via SessionConfig.frameRateRange, which requires strict fps.
+        val previewUseCase =
+            createUseCase(
+                CaptureType.PREVIEW,
+                sessionType = SESSION_TYPE_HIGH_SPEED,
+                targetFrameRate = targetFrameRate,
+                isStrictFpsRequired = true,
+            )
+        val videoUseCase =
+            createUseCase(
+                CaptureType.VIDEO_CAPTURE,
+                sessionType = SESSION_TYPE_HIGH_SPEED,
+                targetFrameRate = targetFrameRate,
+                isStrictFpsRequired = true,
+            )
+        val useCasesOutputSizesMap =
+            mapOf(
+                previewUseCase to listOf(RESOLUTION_1080P, RESOLUTION_720P),
+                videoUseCase to listOf(RESOLUTION_1080P, RESOLUTION_720P),
+            )
+        // 1080p only supports 240fps, while 720p supports 120fps and 240fps.
+        // Requesting 120fps should select 720p.
+        val customHighSpeedSizeAndFpsMap =
+            mapOf(
+                RESOLUTION_1080P to listOf(Range.create(30, 240), Range.create(240, 240)),
+                RESOLUTION_720P to
+                    listOf(
+                        Range.create(30, 120),
+                        Range.create(120, 120),
+                        Range.create(30, 240),
+                        Range.create(240, 240),
+                    ),
+            )
+        val useCaseExpectedResultMap =
+            mapOf(previewUseCase to RESOLUTION_720P, videoUseCase to RESOLUTION_720P)
+
+        getSuggestedSpecsAndVerifyForHighSpeed(
+            useCaseExpectedResultMap,
+            useCasesOutputSizesMap = useCasesOutputSizesMap,
+            supportedHighSpeedSizeAndFpsMap = customHighSpeedSizeAndFpsMap,
+            compareExpectedFps = targetFrameRate,
+        )
     }
 
     @Test
@@ -4412,6 +4622,42 @@ class SupportedSurfaceCombinationTest {
     }
 
     @Test
+    fun filterSupportedSizes_withHighSpeed_retainAllSizes() {
+        // Arrange: Initialize preview and video capture config
+        val previewConfig = createUseCase(CaptureType.PREVIEW).currentConfig
+        val videoConfig = createUseCase(CaptureType.VIDEO_CAPTURE).currentConfig
+        val supportedSurfaceCombination = createSupportedSurfaceCombinationWithSetup()
+
+        val size720p = Size(1280, 720) // PREVIEW category
+        val size960x720 = Size(960, 720) // PREVIEW category
+
+        // Preview gets a scrambled order (smaller first, simulating aspect ratio preference)
+        val previewList = listOf(size960x720, size720p)
+        // Video capture gets strict area descending order (larger first)
+        val videoList = listOf(size720p, size960x720)
+
+        val useCaseConfigToSizesMap = mapOf(previewConfig to previewList, videoConfig to videoList)
+
+        // Act: Execute filtering in high speed mode
+        val filteredSizesMap =
+            supportedSurfaceCombination.filterSupportedSizes(
+                useCaseConfigToSizesMap,
+                SupportedSurfaceCombination.FeatureSettings(
+                    CameraMode.DEFAULT,
+                    DynamicRange.BIT_DEPTH_8_BIT,
+                    isHighSpeedOn = true,
+                ),
+            )
+
+        // Assert: In high speed mode, filtering is bypassed.
+        val filteredPreview = filteredSizesMap.getValue(previewConfig)
+        val filteredVideo = filteredSizesMap.getValue(videoConfig)
+
+        assertThat(filteredPreview).containsExactlyElementsIn(previewList)
+        assertThat(filteredVideo).containsExactlyElementsIn(videoList)
+    }
+
+    @Test
     fun checkSupported_featureComboQueryNotRequiredInSettings_featureCombinationQueryNotInvoked() {
         // Arrange: Setup resources with a FeatureCombinationQuery impl. tracking isSupported calls
         setupCamera()
@@ -4469,6 +4715,7 @@ class SupportedSurfaceCombinationTest {
             .isFalse()
     }
 
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
     @Test
     fun checkSupported_featureComboQueryReportsSupported_fcqSurfaceCombinationSupported() {
         // Arrange: Setup resources with a FeatureCombinationQuery impl. that always returns true
@@ -4590,6 +4837,7 @@ class SupportedSurfaceCombinationTest {
             .isFalse()
     }
 
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
     @Test
     fun checkSupported_returnsTrueForBaklavaFcqStreamCombo_whenQueryVersionIsBaklava() {
         // Arrange: Setup resources with a FeatureCombinationQuery impl. always returning true
@@ -4638,7 +4886,7 @@ class SupportedSurfaceCombinationTest {
                 supportedSurfaceCombination.checkSupported(
                     createFeatureSettings(
                         requiresFeatureComboQuery = true,
-                        isPreviewStabilizationOn = true,
+                        videoStabilization = VideoStabilization.PREVIEW,
                     ),
                     surfaceConfigList,
                     surfaceConfigList.associateWith { DynamicRange.UNSPECIFIED },
@@ -4649,56 +4897,176 @@ class SupportedSurfaceCombinationTest {
             .isFalse()
     }
 
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
     @Test
-    fun getSuggestedStreamSpecs_allFeaturesSupported_fcqInvokedWithCorrectParameters() {
-        // Arrange: Preview + ImageCapture use cases with all FCQ features - HLG10, 60 FPS, Preview
-        // Stabilization, and Ultra HDR
-        val previewUseCase =
-            createUseCase(
-                CaptureType.PREVIEW,
-                dynamicRange =
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        HLG_10_BIT
-                    } else {
-                        DynamicRange.UNSPECIFIED
-                    },
-                targetFrameRate = Range(60, 60),
-            )
+    fun getSuggestedStreamSpecs_fcqInvokedWithCorrectParameters_forPreviewStabilization() {
+        val previewUseCase = createUseCase(CaptureType.PREVIEW)
+        val imageCaptureUseCase = createUseCase(CaptureType.IMAGE_CAPTURE)
+
+        verifySuggestedStreamSpecsFcqParameters(
+            useCases = listOf(previewUseCase, imageCaptureUseCase),
+            videoStabilization = VideoStabilization.PREVIEW,
+        ) { sessionConfig ->
+            assertThat(sessionConfig.repeatingCaptureConfig.previewStabilizationMode)
+                .isEqualTo(StabilizationMode.ON)
+        }
+    }
+
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
+    @Test
+    fun getSuggestedStreamSpecs_fcqInvokedWithCorrectParameters_forVideoStabilization() {
+        val previewUseCase = createUseCase(CaptureType.PREVIEW)
+        val videoCaptureUseCase = createUseCase(CaptureType.VIDEO_CAPTURE)
+
+        verifySuggestedStreamSpecsFcqParameters(
+            useCases = listOf(previewUseCase, videoCaptureUseCase),
+            videoStabilization = VideoStabilization.ON,
+            sessionConfigQueryVersion = Build.VERSION_CODES.BAKLAVA,
+        ) { sessionConfig ->
+            assertThat(sessionConfig.repeatingCaptureConfig.videoStabilizationMode)
+                .isEqualTo(StabilizationMode.ON)
+        }
+    }
+
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
+    @Test
+    fun getSuggestedStreamSpecs_fcqInvokedWithCorrectParameters_forUltraHdr() {
+        val previewUseCase = createUseCase(CaptureType.PREVIEW)
         val imageCaptureUseCase = createUseCase(CaptureType.IMAGE_CAPTURE, imageFormat = JPEG_R)
 
-        val useCasesOutputSizesMap =
-            mapOf(
-                previewUseCase to listOf(RESOLUTION_1080P),
-                imageCaptureUseCase to listOf(RESOLUTION_1440P_16_9),
-            )
-        val useCaseExpectedResultMap =
-            mapOf(previewUseCase to RESOLUTION_1080P, imageCaptureUseCase to RESOLUTION_1440P_16_9)
+        verifySuggestedStreamSpecsFcqParameters(
+            useCases = listOf(previewUseCase, imageCaptureUseCase),
+            imageCaptureFormat = JPEG_R,
+        )
+    }
 
-        // Act & assert that all features are supported
-        getSuggestedSpecsAndVerify(
-            useCaseExpectedResultMap,
-            useCasesOutputSizesMap = useCasesOutputSizesMap,
-            dynamicRangeProfiles = if (Build.VERSION.SDK_INT >= 33) HLG10_CONSTRAINED else null,
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
+    @Test
+    fun getSuggestedStreamSpecs_fcqInvokedWithCorrectParameters_forHlg10() {
+        val previewUseCase = createUseCase(CaptureType.PREVIEW, dynamicRange = HLG_10_BIT)
+        val imageCaptureUseCase = createUseCase(CaptureType.IMAGE_CAPTURE)
+
+        verifySuggestedStreamSpecsFcqParameters(
+            useCases = listOf(previewUseCase, imageCaptureUseCase),
+            dynamicRangeProfiles = HLG10_CONSTRAINED,
             capabilities = intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
-            isPreviewStabilizationOn = Build.VERSION.SDK_INT >= 33,
-            isFeatureComboInvocation = true,
-            featureCombinationQuery = fakeFeatureCombinationQuery.apply { isSupported = true },
+        )
+    }
+
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
+    @Test
+    fun getSuggestedStreamSpecs_fcqInvokedWithCorrectParameters_for60Fps() {
+        val previewUseCase = createUseCase(CaptureType.PREVIEW, targetFrameRate = Range(60, 60))
+        val imageCaptureUseCase = createUseCase(CaptureType.IMAGE_CAPTURE)
+
+        verifySuggestedStreamSpecsFcqParameters(
+            useCases = listOf(previewUseCase, imageCaptureUseCase),
             maxFpsBySizeMap =
                 mapOf(RESOLUTION_1080P to 60, RESOLUTION_1440P_16_9 to 60, RESOLUTION_UHD to 60),
+        ) { sessionConfig ->
+            assertThat(sessionConfig.expectedFrameRateRange).isEqualTo(Range(60, 60))
+        }
+    }
+
+    /**
+     * Helper function to run a Feature Combination Query (FCQ) test scenario and verify the
+     * parameters passed to the [FeatureCombinationQuery] implementation.
+     *
+     * This function sets up the necessary environment for an FCQ test, including creating default
+     * output sizes for the provided use cases, invoking the
+     * [SupportedSurfaceCombination.getSuggestedStreamSpecifications] method, and then asserting
+     * that the [FeatureCombinationQuery] received the expected [SessionConfig] parameters.
+     *
+     * Specifically, it verifies the surface parameters (format, size, container class, and dynamic
+     * range) of each output configuration. Additional custom assertions can be performed via the
+     * [additionalVerification] lambda.
+     *
+     * @param useCases The list of [UseCase] objects to be used in the test.
+     * @param videoStabilization The video stabilization mode.
+     * @param dynamicRangeProfiles The [DynamicRangeProfiles] to be used for camera setup.
+     * @param capabilities The camera capabilities to be used for camera setup.
+     * @param maxFpsBySizeMap A map of [Size] to max FPS for camera setup.
+     * @param sessionConfigQueryVersion The session configuration query version for camera setup.
+     * @param imageCaptureFormat The expected image format for [ImageCapture] use cases.
+     * @param additionalVerification An optional lambda function to perform additional assertions on
+     *   the [SessionConfig] passed to the [FeatureCombinationQuery].
+     */
+    private fun verifySuggestedStreamSpecsFcqParameters(
+        useCases: List<UseCase>,
+        videoStabilization: VideoStabilization = VideoStabilization.UNSPECIFIED,
+        dynamicRangeProfiles: DynamicRangeProfiles? = null,
+        capabilities: IntArray? = null,
+        maxFpsBySizeMap: Map<Size, Int> = emptyMap(),
+        sessionConfigQueryVersion: Int = Build.VERSION_CODES.VANILLA_ICE_CREAM,
+        imageCaptureFormat: Int = JPEG,
+        additionalVerification: (SessionConfig) -> Unit = {},
+    ) {
+        val useCaseToSizesMap = mutableMapOf<UseCase, List<Size>>()
+        val useCaseToExpectedSizeMap = mutableMapOf<UseCase, Size>()
+
+        useCases.forEach {
+            val defaultSize =
+                when (it.currentConfig.captureType) {
+                    CaptureType.PREVIEW -> RESOLUTION_1080P
+                    CaptureType.IMAGE_CAPTURE -> RESOLUTION_1440P_16_9
+                    CaptureType.VIDEO_CAPTURE -> RESOLUTION_1080P
+                    else -> throw IllegalArgumentException("Unsupported CaptureType")
+                }
+            useCaseToSizesMap[it] = listOf(defaultSize)
+            useCaseToExpectedSizeMap[it] = defaultSize
+        }
+
+        // Act
+        getSuggestedSpecsAndVerify(
+            useCaseToExpectedSizeMap,
+            useCasesOutputSizesMap = useCaseToSizesMap,
+            videoStabilization = videoStabilization,
+            isFeatureComboInvocation = true,
+            featureCombinationQuery = fakeFeatureCombinationQuery.apply { isSupported = true },
+            dynamicRangeProfiles = dynamicRangeProfiles,
+            capabilities = capabilities,
+            maxFpsBySizeMap = maxFpsBySizeMap,
+            sessionConfigQueryVersion = sessionConfigQueryVersion,
         )
 
-        // Assert: Correct params were passed every time FeatureCombinationQuery API was invoked
-
-        // Same dynamic range should be resolved to all use cases, HLG_10 is not supported before
-        // API 33
-        val expectedDynamicRange = if (Build.VERSION.SDK_INT >= 33) HLG_10_BIT else SDR
-
-        val expectedPreviewStabilization =
-            if (Build.VERSION.SDK_INT >= 33) StabilizationMode.ON else StabilizationMode.UNSPECIFIED
-
+        // Assert that correct params were passed to FeatureCombinationQuery
         fakeFeatureCombinationQuery.queriedConfigs.forEach { sessionConfig ->
-            // Verify surface parameters of each output config, each config dynamic range should be
-            // resolved to the same HLG10
+            val expectedOutputConfigs = useCases.map {
+                val dynamicRange =
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            dynamicRangeProfiles == HLG10_CONSTRAINED
+                    ) {
+                        HLG_10_BIT
+                    } else {
+                        SDR
+                    }
+
+                when (it.currentConfig.captureType) {
+                    CaptureType.PREVIEW ->
+                        listOf(
+                            PRIVATE,
+                            RESOLUTION_1080P,
+                            UseCaseType.PREVIEW.surfaceClass,
+                            dynamicRange,
+                        )
+                    CaptureType.IMAGE_CAPTURE ->
+                        listOf(
+                            imageCaptureFormat,
+                            RESOLUTION_1440P_16_9,
+                            UseCaseType.IMAGE_CAPTURE.surfaceClass,
+                            dynamicRange,
+                        )
+                    CaptureType.VIDEO_CAPTURE ->
+                        listOf(
+                            PRIVATE,
+                            RESOLUTION_1080P,
+                            UseCaseType.VIDEO_CAPTURE.surfaceClass,
+                            dynamicRange,
+                        )
+                    else -> throw IllegalArgumentException("Unsupported CaptureType")
+                }
+            }
             assertThat(
                     sessionConfig.outputConfigs.map {
                         listOf(
@@ -4709,27 +5077,8 @@ class SupportedSurfaceCombinationTest {
                         )
                     }
                 )
-                .containsExactly(
-                    listOf( // Preview
-                        PRIVATE,
-                        RESOLUTION_1080P,
-                        UseCaseType.PREVIEW.surfaceClass,
-                        expectedDynamicRange,
-                    ),
-                    listOf( // ImageCapture
-                        JPEG_R, // Verify Ultra HDR
-                        RESOLUTION_1440P_16_9,
-                        UseCaseType.IMAGE_CAPTURE.surfaceClass,
-                        expectedDynamicRange,
-                    ),
-                )
-
-            // Verify 60 FPS
-            assertThat(sessionConfig.expectedFrameRateRange).isEqualTo(Range(60, 60))
-
-            // Verify Preview Stabilization
-            assertThat(sessionConfig.repeatingCaptureConfig.previewStabilizationMode)
-                .isEqualTo(expectedPreviewStabilization)
+                .containsExactlyElementsIn(expectedOutputConfigs)
+            additionalVerification(sessionConfig)
         }
     }
 
@@ -4796,6 +5145,68 @@ class SupportedSurfaceCombinationTest {
         )
     }
 
+    @Test
+    fun checkSupported_returnsFalseForVicFcqStreamCombo_whenVideoStabilizationIsOn() {
+        // Arrange: Setup resources with a FeatureCombinationQuery impl. always returning true
+        setupCamera(sessionConfigQueryVersion = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val supportedSurfaceCombination =
+            SupportedSurfaceCombination(
+                context,
+                fakeCameraMetadata,
+                mockEncoderProfilesAdapter,
+                fakeFeatureCombinationQuery.apply { isSupported = true },
+            )
+        val surfaceConfigList =
+            GuaranteedConfigurationsUtil.QUERYABLE_VIC_FCQ_COMBINATIONS.first().surfaceConfigList
+
+        // Act & assert
+        assertThat(
+                supportedSurfaceCombination.checkSupported(
+                    createFeatureSettings(
+                        requiresFeatureComboQuery = true,
+                        videoStabilization = VideoStabilization.ON,
+                    ),
+                    surfaceConfigList,
+                    surfaceConfigList.associateWith { DynamicRange.UNSPECIFIED },
+                    surfaceConfigList.toUseCaseConfigs(),
+                    (0 until surfaceConfigList.size).toList(),
+                )
+            )
+            .isFalse()
+    }
+
+    @Config(minSdk = 35) // TODO: b/406372518 - Remove when supporting FCQ GMS queries
+    @Test
+    fun checkSupported_returnsTrueForBaklavaFcqStreamCombo_whenVideoStabilizationIsOn() {
+        // Arrange: Setup resources with a FeatureCombinationQuery impl. always returning true
+        setupCamera(sessionConfigQueryVersion = Build.VERSION_CODES.BAKLAVA)
+        val supportedSurfaceCombination =
+            SupportedSurfaceCombination(
+                context,
+                fakeCameraMetadata,
+                mockEncoderProfilesAdapter,
+                fakeFeatureCombinationQuery.apply { isSupported = true },
+            )
+        val surfaceConfigList =
+            GuaranteedConfigurationsUtil.QUERYABLE_BAKLAVA_FCQ_COMBINATIONS.first()
+                .surfaceConfigList
+
+        // Act & assert
+        assertThat(
+                supportedSurfaceCombination.checkSupported(
+                    createFeatureSettings(
+                        requiresFeatureComboQuery = true,
+                        videoStabilization = VideoStabilization.ON,
+                    ),
+                    surfaceConfigList,
+                    surfaceConfigList.associateWith { DynamicRange.UNSPECIFIED },
+                    surfaceConfigList.toUseCaseConfigs(),
+                    (0 until surfaceConfigList.size).toList(),
+                )
+            )
+            .isTrue()
+    }
+
     private fun createSupportedSurfaceCombinationWithSetup(
         hardwareLevel: Int = CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
     ): SupportedSurfaceCombination {
@@ -4813,7 +5224,7 @@ class SupportedSurfaceCombinationTest {
         requiresFeatureComboQuery: Boolean = false,
         targetFpsRange: Range<Int> = FRAME_RATE_RANGE_UNSPECIFIED,
         isStrictFpsRequired: Boolean = false,
-        isPreviewStabilizationOn: Boolean = false,
+        videoStabilization: VideoStabilization = VideoStabilization.UNSPECIFIED,
     ) =
         SupportedSurfaceCombination.FeatureSettings(
             CameraMode.DEFAULT,
@@ -4822,7 +5233,7 @@ class SupportedSurfaceCombinationTest {
             requiresFeatureComboQuery = requiresFeatureComboQuery,
             targetFpsRange = targetFpsRange,
             isStrictFpsRequired = isStrictFpsRequired,
-            isPreviewStabilizationOn = isPreviewStabilizationOn,
+            videoStabilization = videoStabilization,
         )
 
     private fun setupCamera(
@@ -4840,9 +5251,11 @@ class SupportedSurfaceCombinationTest {
         capabilities: IntArray? = null,
         cameraId: CameraId = CameraId.fromCamera1Id(0),
         maxFpsBySizeMap: Map<Size, Int> = emptyMap(),
+        minFrameDurationMap: Map<Size, Long> = emptyMap(),
         deviceFPSRanges: Array<Range<Int>> = defaultFpsRanges,
         // VIC used as default as it's the first version supporting FCQ combinations
         sessionConfigQueryVersion: Int = Build.VERSION_CODES.VANILLA_ICE_CREAM,
+        availableAeModes: IntArray? = null,
     ) {
         cameraFactory = FakeCameraFactory()
         val characteristics = ShadowCameraCharacteristics.newCameraCharacteristics()
@@ -4889,6 +5302,10 @@ class SupportedSurfaceCombinationTest {
                     CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to deviceFPSRanges,
                 )
                 .also { characteristicsMap ->
+                    if (availableAeModes != null) {
+                        characteristicsMap[CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES] =
+                            availableAeModes
+                    }
                     mockMaximumResolutionMap?.let {
                         if (Build.VERSION.SDK_INT >= 31) {
                             characteristicsMap[
@@ -4944,7 +5361,11 @@ class SupportedSurfaceCombinationTest {
 
         // set up FakeCafakeCameraMetadatameraMetadata
         fakeCameraMetadata =
-            FakeCameraMetadata(cameraId = cameraId, characteristics = characteristicsMap)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristicsMap,
+            )
 
         val cameraManager =
             ApplicationProvider.getApplicationContext<Context>()
@@ -5043,6 +5464,10 @@ class SupportedSurfaceCombinationTest {
             mockMap.mockOutputMinFrameDuration(size, floor(1e9 / maxFps.toDouble()).toLong())
         }
 
+        minFrameDurationMap.forEach { (size, duration) ->
+            mockMap.mockOutputMinFrameDuration(size, duration)
+        }
+
         shadowCharacteristics.set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, mockMap)
         mockMaximumResolutionMap?.let {
             whenever(mockMaximumResolutionMap.getOutputSizes(anyInt()))
@@ -5096,7 +5521,11 @@ class SupportedSurfaceCombinationTest {
         cameraFactory!!.cameraManager = mockCameraAppComponent
         val cameraXConfig =
             CameraXConfig.Builder.fromConfig(Camera2Config.defaultConfig())
-                .setDeviceSurfaceManagerProvider { context: Context?, _: Any?, _: Set<String?>? ->
+                .setDeviceSurfaceManagerProvider {
+                    context: Context?,
+                    _: Any?,
+                    _: Set<String?>?,
+                    _: String? ->
                     CameraSurfaceAdapter(context!!, mockCameraAppComponent, setOf(cameraId))
                 }
                 .setCameraFactoryProvider {

@@ -93,8 +93,8 @@ import java.util.zip.CRC32;
 /**
  * This is a class for reading and writing Exif tags in various image file formats.
  *
- * <p>Supported for reading: JPEG, PNG, WebP, HEIC, DNG, CR2, NEF, NRW, ARW, RW2, ORF, PEF, SRW,
- * RAF, AVIF (on API 31+).
+ * <p>Supported for reading: JPEG, PNG, WebP, HEIC (on API 28+), DNG, CR2, NEF, NRW, ARW, RW2, ORF,
+ * PEF, SRW, RAF, AVIF (on API 31+).
  *
  * <p>Supported for writing: JPEG, PNG, WebP.
  *
@@ -4228,11 +4228,14 @@ public class ExifInterface {
             case "image/x-pentax-pef":
             case "image/x-samsung-srw":
             case "image/x-fuji-raf":
-            case "image/heic":
-            case "image/heif":
             case "image/png":
             case "image/webp":
                 return true;
+            case "image/heic":
+            case "image/heif":
+                return Build.VERSION.SDK_INT >= 28;
+            case "image/avif":
+                return Build.VERSION.SDK_INT >= 31;
             default:
                 return false;
         }
@@ -5786,8 +5789,13 @@ public class ExifInterface {
             if (marker != MARKER) {
                 throw new IOException("Invalid marker:" + Integer.toHexString(marker & 0xff));
             }
-            ++bytesRead;
-            marker = in.readByte();
+
+            // JPEG spec permits padding with 0xFF fill bytes before any marker.
+            do {
+                ++bytesRead;
+                marker = in.readByte();
+            } while(marker == MARKER);
+
             if (DEBUG) {
                 Log.d(TAG, "Found JPEG segment indicator: " + Integer.toHexString(marker & 0xff));
             }
@@ -6549,7 +6557,10 @@ public class ExifInterface {
             if (marker != MARKER) {
                 throw new IOException("Invalid marker");
             }
-            marker = dataInputStream.readByte();
+            // Skip 0xFF fill bytes
+            do {
+                marker = dataInputStream.readByte();
+            } while (marker == MARKER);
             switch (marker) {
                 case MARKER_APP1: {
                     int length = dataInputStream.readUnsignedShort() - 2;
@@ -7322,7 +7333,7 @@ public class ExifInterface {
                 int jpegInterchangeFormat =
                         jpegInterchangeFormatAttribute.getIntValue(mExifByteOrder);
                 int jpegInterchangeFormatLength =
-                        jpegInterchangeFormatAttribute.getIntValue(mExifByteOrder);
+                        jpegInterchangeFormatLengthAttribute.getIntValue(mExifByteOrder);
 
                 // Searches for SOF marker in JPEG data and updates IMAGE_LENGTH & IMAGE_WIDTH tags
                 in.seek(jpegInterchangeFormat);

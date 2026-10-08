@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.camera2.internal
 
@@ -47,7 +48,10 @@ import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
-@Config(instrumentedPackages = ["androidx.camera.camera2.adapter"])
+@Config(
+    sdk = [Config.ALL_SDKS],
+    instrumentedPackages = ["androidx.camera.camera2.pipe.integration.adapter"],
+)
 class CameraSelectionOptimizerTest {
     private lateinit var cameraFactory: CameraFactory
 

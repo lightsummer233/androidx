@@ -22,14 +22,15 @@ import android.hardware.camera2.params.MeteringRectangle
 import androidx.camera.camera2.pipe.AeMode
 import androidx.camera.camera2.pipe.AfMode
 import androidx.camera.camera2.pipe.AwbMode
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.RequestNumber
 import androidx.camera.camera2.pipe.Result3A
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeFrameMetadata
 import androidx.camera.camera2.pipe.testing.FakeGraphProcessor
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
+import androidx.camera.common.CameraFrameNumber
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -38,16 +39,23 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 internal class Controller3ASubmit3ATest {
     private val graphTestContext = GraphTestContext()
     private val graphState3A = GraphState3A()
     private val graphProcessor = graphTestContext.graphProcessor
     private val listener3A = Listener3A()
     private val controller3A =
-        Controller3A(graphProcessor, FakeCameraMetadata(), graphState3A, listener3A)
+        Controller3A(
+            graphProcessor,
+            FakeCameraMetadata.fromTemplate(HighEndDeviceTemplate),
+            graphState3A,
+            listener3A,
+        )
 
     @After
     fun teardown() {
@@ -59,7 +67,12 @@ internal class Controller3ASubmit3ATest {
         val graphProcessor2 = FakeGraphProcessor()
         val graphState3A2 = GraphState3A()
         val controller3A =
-            Controller3A(graphProcessor2, FakeCameraMetadata(), graphState3A2, listener3A)
+            Controller3A(
+                graphProcessor2,
+                FakeCameraMetadata.fromTemplate(HighEndDeviceTemplate),
+                graphState3A2,
+                listener3A,
+            )
         val result = controller3A.submit3A(afMode = AfMode.OFF)
         assertThat(result.await().status).isEqualTo(Result3A.Status.SUBMIT_FAILED)
     }
@@ -81,9 +94,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(CaptureResult.CONTROL_AF_MODE to CaptureResult.CONTROL_AF_MODE_OFF),
                 ),
@@ -103,9 +116,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(
                             CaptureResult.CONTROL_AE_MODE to
@@ -128,9 +141,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(
                             CaptureResult.CONTROL_AWB_MODE to
@@ -153,9 +166,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(
                             CaptureResult.CONTROL_AF_REGIONS to
@@ -178,9 +191,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(
                             CaptureResult.CONTROL_AE_REGIONS to
@@ -205,9 +218,9 @@ internal class Controller3ASubmit3ATest {
             )
             listener3A.onPartialCaptureResult(
                 FakeRequestMetadata(requestNumber = RequestNumber(1)),
-                FrameNumber(101L),
+                CameraFrameNumber(101L),
                 FakeFrameMetadata(
-                    frameNumber = FrameNumber(101L),
+                    frameNumber = CameraFrameNumber(101L),
                     resultMetadata =
                         mapOf(
                             CaptureResult.CONTROL_AWB_REGIONS to

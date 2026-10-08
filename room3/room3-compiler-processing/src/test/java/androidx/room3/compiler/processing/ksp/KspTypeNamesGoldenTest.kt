@@ -18,12 +18,13 @@ package androidx.room3.compiler.processing.ksp
 
 import androidx.kruth.assertThat
 import androidx.kruth.assertWithMessage
+import androidx.room3.compiler.codegen.XTypeName
 import androidx.room3.compiler.processing.XConstructorElement
 import androidx.room3.compiler.processing.XExecutableElement
 import androidx.room3.compiler.processing.XMethodElement
+import androidx.room3.compiler.processing.XMethodType
+import androidx.room3.compiler.processing.XType
 import androidx.room3.compiler.processing.XTypeElement
-import androidx.room3.compiler.processing.util.CompilationTestCapabilities
-import androidx.room3.compiler.processing.util.KOTLINC_LANGUAGE_1_9_ARGS
 import androidx.room3.compiler.processing.util.Source
 import androidx.room3.compiler.processing.util.XTestInvocation
 import androidx.room3.compiler.processing.util.compileFiles
@@ -45,7 +46,6 @@ class KspTypeNamesGoldenTest {
 
     @Before
     fun setup() {
-        CompilationTestCapabilities.assumeKspIsEnabled()
         val (mainSources, mainSubjects) = createSubjects(pkg = "main")
         val (libSources, libSubjects) = createSubjects(pkg = "lib")
         sources = mainSources
@@ -70,32 +70,6 @@ class KspTypeNamesGoldenTest {
 
         // make sure none of the signatures contain duplicate names
         assertThat(kaptSignatures.map { it.name }).containsNoDuplicates()
-    }
-
-    @Test
-    fun ksp1SignatureTest() {
-        var kaptSignatures = listOf<MethodSignature>()
-        runKaptTest(sources = sources, classpath = classpath) { invocation ->
-            kaptSignatures = collectSignatures(invocation, subjects)
-        }
-
-        var ksp1Signatures = listOf<MethodSignature>()
-        runKspTest(
-            sources = sources,
-            classpath = classpath,
-            kotlincArguments = KOTLINC_LANGUAGE_1_9_ARGS,
-        ) { invocation ->
-            ksp1Signatures = collectSignatures(invocation, subjects)
-        }
-
-        // make sure none of the signatures contain duplicate names
-        assertThat(ksp1Signatures.map { it.name }).containsNoDuplicates()
-
-        // Check that the KSP1 signatures match KAPT
-        assertKspSignaturesMatchKapt(
-            kaptSignatures = kaptSignatures.associateBy { it.name },
-            kspSignatures = ksp1Signatures.associateBy { it.name },
-        )
     }
 
     @Test
@@ -124,13 +98,126 @@ class KspTypeNamesGoldenTest {
         kaptSignatures: Map<String, MethodSignature>,
         kspSignatures: Map<String, MethodSignature>,
     ) {
-        val failingKeys =
-            kspSignatures.keys
+        val kaptKeys = kaptSignatures.keys
+        val kspKeys = kspSignatures.keys
+
+        val missingInKsp = (kaptKeys - kspKeys).sorted()
+        val extraInKsp = (kspKeys - kaptKeys).sorted()
+        val mismatched =
+            kspKeys
+                .intersect(kaptKeys)
                 .filter { name -> kspSignatures[name] != kaptSignatures[name] }
-                .joinToString(prefix = "[\n\t", separator = "\n\t", postfix = "\n]")
-        assertWithMessage("Found incorrect KSP signatures: $failingKeys")
-            .that(kspSignatures.values)
-            .containsExactlyElementsIn(kaptSignatures.values)
+                .sorted()
+
+        if (missingInKsp.isEmpty() && extraInKsp.isEmpty() && mismatched.isEmpty()) {
+            return
+        }
+
+        val errorMessage = buildString {
+            appendLine("Found incorrect KSP signatures:")
+
+            if (missingInKsp.isNotEmpty()) {
+                appendLine("\n[Missing in KSP - ${missingInKsp.size} items]")
+                missingInKsp.forEach { appendLine("  $it") }
+            }
+
+            if (extraInKsp.isNotEmpty()) {
+                appendLine("\n[Extra in KSP - ${extraInKsp.size} items]")
+                extraInKsp.forEach { appendLine("  $it") }
+            }
+
+            if (mismatched.isNotEmpty()) {
+                appendLine("\n[Mismatched Details - ${mismatched.size} items]")
+                mismatched.forEach { name ->
+                    val kapt = kaptSignatures[name]!!
+                    val ksp = kspSignatures[name]!!
+                    appendLine("  $name:")
+
+                    if (kapt.returnType != ksp.returnType) {
+                        appendLine("    Return Type:")
+                        appendLine("      KAPT: ${kapt.returnType}")
+                        appendLine("      KSP:  ${ksp.returnType}")
+                    }
+
+                    if (kapt.parameterTypes != ksp.parameterTypes) {
+                        appendLine("    Parameters:")
+                        appendLine("      KAPT: ${kapt.parameterTypes}")
+                        appendLine("      KSP:  ${ksp.parameterTypes}")
+                    }
+                }
+            }
+        }
+
+        // Using fail() with the formatted string to ensure the diff is readable in the console
+        assertWithMessage(errorMessage).fail()
+    }
+
+    @Test
+    fun ksp2UnwrapTypeNameTest() {
+        runKspTest(sources = sources, classpath = classpath) { invocation ->
+            visitExecutables(invocation, subjects) { executable, owner ->
+                val executableType = executable.asMemberOf(owner)
+                val executableName =
+                    if (executable is XMethodElement) executable.jvmName else "<init>"
+                val methodBase = "${owner.typeElement?.qualifiedName}.$executableName"
+
+                if (executableType is XMethodType) {
+                    val returnType = executableType.returnType
+                    assertXTypeNameRecursive(
+                        type = returnType,
+                        typeName = returnType.asTypeName(),
+                        context = "$methodBase returnType: ${returnType.asTypeName()}",
+                    )
+                }
+
+                executableType.parameterTypes.forEachIndexed { index, parameterType ->
+                    assertXTypeNameRecursive(
+                        type = parameterType,
+                        typeName = parameterType.asTypeName(),
+                        context = "$methodBase parameter $index: ${parameterType.asTypeName()}",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Recursively asserts that the [XType] and its type arguments match the expected [XTypeName].
+     * The [context] accumulates the path of parent types to provide informative error messages.
+     */
+    private fun assertXTypeNameRecursive(type: XType, typeName: XTypeName, context: String) {
+        assertWithMessage("Type mismatch.\nContext: $context")
+            .that(type.asTypeName())
+            .isEqualTo(typeName)
+
+        val typeArguments = type.typeArguments
+        val typeNameArguments = typeName.typeArguments ?: return
+
+        assertWithMessage("Type argument count mismatch.\nContext: $context")
+            .that(typeArguments.size)
+            .isEqualTo(typeNameArguments.size)
+
+        for (i in 0..<typeArguments.size) {
+            val typeArgument = typeArguments[i]
+            val typeNameArgument = typeNameArguments[i]
+
+            // Construct the next context level, showing the current parent and the argument index
+            val nextContext = "$context\n  > arg[$i]: $typeNameArgument"
+
+            // Check the XTypeName of the XTypeArgument (including variance/wildcards)
+            assertWithMessage("XTypeArgument mismatch.\nContext: $nextContext")
+                .that(typeArgument.asTypeName())
+                .isEqualTo(typeNameArgument)
+
+            typeNameArgument.extendsBoundOrSelf.let {
+                // Recursively check the invariant type inside the type argument
+                assertXTypeNameRecursive(
+                    type = typeArgument.extendsBoundOrSelf(),
+                    typeName = typeNameArgument.extendsBoundOrSelf,
+                    context = nextContext,
+                )
+            }
+        }
     }
 
     private data class MethodSignature(
@@ -139,22 +226,27 @@ class KspTypeNamesGoldenTest {
         val parameterTypes: List<TypeName>,
     ) {
         companion object {
-            operator fun invoke(method: XMethodElement, owner: XTypeElement): MethodSignature {
-                val methodType = method.asMemberOf(owner.type)
+            operator fun invoke(executable: XExecutableElement, owner: XType): MethodSignature {
+                return when (executable) {
+                    is XMethodElement -> create(executable, owner)
+                    is XConstructorElement -> create(executable, owner)
+                    else -> error("Unexpected ${executable.javaClass}: $executable")
+                }
+            }
+
+            private fun create(method: XMethodElement, owner: XType): MethodSignature {
+                val methodType = method.asMemberOf(owner)
                 return MethodSignature(
-                    name = "${prefix(method, owner)}.${method.jvmName}",
+                    name = "${prefix(method, owner.typeElement!!)}.${method.jvmName}",
                     returnType = methodType.returnType.typeName,
                     parameterTypes = methodType.parameterTypes.map { it.typeName },
                 )
             }
 
-            operator fun invoke(
-                constructor: XConstructorElement,
-                owner: XTypeElement,
-            ): MethodSignature {
-                val constructorType = constructor.asMemberOf(owner.type)
+            private fun create(constructor: XConstructorElement, owner: XType): MethodSignature {
+                val constructorType = constructor.asMemberOf(owner)
                 return MethodSignature(
-                    name = "${prefix(constructor, owner)}.<init>",
+                    name = "${prefix(constructor, owner.typeElement!!)}.<init>",
                     returnType = TypeName.VOID,
                     parameterTypes = constructorType.parameterTypes.map { it.typeName },
                 )
@@ -175,6 +267,18 @@ class KspTypeNamesGoldenTest {
         invocation: XTestInvocation,
         subjects: List<String>,
     ): List<MethodSignature> {
+        return buildList {
+            visitExecutables(invocation, subjects) { executable, owner ->
+                add(MethodSignature(executable, owner))
+            }
+        }
+    }
+
+    private fun visitExecutables(
+        invocation: XTestInvocation,
+        subjects: List<String>,
+        visitor: (XExecutableElement, XType) -> Unit,
+    ) {
         // collect all methods in the Object class to exclude them from matching
         val objectMethodNames =
             invocation.processingEnv
@@ -183,28 +287,23 @@ class KspTypeNamesGoldenTest {
                 .map { it.jvmName }
                 .toSet()
 
-        return buildList<MethodSignature>() {
-            subjects.forEach {
-                val klass = invocation.processingEnv.requireTypeElement(it)
-                klass.getConstructors().singleOrNull()?.let { constructor ->
-                    add(MethodSignature(constructor, klass))
+        subjects.forEach {
+            val subject = invocation.processingEnv.requireTypeElement(it)
+            subject.getConstructors().singleOrNull()?.let { visitor(it, subject.type) }
+
+            // KAPT might duplicate overridden methods. ignore them for test purposes
+            // see b/205911014
+            val declaredMethodNames = subject.getDeclaredMethods().map { it.jvmName }.toSet()
+            val methods =
+                subject.getDeclaredMethods() +
+                    subject.getAllMethods().filterNot { it.jvmName in declaredMethodNames }
+
+            methods
+                .filterNot {
+                    // remove these synthetics generated by kapt for property annotations
+                    it.jvmName.contains("\$annotations") || objectMethodNames.contains(it.jvmName)
                 }
-
-                // KAPT might duplicate overridden methods. ignore them for test purposes
-                // see b/205911014
-                val declaredMethodNames = klass.getDeclaredMethods().map { it.jvmName }.toSet()
-                val methods =
-                    klass.getDeclaredMethods() +
-                        klass.getAllMethods().filterNot { it.jvmName in declaredMethodNames }
-
-                methods
-                    .filterNot {
-                        // remove these synthetics generated by kapt for property annotations
-                        it.jvmName.contains("\$annotations") ||
-                            objectMethodNames.contains(it.jvmName)
-                    }
-                    .forEach { method -> add(MethodSignature(method, klass)) }
-            }
+                .forEach { visitor(it, subject.type) }
         }
     }
 
@@ -786,7 +885,7 @@ class KspTypeNamesGoldenTest {
                 suspend fun suspendDefinedTypesFinal2(objList: List<List<Long>>): List<List<Long>>
                 suspend fun suspendDefinedTypesOpen2(objList: List<List<Number>>): List<List<Number>>
             }
-        """
+            """
                 .trimIndent()
 
         fun buildInterface(name: String, typeArg: String) =
@@ -849,7 +948,7 @@ class KspTypeNamesGoldenTest {
                 fun receiveTArrayOverridden(t: Array<T>): Unit
                 suspend fun suspendReceiveTArrayOverridden(t: Array<T>): Unit
             }
-        """
+            """
                 .trimIndent()
 
         fun buildInterface(name: String, typeArg: String) =
@@ -1027,7 +1126,7 @@ class KspTypeNamesGoldenTest {
                 fun subReceiveReturnRListOverridden(r : List<R>): List<R>
                 suspend fun subSuspendReceiveReturnRListOverridden(r : List<R>): List<R>
             }
-        """
+            """
                 .trimIndent()
 
         fun buildInterface(name: String, typeArg: String) =
@@ -1126,7 +1225,7 @@ class KspTypeNamesGoldenTest {
             class FinalCloseable(): Closeable {
                 override open fun close() { TODO() }
             }
-        """
+            """
                 .trimIndent()
 
         fun buildInterface(name: String, typeArg: String) =
@@ -1199,7 +1298,7 @@ class KspTypeNamesGoldenTest {
                 override fun foo() { TODO() }
                 override fun bar() { TODO() }
             }
-        """
+            """
                 .trimIndent()
 
         fun buildInterface(name: String, typeArg: String) =

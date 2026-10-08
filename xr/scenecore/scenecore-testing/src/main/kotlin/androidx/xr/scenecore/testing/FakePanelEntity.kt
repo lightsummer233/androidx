@@ -14,41 +14,46 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION")
+
 package androidx.xr.scenecore.testing
 
-import android.content.Context
 import android.view.View
-import android.view.WindowManager
 import androidx.annotation.RestrictTo
+import androidx.xr.runtime.math.FieldOfView
+import androidx.xr.runtime.math.Vector2
+import androidx.xr.runtime.math.Vector3
 import androidx.xr.scenecore.runtime.Dimensions
 import androidx.xr.scenecore.runtime.PanelEntity
 import androidx.xr.scenecore.runtime.PerceivedResolutionResult
 import androidx.xr.scenecore.runtime.PixelDimensions
-import kotlin.math.roundToInt
+import androidx.xr.scenecore.runtime.ScenePose
+import androidx.xr.scenecore.testing.internal.FakePanelEntity as InternalFakePanelEntity
 
 /** Test-only implementation of [androidx.xr.scenecore.runtime.PanelEntity] */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP_PREFIX)
-public open class FakePanelEntity(private val view: View? = null) : FakeEntity(), PanelEntity {
+@Deprecated("Use SceneCoreTestRule instead.")
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public open class FakePanelEntity
+internal constructor(
+    public val view: View? = null,
+    name: String = "",
+    fakeInternal: InternalFakePanelEntity,
+) : FakeEntity(name, fakeInternal), PanelEntity {
 
-    private val context = view?.context
-    private val windowManager = context?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    internal var dpPerMeter: Float = FakeSceneRuntime.DEFAULT_DP_PER_METER
-    private val density
-        get() = context?.resources?.displayMetrics?.density ?: 1f
+    public constructor(
+        view: View? = null,
+        name: String = "",
+    ) : this(view, name, InternalFakePanelEntity(view, name))
 
-    init {
-        windowManager?.addView(
-            view,
-            WindowManager.LayoutParams(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL).apply {
-                width = WindowManager.LayoutParams.WRAP_CONTENT
-                height = WindowManager.LayoutParams.WRAP_CONTENT
-            },
-        )
-    }
+    private val internalPanelEntity: InternalFakePanelEntity = fakeInternal
+    internal var dpPerMeter: Float
+        get() = internalPanelEntity.dpPerMeter
+        set(value) {
+            internalPanelEntity.dpPerMeter = value
+        }
 
     override fun dispose() {
-        windowManager?.removeView(view)
-        super.dispose()
+        internalPanelEntity.dispose()
     }
 
     /**
@@ -56,19 +61,10 @@ public open class FakePanelEntity(private val view: View? = null) : FakeEntity()
      * might cause the layout of the Panel contents to change. Updating this will not cause the
      * scale or pixel density to change.
      */
-    override var sizeInPixels: PixelDimensions = Dimensions(1.0f, 1.0f, 0f).toPixelDimensions()
+    override var sizeInPixels: PixelDimensions
+        get() = internalPanelEntity.sizeInPixels
         set(value) {
-            if (field != value && value.width >= 0 && value.height >= 0) {
-                field = value
-                windowManager?.updateViewLayout(
-                    view,
-                    WindowManager.LayoutParams(WindowManager.LayoutParams.TYPE_APPLICATION_PANEL)
-                        .apply {
-                            width = value.width
-                            height = value.height
-                        },
-                )
-            }
+            internalPanelEntity.sizeInPixels = value
         }
 
     /**
@@ -76,11 +72,10 @@ public open class FakePanelEntity(private val view: View? = null) : FakeEntity()
      *
      * Only non-negative values are allowed.
      */
-    override var cornerRadius: Float = 32.0f
+    override var cornerRadius: Float
+        get() = internalPanelEntity.cornerRadius
         set(value) {
-            if (value >= 0f) {
-                field = value
-            }
+            internalPanelEntity.cornerRadius = value
         }
 
     /**
@@ -91,15 +86,10 @@ public open class FakePanelEntity(private val view: View? = null) : FakeEntity()
      *   be 0)
      */
     override var size: Dimensions
-        get() = sizeInPixels.toMeterDimensions()
+        get() = internalPanelEntity.size
         set(value) {
-            if (value.width >= 0 && value.height >= 0 && value.depth >= 0) {
-                sizeInPixels = value.toPixelDimensions()
-            }
+            internalPanelEntity.size = value
         }
-
-    private var perceivedResolutionResult: PerceivedResolutionResult =
-        PerceivedResolutionResult.InvalidCameraView()
 
     /**
      * For test purposes only.
@@ -108,44 +98,44 @@ public open class FakePanelEntity(private val view: View? = null) : FakeEntity()
      * [getPerceivedResolution].
      */
     public fun setPerceivedResolution(perceivedResolution: PerceivedResolutionResult) {
-        this.perceivedResolutionResult = perceivedResolution
+        internalPanelEntity.setPerceivedResolution(perceivedResolution)
     }
 
     /**
      * Gets the perceived resolution of the entity in the camera view.
      *
      * This API is only intended for use in Full Space Mode and will return
-     * [androidx.xr.scenecore.runtime.PerceivedResolutionResult.InvalidCameraView] in Home Space
-     * Mode.
+     * [androidx.xr.scenecore.runtime.PerceivedResolutionResult.InvalidRenderViewpoint] in Home
+     * Space Mode.
      *
      * The entity's own rotation and the camera's viewing direction are disregarded; this value
      * represents the dimensions of the entity on the camera view if its largest surface was facing
      * the camera without changing the distance of the entity to the camera.
      *
+     * @param renderViewScenePose The [ScenePose] that represents the camera pose.
+     * @param renderViewFov The [FieldOfView] of the camera.
      * @return A [androidx.xr.scenecore.runtime.PerceivedResolutionResult] which encapsulates the
      *   outcome:
      *     - [PerceivedResolutionResult.Success] containing the [PixelDimensions] if the calculation
      *       is successful.
      *     - [PerceivedResolutionResult.EntityTooClose] if the entity is too close to the camera.
-     *     - [PerceivedResolutionResult.InvalidCameraView] if the camera information required for
-     *       the calculation is invalid or unavailable.
+     *     - [PerceivedResolutionResult.InvalidRenderViewpoint] if the camera information required
+     *       for the calculation is invalid or unavailable.
      *
      * @see androidx.xr.scenecore.runtime.PerceivedResolutionResult
      */
-    override fun getPerceivedResolution(): PerceivedResolutionResult {
-        return perceivedResolutionResult
+    override fun getPerceivedResolution(
+        renderViewScenePose: ScenePose,
+        renderViewFov: FieldOfView,
+    ): PerceivedResolutionResult {
+        return internalPanelEntity.getPerceivedResolution(renderViewScenePose, renderViewFov)
     }
 
-    private fun Dimensions.toPixelDimensions(): PixelDimensions {
-        val pixelsPerMeter = dpPerMeter * density
-        return PixelDimensions(
-            (this.width * pixelsPerMeter).roundToInt(),
-            (this.height * pixelsPerMeter).roundToInt(),
-        )
+    override fun transformPixelCoordinatesToLocalPosition(coordinates: Vector2): Vector3 {
+        return internalPanelEntity.transformPixelCoordinatesToLocalPosition(coordinates)
     }
 
-    private fun PixelDimensions.toMeterDimensions(): Dimensions {
-        val pixelsPerMeter = dpPerMeter * density
-        return Dimensions(this.width / pixelsPerMeter, this.height / pixelsPerMeter, 0f)
+    override fun transformNormalizedCoordinatesToLocalPosition(coordinates: Vector2): Vector3 {
+        return internalPanelEntity.transformNormalizedCoordinatesToLocalPosition(coordinates)
     }
 }

@@ -18,9 +18,13 @@ package androidx.camera.camera2.pipe.compat
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.params.OutputConfiguration
+import android.os.Build
 import android.os.Looper
 import android.util.Size
 import android.view.Surface
+import androidx.camera.camera2.pipe.CameraBackend
+import androidx.camera.camera2.pipe.CameraContext
 import androidx.camera.camera2.pipe.CameraController
 import androidx.camera.camera2.pipe.CameraExtensionMetadata
 import androidx.camera.camera2.pipe.CameraGraph
@@ -32,18 +36,24 @@ import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.CameraStream
 import androidx.camera.camera2.pipe.CameraSurfaceManager
 import androidx.camera.camera2.pipe.CaptureSequenceProcessor
+import androidx.camera.camera2.pipe.MemoryEstimator
+import androidx.camera.camera2.pipe.OutputId
+import androidx.camera.camera2.pipe.OutputStream
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.StreamFormat
 import androidx.camera.camera2.pipe.StreamId
+import androidx.camera.camera2.pipe.StrictMode
 import androidx.camera.camera2.pipe.config.Camera2ControllerScope
 import androidx.camera.camera2.pipe.config.CameraGraphScope
 import androidx.camera.camera2.pipe.config.CameraPipeModule
+import androidx.camera.camera2.pipe.config.DefaultCameraBackend
 import androidx.camera.camera2.pipe.config.SharedCameraGraphModules
 import androidx.camera.camera2.pipe.config.ThreadConfigModule
 import androidx.camera.camera2.pipe.core.SystemTimeSource
 import androidx.camera.camera2.pipe.graph.StreamGraphImpl
 import androidx.camera.camera2.pipe.internal.CameraErrorListener
-import androidx.camera.camera2.pipe.testing.FakeCameraController
+import androidx.camera.camera2.pipe.testing.CameraControllerSimulator
+import androidx.camera.camera2.pipe.testing.FakeCameraBackend
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequence
 import androidx.camera.camera2.pipe.testing.FakeCaptureSequenceProcessor
 import androidx.camera.camera2.pipe.testing.FakeGraphProcessor
@@ -51,6 +61,7 @@ import androidx.camera.camera2.pipe.testing.FakeThreads
 import androidx.camera.camera2.pipe.testing.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.pipe.testing.RobolectricCameras
 import androidx.test.core.app.ApplicationProvider
+import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
 import dagger.Component
 import dagger.Module
@@ -62,8 +73,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.robolectric.Shadows
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 internal class CaptureSessionFactoryTest {
     private val context = ApplicationProvider.getApplicationContext() as Context
     private val mainLooper = Shadows.shadowOf(Looper.getMainLooper())
@@ -90,6 +103,8 @@ internal class CaptureSessionFactoryTest {
     }
 
     @Test
+    // Robolectric doesn't stub out older create capture session methods pre-P.
+    @Config(minSdk = Build.VERSION_CODES.P)
     fun createCameraCaptureSession() = runTest {
         val component: Camera2CaptureSessionTestComponent =
             DaggerCamera2CaptureSessionTestComponent.builder()
@@ -108,7 +123,7 @@ internal class CaptureSessionFactoryTest {
         val surface = Surface(surfaceTexture)
         val threads = FakeThreads.fromTestScope(this)
 
-        val pendingOutputs =
+        val result =
             sessionFactory.create(
                 AndroidCameraDevice(
                     testCamera.metadata,
@@ -125,7 +140,8 @@ internal class CaptureSessionFactoryTest {
                         object : Camera2CaptureSequenceProcessorFactory {
                             override fun create(
                                 session: CameraCaptureSessionWrapper,
-                                surfaceMap: Map<StreamId, Surface>,
+                                streamToSurfaceMap: Map<StreamId, Surface>,
+                                outputToSurfaceMap: Map<OutputId, Surface>,
                             ): CaptureSequenceProcessor<Request, FakeCaptureSequence> =
                                 FakeCaptureSequenceProcessor()
                         },
@@ -136,14 +152,216 @@ internal class CaptureSessionFactoryTest {
                             closeCaptureSessionOnDisconnect = false,
                         ),
                         concurrentSessionSequencer = null,
+                        streamMap,
+                        StrictMode(true),
                         threads,
                         this,
                     ),
             )
 
+        assertThat(result).isInstanceOf(CaptureSessionFactory.Result.Success::class.java)
+        val pendingOutputs = (result as CaptureSessionFactory.Result.Success).deferred
         assertThat(pendingOutputs).isNotNull()
         assertThat(pendingOutputs).isEmpty()
         surface.release()
+    }
+
+    @Test
+    @Config(minSdk = Build.VERSION_CODES.P)
+    fun buildOutputConfigurationsWithPartiallyAvailableSharedDeferrableStream() {
+        val sharedOutputConfig =
+            OutputStream.Config.create(
+                size = Size(640, 480),
+                format = StreamFormat.UNKNOWN,
+                outputType = OutputStream.OutputType.SURFACE_VIEW,
+            )
+        val streamConfig1 = CameraStream.Config.create(sharedOutputConfig)
+        val streamConfig2 = CameraStream.Config.create(sharedOutputConfig)
+        val graphConfig =
+            CameraGraph.Config(
+                camera = testCamera.cameraId,
+                streams = listOf(streamConfig1, streamConfig2),
+            )
+        val streamGraph =
+            StreamGraphImpl(
+                testCamera.metadata,
+                graphConfig,
+                mock(),
+                mock(),
+                MemoryEstimator.create(),
+            )
+        val stream1 = checkNotNull(streamGraph[streamConfig1])
+        val stream2 = checkNotNull(streamGraph[streamConfig2])
+
+        val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(640, 480) }
+        val surface1 = Surface(surfaceTexture)
+
+        val outputs =
+            buildOutputConfigurations(graphConfig, streamGraph, mapOf(stream1.id to surface1))
+
+        assertThat(outputs.all).hasSize(1)
+        assertThat(outputs.all.single().surface).isEqualTo(surface1)
+        assertThat(outputs.all.single().surfaces).containsExactly(surface1)
+        assertThat(outputs.deferred.keys).containsExactly(stream2.id)
+        assertThat(outputs.outputSurfaceMap).containsExactly(stream1.outputs.single().id, surface1)
+
+        surface1.release()
+        surfaceTexture.release()
+    }
+
+    @Test
+    @Config(minSdk = Build.VERSION_CODES.P)
+    fun buildOutputConfigurationsWithFullyMissingSharedDeferrableStream() {
+        val sharedOutputConfig =
+            OutputStream.Config.create(
+                size = Size(640, 480),
+                format = StreamFormat.UNKNOWN,
+                outputType = OutputStream.OutputType.SURFACE_VIEW,
+            )
+        val streamConfig1 = CameraStream.Config.create(sharedOutputConfig)
+        val streamConfig2 = CameraStream.Config.create(sharedOutputConfig)
+        val graphConfig =
+            CameraGraph.Config(
+                camera = testCamera.cameraId,
+                streams = listOf(streamConfig1, streamConfig2),
+            )
+        val streamGraph =
+            StreamGraphImpl(
+                testCamera.metadata,
+                graphConfig,
+                mock(),
+                mock(),
+                MemoryEstimator.create(),
+            )
+        val stream1 = checkNotNull(streamGraph[streamConfig1])
+        val stream2 = checkNotNull(streamGraph[streamConfig2])
+
+        val outputs = buildOutputConfigurations(graphConfig, streamGraph, emptyMap())
+
+        assertThat(outputs.all).hasSize(1)
+        assertThat(outputs.all.single().surface).isNull()
+        assertThat(outputs.all.single().surfaces).isEmpty()
+        assertThat(outputs.deferred.keys).containsExactly(stream1.id, stream2.id)
+        assertThat(outputs.outputSurfaceMap).isEmpty()
+    }
+
+    @Test
+    @Config(minSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    fun androidOutputConfiguration_create_withUseReadoutTimestamp_enablesReadoutTimestampOnApi34() {
+        val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(640, 480) }
+        val surface = Surface(surfaceTexture)
+
+        val enabledWrapper = AndroidOutputConfiguration.create(surface, useReadoutTimestamp = true)
+        assertThat(enabledWrapper).isNotNull()
+        val enabledConfig = enabledWrapper!!.unwrapAs(OutputConfiguration::class.java)
+        assertThat(enabledConfig).isNotNull()
+        assertThat(Api34Compat.isReadoutTimestampEnabled(enabledConfig!!)).isTrue()
+
+        surface.release()
+        surfaceTexture.release()
+    }
+
+    @Test
+    @Config(maxSdk = Build.VERSION_CODES.TIRAMISU)
+    fun androidOutputConfiguration_create_withUseReadoutTimestamp_preApi34_throwsIfNotNull() {
+        val surfaceTexture = SurfaceTexture(0).apply { setDefaultBufferSize(640, 480) }
+        val surface = Surface(surfaceTexture)
+
+        assertThat(AndroidOutputConfiguration.create(surface, useReadoutTimestamp = null))
+            .isNotNull()
+        assertThrows<IllegalStateException> {
+            AndroidOutputConfiguration.create(surface, useReadoutTimestamp = false)
+        }
+        assertThrows<IllegalStateException> {
+            AndroidOutputConfiguration.create(surface, useReadoutTimestamp = true)
+        }
+
+        surface.release()
+        surfaceTexture.release()
+    }
+
+    @Test
+    @Config(minSdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    fun buildOutputConfigurations_wiresUseReadoutTimestamp() = runTest {
+        val surfaceTexture1 = SurfaceTexture(0).apply { setDefaultBufferSize(640, 480) }
+        val surface1 = Surface(surfaceTexture1)
+        val surfaceTexture2 = SurfaceTexture(1).apply { setDefaultBufferSize(640, 480) }
+        val surface2 = Surface(surfaceTexture2)
+
+        val streamWithReadout =
+            CameraStream.Config.create(
+                Size(640, 480),
+                StreamFormat.YUV_420_888,
+                useReadoutTimestamp = true,
+            )
+        val streamWithoutReadout =
+            CameraStream.Config.create(
+                Size(640, 480),
+                StreamFormat.YUV_420_888,
+                useReadoutTimestamp = false,
+            )
+        val deferredStreamWithReadout =
+            CameraStream.Config.create(
+                Size(640, 480),
+                StreamFormat.PRIVATE,
+                outputType = OutputStream.OutputType.SURFACE_TEXTURE,
+                useReadoutTimestamp = true,
+            )
+
+        val customGraphConfig =
+            CameraGraph.Config(
+                camera = testCamera.cameraId,
+                streams =
+                    listOf(streamWithReadout, streamWithoutReadout, deferredStreamWithReadout),
+            )
+
+        val component: Camera2CaptureSessionTestComponent =
+            DaggerCamera2CaptureSessionTestComponent.builder()
+                .fakeCameraPipeModule(FakeCameraPipeModule(context, testCamera))
+                .fakeCameraGraphModule(FakeCameraGraphModule(customGraphConfig))
+                .threadConfigModule(ThreadConfigModule(CameraPipe.ThreadConfig()))
+                .build()
+
+        val streamMap = component.streamMap()
+        val s1 = streamMap[streamWithReadout]!!
+        val s2 = streamMap[streamWithoutReadout]!!
+        val s3 = streamMap[deferredStreamWithReadout]!!
+
+        val outputConfigurations =
+            buildOutputConfigurations(
+                customGraphConfig,
+                streamMap,
+                mapOf(s1.id to surface1, s2.id to surface2),
+            )
+
+        assertThat(outputConfigurations.all).hasSize(3)
+        assertThat(outputConfigurations.deferred).containsKey(s3.id)
+
+        val deferredConfig =
+            outputConfigurations.deferred[s3.id]!!.unwrapAs(OutputConfiguration::class.java)!!
+        val surfaceToConfig =
+            outputConfigurations.all.associateBy {
+                it.unwrapAs(OutputConfiguration::class.java)!!.surface
+            }
+
+        assertThat(
+                Api34Compat.isReadoutTimestampEnabled(
+                    surfaceToConfig[surface1]!!.unwrapAs(OutputConfiguration::class.java)!!
+                )
+            )
+            .isTrue()
+        assertThat(
+                Api34Compat.isReadoutTimestampEnabled(
+                    surfaceToConfig[surface2]!!.unwrapAs(OutputConfiguration::class.java)!!
+                )
+            )
+            .isFalse()
+        assertThat(Api34Compat.isReadoutTimestampEnabled(deferredConfig)).isTrue()
+
+        surface1.release()
+        surfaceTexture1.release()
+        surface2.release()
+        surfaceTexture2.release()
     }
 }
 
@@ -176,10 +394,18 @@ class FakeCameraPipeModule(
     @Provides fun provideFakeCamera() = fakeCamera
 
     @Provides @Singleton fun provideFakeCameraPipeConfig() = CameraPipe.Config(context)
+
+    @Provides @Singleton fun provideFakeCameraPipeFlags(config: CameraPipe.Config) = config.flags
+
+    @Provides
+    @Singleton
+    @DefaultCameraBackend
+    fun provideCameraPipeCameraBackend(): CameraBackend =
+        FakeCameraBackend(mapOf(fakeCamera.metadata.camera to fakeCamera.metadata))
 }
 
 @Module(includes = [SharedCameraGraphModules::class])
-class FakeCameraGraphModule {
+class FakeCameraGraphModule(private val customGraphConfig: CameraGraph.Config? = null) {
     @Provides
     @CameraGraphScope
     fun provideFakeCameraMetadata(fakeCamera: RobolectricCameras.FakeCamera) = fakeCamera.metadata
@@ -187,15 +413,21 @@ class FakeCameraGraphModule {
     @Provides
     @CameraGraphScope
     fun provideFakeGraphConfig(fakeCamera: RobolectricCameras.FakeCamera): CameraGraph.Config {
+        if (customGraphConfig != null) {
+            return customGraphConfig
+        }
         val stream = CameraStream.Config.create(Size(640, 480), StreamFormat.YUV_420_888)
         return CameraGraph.Config(camera = fakeCamera.cameraId, streams = listOf(stream))
     }
 
     @Provides
     @CameraGraphScope
-    fun provideFakeCameraController(): CameraController {
+    fun provideFakeCameraController(
+        cameraContext: CameraContext,
+        cameraGraphConfig: CameraGraph.Config,
+    ): CameraController {
         val graphId = CameraGraphId.nextId()
-        return FakeCameraController(graphId)
+        return CameraControllerSimulator(cameraContext, graphId, cameraGraphConfig, mock())
     }
 }
 

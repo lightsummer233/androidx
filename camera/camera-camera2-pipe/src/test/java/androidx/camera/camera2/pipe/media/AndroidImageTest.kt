@@ -33,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 
 /** Tests for [AndroidImage] */
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [org.robolectric.annotation.Config.TARGET_SDK])
 class AndroidImageTest {
     private val mockImage: Image =
         mock() {
@@ -82,7 +83,7 @@ class AndroidImageTest {
     @Test
     @SdkSuppress(minSdkVersion = 28)
     fun unwrapAsHardwareBuffer_returnsImageHardwareBuffer() {
-        val hardwareBuffer = androidImage.unwrapAs(HardwareBuffer::class)
+        val hardwareBuffer = androidImage.unwrapAs(HardwareBuffer::class.java)
 
         assertThat(hardwareBuffer).isNotNull()
     }

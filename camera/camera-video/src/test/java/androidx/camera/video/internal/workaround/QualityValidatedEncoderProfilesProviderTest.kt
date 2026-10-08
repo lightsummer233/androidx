@@ -39,10 +39,12 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class QualityValidatedEncoderProfilesProviderTest {
 
     private val defaultProvider =
@@ -136,6 +138,7 @@ class QualityValidatedEncoderProfilesProviderTest {
         override fun isProblematicVideoQuality(
             cameraInfo: CameraInfoInternal,
             quality: Quality,
+            profileQuality: Int,
         ): Boolean {
             return unsupportedQualities.contains(quality)
         }

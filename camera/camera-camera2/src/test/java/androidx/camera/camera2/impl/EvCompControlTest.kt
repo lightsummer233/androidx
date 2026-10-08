@@ -23,14 +23,15 @@ import android.util.Range
 import android.util.Rational
 import androidx.camera.camera2.adapter.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.compat.EvCompImpl
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.RequestNumber
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeFrameInfo
 import androidx.camera.camera2.pipe.testing.FakeFrameMetadata
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.testing.FakeCameraProperties
 import androidx.camera.camera2.testing.FakeUseCaseCameraRequestControl
+import androidx.camera.common.CameraFrameNumber
 import androidx.camera.core.CameraControl
 import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
@@ -45,10 +46,12 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class EvCompControlTest {
     private val fakeUseCaseThreads by lazy {
         val executor = Executors.newSingleThreadExecutor()
@@ -58,11 +61,14 @@ class EvCompControlTest {
         UseCaseThreads(cameraScope, executor, dispatcher)
     }
     private val metadata =
-        FakeCameraMetadata(
-            mapOf(
-                CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE to Range.create(-4, 4),
-                CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP to Rational.parseRational("1/2"),
-            )
+        FakeCameraMetadata.fromTemplate(
+            template = HighEndDeviceTemplate,
+            characteristicsOverrides =
+                mapOf(
+                    CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE to Range.create(-4, 4),
+                    CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP to
+                        Rational.parseRational("1/2"),
+                ),
         )
     private val comboRequestListener = ComboRequestListener()
     private lateinit var exposureControl: EvCompControl
@@ -174,7 +180,7 @@ class EvCompControlTest {
 
     private fun ComboRequestListener.simulateAeConverge(
         exposureValue: Int,
-        frameNumber: FrameNumber = FrameNumber(101L),
+        frameNumber: CameraFrameNumber = CameraFrameNumber(101L),
     ) {
         val requestMetadata =
             FakeRequestMetadata(

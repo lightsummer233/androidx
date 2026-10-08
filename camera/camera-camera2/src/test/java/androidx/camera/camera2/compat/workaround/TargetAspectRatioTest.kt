@@ -23,16 +23,19 @@ import android.util.Range
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
 import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import com.google.common.truth.Truth
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadows.StreamConfigurationMapBuilder
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class TargetAspectRatioTest(val config: TestConfig) {
 
     companion object {
@@ -190,18 +193,17 @@ class TargetAspectRatioTest(val config: TestConfig) {
         val map = StreamConfigurationMapBuilder.newBuilder().build()
 
         val cameraMetadata =
-            FakeCameraMetadata(
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
                 cameraId = CameraId(BACK_CAMERA_ID),
-                characteristics =
+                characteristicsOverrides =
                     mapOf(
                         CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to config.hardwareLevel,
                         CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to map,
                     ),
             )
 
-        val outputSizesCorrector = OutputSizesCorrector(cameraMetadata, map)
-
-        val streamConfigurationMapCompat = StreamConfigurationMapCompat(map, outputSizesCorrector)
+        val streamConfigurationMapCompat = StreamConfigurationMapCompat(map, cameraMetadata)
 
         val aspectRatio: Int = TargetAspectRatio().get(cameraMetadata, streamConfigurationMapCompat)
         Truth.assertThat(aspectRatio).isEqualTo(getExpectedAspectRatio())

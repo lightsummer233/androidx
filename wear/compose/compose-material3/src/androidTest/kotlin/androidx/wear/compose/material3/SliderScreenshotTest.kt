@@ -28,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
@@ -247,6 +247,84 @@ class SliderScreenshotTest {
                     Icon(imageVector = Icons.Filled.ThumbUp, contentDescription = "")
                 },
                 steps = 2,
+            )
+        }
+    }
+
+    @Test
+    fun slider_steps_overload_min_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                value = 1,
+                steps = 4,
+                onValueChange = {},
+            )
+        }
+    }
+
+    @Test
+    fun slider_steps_overload_max_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                value = 4,
+                steps = 4,
+                onValueChange = {},
+            )
+        }
+    }
+
+    @Test
+    fun slider_float_show_minimum_segment_min_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                valueRange = 0f..4f,
+                value = 0f,
+                steps = 3,
+                showMinimumSegment = true,
+                onValueChange = {},
+            )
+        }
+    }
+
+    @Test
+    fun slider_float_show_minimum_segment_max_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                valueRange = 0f..4f,
+                value = 4f,
+                steps = 3,
+                showMinimumSegment = true,
+                onValueChange = {},
+            )
+        }
+    }
+
+    @Test
+    fun slider_int_show_minimum_segment_min_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                valueProgression = 1..4,
+                value = 1,
+                showMinimumSegment = true,
+                onValueChange = {},
+            )
+        }
+    }
+
+    @Test
+    fun slider_int_show_minimum_segment_max_value() {
+        verifyScreenshot {
+            Slider(
+                modifier = Modifier.testTag(TEST_TAG),
+                valueProgression = 1..4,
+                value = 4,
+                showMinimumSegment = true,
+                onValueChange = {},
             )
         }
     }

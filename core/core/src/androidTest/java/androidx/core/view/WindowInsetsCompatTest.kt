@@ -104,6 +104,67 @@ class WindowInsetsCompatTest {
         assertEquals(13, insets.bottom)
     }
 
+    @Test
+    public fun builder_boundingRects() {
+        val statusBars = mutableListOf(Rect(0, 50, 0, 0))
+        val navigationBars = mutableListOf(Rect(0, 0, 0, 100))
+        val tappableElement = mutableListOf(Rect(0, 10, 0, 10))
+        val mandatorySystemGestures = mutableListOf(Rect(0, 20, 0, 20))
+        val displayCutout = mutableListOf(Rect(0, 5, 0, 0))
+        val captionBar = mutableListOf(Rect(0, 50, 0, 0))
+        val ime = mutableListOf(Rect(0, 0, 0, 300))
+        val systemOverlays = mutableListOf(Rect(10, 0, 0, 10))
+        val result =
+            WindowInsetsCompat.Builder()
+                .setBoundingRects(Type.statusBars(), statusBars)
+                .setBoundingRects(Type.navigationBars(), navigationBars)
+                .setBoundingRects(Type.tappableElement(), tappableElement)
+                .setBoundingRects(
+                    Type.mandatorySystemGestures() or Type.systemGestures(),
+                    mandatorySystemGestures,
+                )
+                .setBoundingRects(Type.displayCutout(), displayCutout)
+                .setBoundingRects(Type.captionBar(), captionBar)
+                .setBoundingRects(Type.ime(), ime)
+                .setBoundingRects(Type.systemOverlays(), systemOverlays)
+                .build()
+
+        val resultCopy = WindowInsetsCompat.Builder(result).build()
+
+        assertEquals(statusBars, result.getBoundingRects(Type.statusBars()))
+        assertEquals(navigationBars, result.getBoundingRects(Type.navigationBars()))
+        assertEquals(tappableElement, result.getBoundingRects(Type.tappableElement()))
+        assertEquals(
+            mandatorySystemGestures,
+            result.getBoundingRects(Type.mandatorySystemGestures()),
+        )
+        assertEquals(mandatorySystemGestures, result.getBoundingRects(Type.systemGestures()))
+        assertEquals(displayCutout, result.getBoundingRects(Type.displayCutout()))
+        assertEquals(captionBar, result.getBoundingRects(Type.captionBar()))
+        assertEquals(ime, result.getBoundingRects(Type.ime()))
+        assertEquals(systemOverlays, result.getBoundingRects(Type.systemOverlays()))
+
+        assertEquals(
+            mutableListOf(
+                statusBars.single(),
+                navigationBars.single(),
+                captionBar.single(),
+                systemOverlays.single(),
+            ),
+            result.getBoundingRects(
+                Type.statusBars() or
+                    Type.navigationBars() or
+                    Type.captionBar() or
+                    Type.systemOverlays()
+            ),
+        )
+
+        assertEquals(
+            resultCopy.getBoundingRects(Type.captionBar()),
+            result.getBoundingRects(Type.captionBar()),
+        )
+    }
+
     /** On API 34+ we can test more types such as SYSTEM_OVERLAYS. */
     @Test
     @SdkSuppress(minSdkVersion = 34)
@@ -231,6 +292,13 @@ class WindowInsetsCompatTest {
         assertEquals(tappable, result.tappableElementInsets)
     }
 
+    @Test
+    public fun builder_min20_display_shape() {
+        val displayShape = DisplayShapeCompat.create(100, 200, false, 0, 0, 0, 0)
+        val result = WindowInsetsCompat.Builder().setDisplayShape(displayShape).build()
+        assertEquals(displayShape, result.displayShape)
+    }
+
     /** Only API 20-28, only `setSystemWindowInsets` and `systemBars()` works. */
     @Test
     public fun builder_min20_types() {
@@ -341,5 +409,67 @@ class WindowInsetsCompatTest {
 
         assertEquals(100, removeNavBarInsets.getInsets(Type.statusBars()).top)
         assertEquals(0, removeNavBarInsets.getInsets(Type.navigationBars()).bottom)
+    }
+
+    @SdkSuppress(minSdkVersion = 30, maxSdkVersion = 30)
+    @Test
+    public fun getInsets_clampsNegativeValues() {
+        val insets = Insets.of(-10, -20, 30, -375)
+        val insetsCompat = WindowInsetsCompat.Builder().setInsets(Type.ime(), insets).build()
+
+        val result = insetsCompat.getInsets(Type.ime())
+
+        assertEquals(0, result.left)
+        assertEquals(0, result.top)
+        assertEquals(30, result.right)
+        assertEquals(0, result.bottom)
+    }
+
+    @SdkSuppress(minSdkVersion = 30, maxSdkVersion = 30)
+    @Test
+    public fun getInsetsIgnoringVisibility_clampsNegativeValues() {
+        val insets = Insets.of(-10, -20, 30, -375)
+        val insetsCompat =
+            WindowInsetsCompat.Builder()
+                .setInsetsIgnoringVisibility(Type.systemBars(), insets)
+                .build()
+
+        val result = insetsCompat.getInsetsIgnoringVisibility(Type.systemBars())
+
+        assertEquals(0, result.left)
+        assertEquals(0, result.top)
+        assertEquals(30, result.right)
+        assertEquals(0, result.bottom)
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    public fun getInsets_doesNotClampNegativeValues() {
+        val insets = Insets.of(-10, -20, 30, -375)
+        val insetsCompat = WindowInsetsCompat.Builder().setInsets(Type.ime(), insets).build()
+
+        val result = insetsCompat.getInsets(Type.ime())
+
+        assertEquals(-10, result.left)
+        assertEquals(-20, result.top)
+        assertEquals(30, result.right)
+        assertEquals(-375, result.bottom)
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test
+    public fun getInsetsIgnoringVisibility_doesNotClampNegativeValues() {
+        val insets = Insets.of(-10, -20, 30, -375)
+        val insetsCompat =
+            WindowInsetsCompat.Builder()
+                .setInsetsIgnoringVisibility(Type.systemBars(), insets)
+                .build()
+
+        val result = insetsCompat.getInsetsIgnoringVisibility(Type.systemBars())
+
+        assertEquals(-10, result.left)
+        assertEquals(-20, result.top)
+        assertEquals(30, result.right)
+        assertEquals(-375, result.bottom)
     }
 }

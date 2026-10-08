@@ -21,8 +21,10 @@ import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.gestures.DefaultFlingBehavior
+import androidx.compose.foundation.gestures.DifferentialVelocityTracker
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollConfig
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.ScrollableState
@@ -73,20 +75,26 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.indirect.IndirectPointerEventPrimaryDirectionalMotionAxis
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.input.pointer.util.VelocityTrackerAddPointsFix
 import androidx.compose.ui.materialize
+import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.TraversableNode
+import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.InspectableValue
 import androidx.compose.ui.platform.LocalDensity
@@ -94,23 +102,27 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsActions.ScrollBy
-import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsActions.ScrollByOffset
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.dragAndDrop
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.pan
+import androidx.compose.ui.test.panWithVelocity
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performTrackpadInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.sendIndirectPointerInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
@@ -118,6 +130,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeWithVelocity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
@@ -132,16 +145,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlin.collections.first
 import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.sign
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import org.hamcrest.CoreMatchers.allOf
 import org.hamcrest.CoreMatchers.instanceOf
@@ -156,7 +170,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ScrollableTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private val scrollableBoxTag = "scrollableBox"
 
@@ -185,7 +199,7 @@ class ScrollableTest {
     @Test
     fun scrollable_horizontalScroll() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -193,7 +207,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
@@ -203,11 +217,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -230,7 +243,7 @@ class ScrollableTest {
     @Test
     fun scrollable_indirectPointerEvent() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -238,9 +251,16 @@ class ScrollableTest {
                 }
             )
         setScrollableContent(enableInitialFocus = true) {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
         rule.runOnIdle {
             assertThat(total).isNonZero()
             // Swipe forward has a negative sign because indirect pointer events are inverted in
@@ -248,14 +268,21 @@ class ScrollableTest {
             assertThat(total.sign).isEqualTo(-1f)
         }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe backward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.runOnIdle { assertThat(total).isWithin(0.5f).of(0.0f) }
     }
 
     @Test
-    fun scrollable_horizontalScroll_mouseWheel() {
+    fun scrollable_mouseHorizontalDragDoesNotScroll() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -263,17 +290,62 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
+            this.dragAndDrop(
+                start = this.center,
+                end = Offset(this.center.x + 100f, this.center.y),
+                durationMillis = 100,
+            )
+        }
+        assertThat(total).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollable_trackpadHorizontalDragDoesNotScroll() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.dragAndDrop(
+                start = this.center,
+                end = Offset(this.center.x + 100f, this.center.y),
+                durationMillis = 100,
+            )
+        }
+        assertThat(total).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollable_horizontalScroll_mouseWheel() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Vertical)
@@ -289,7 +361,7 @@ class ScrollableTest {
     @Test
     fun scrollable_horizontalScroll_2d_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -297,17 +369,16 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(Offset(-100f, 0f)) // only moved horizontally
         }
 
-        var lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(Offset(0f, -100f)) // only moved vertically
@@ -323,7 +394,7 @@ class ScrollableTest {
     @Test
     fun scrollableHorizontal_diagonalScroll_2d_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -331,7 +402,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
@@ -380,6 +451,26 @@ class ScrollableTest {
     @Test
     fun scrollable_horizontalScroll_mouseWheel_badMotionEvent() {
         var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
+            this.scroll(Float.NaN, ScrollWheel.Horizontal)
+        }
+
+        assertThat(total).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollable_horizontalScroll_trackpad() {
+        var total = 0f
         val controller =
             ScrollableState(
                 consumeScrollDelta = {
@@ -390,11 +481,25 @@ class ScrollableTest {
         setScrollableContent {
             Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
         }
-        rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
-            this.scroll(Float.NaN, ScrollWheel.Horizontal)
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            pan(Offset(300f, 0f)) // only moved horizontally
         }
 
-        assertThat(total).isEqualTo(0)
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.pan(Offset(0f, 100f)) // only moved vertically
+        }
+
+        rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.pan(Offset(-300f, 0f)) // only moved horizontally
+        }
+        rule.runOnIdle { assertThat(total).isLessThan(0.01f) }
     }
 
     /*
@@ -402,7 +507,6 @@ class ScrollableTest {
      * at least one child within the scrollable must be focusable. (This matches the behavior in
      * Views.)
      */
-    @OptIn(ExperimentalTestApi::class)
     @Test
     fun scrollable_horizontalScroll_keyboardPageUpAndDown() {
         var scrollAmount = 0f
@@ -468,7 +572,7 @@ class ScrollableTest {
     @Test
     fun scrollable_horizontalScroll_reverse() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -478,7 +582,7 @@ class ScrollableTest {
         setScrollableContent {
             Modifier.scrollable(
                 reverseDirection = true,
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
             )
         }
@@ -490,11 +594,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -517,7 +620,7 @@ class ScrollableTest {
     @Test
     fun scrollable_indirectPointer_reverse() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -527,11 +630,18 @@ class ScrollableTest {
         setScrollableContent(enableInitialFocus = true) {
             Modifier.scrollable(
                 reverseDirection = true,
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
             )
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         rule.runOnIdle {
             assertThat(total).isNonZero()
@@ -541,14 +651,21 @@ class ScrollableTest {
             assertThat(total.sign).isEqualTo(1f)
         }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe backward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.runOnIdle { assertThat(total).isWithin(0.5f).of(0.0f) }
     }
 
     @Test
     fun scrollable_horizontalScroll_reverse_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -558,7 +675,7 @@ class ScrollableTest {
         setScrollableContent {
             Modifier.scrollable(
                 reverseDirection = true,
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
             )
         }
@@ -566,11 +683,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
@@ -585,7 +701,7 @@ class ScrollableTest {
     @Test
     fun scrollable_verticalScroll() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -593,7 +709,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Vertical)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
@@ -603,11 +719,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -630,7 +745,7 @@ class ScrollableTest {
     @Test
     fun scrollable_verticalScroll_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -638,17 +753,16 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Vertical)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Horizontal)
         }
@@ -661,9 +775,9 @@ class ScrollableTest {
     }
 
     @Test
-    fun scrollable_verticalScroll_2d_mouseWheel() {
+    fun scrollable_mouseVerticalDragDoesNotScroll() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -671,15 +785,60 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Vertical)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
+            this.dragAndDrop(
+                start = this.center,
+                end = Offset(this.center.x, this.center.y + 100f),
+                durationMillis = 100,
+            )
+        }
+        assertThat(total).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollable_trackpadVerticalDragDoesNotScroll() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.dragAndDrop(
+                start = this.center,
+                end = Offset(this.center.x, this.center.y + 100f),
+                durationMillis = 100,
+            )
+        }
+        assertThat(total).isEqualTo(0)
+    }
+
+    @Test
+    fun scrollable_verticalScroll_2d_mouseWheel() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput { this.scroll(Offset(0f, -100f)) }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput { this.scroll(Offset(-100f, 0f)) }
 
         rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
@@ -690,7 +849,7 @@ class ScrollableTest {
     @Test
     fun scrollableVertical_diagonalScroll_2d_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -698,7 +857,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Vertical)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
@@ -756,7 +915,7 @@ class ScrollableTest {
     @Test
     fun scrollable_verticalScroll_mouseWheel_badMotionEvent() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -764,7 +923,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Vertical)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
         }
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(Float.NaN, ScrollWheel.Vertical)
@@ -777,7 +936,7 @@ class ScrollableTest {
     fun scrollable_nestedDiagonalScroll_mouseWheel_triggersOnAngle() {
         var totalVerticalScroll = 0f
         var totalHorizontalScroll = 0f
-        val outerController =
+        val outerScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     totalVerticalScroll += it
@@ -785,7 +944,7 @@ class ScrollableTest {
                 }
             )
 
-        val innerController =
+        val innerScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     totalHorizontalScroll += it
@@ -798,13 +957,13 @@ class ScrollableTest {
                     modifier =
                         Modifier.testTag("outerScrollableBoxTag")
                             .size(100.dp)
-                            .scrollable(outerController, Orientation.Vertical)
+                            .scrollable(outerScrollableState, Orientation.Vertical)
                 ) {
                     Box(
                         modifier =
                             Modifier.testTag("innerScrollableBoxTag")
                                 .size(100.dp)
-                                .scrollable(innerController, Orientation.Horizontal)
+                                .scrollable(innerScrollableState, Orientation.Horizontal)
                     )
                 }
             }
@@ -861,12 +1020,45 @@ class ScrollableTest {
         }
     }
 
+    @Test
+    fun scrollable_verticalScroll_trackpad() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Vertical)
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            this.pan(Offset(0f, 300f)) // only moved vertically
+        }
+
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0)
+            total
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.pan(Offset(100f, 0f)) // only moved horizontally
+        }
+
+        rule.runOnIdle { assertThat(total).isEqualTo(lastTotal) }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            this.pan(Offset(0f, -300f)) // only moved vertically
+        }
+        rule.runOnIdle { assertThat(total).isLessThan(0.01f) }
+    }
+
     /*
      * Note: For keyboard scrolling to work (that is, scrolling based on the page up/down keys),
      * at least one child within the scrollable must be focusable. (This matches the behavior in
      * Views.)
      */
-    @OptIn(ExperimentalTestApi::class)
     @Test
     fun scrollable_verticalScroll_keyboardPageUpAndDown() {
         var scrollAmount = 0f
@@ -931,7 +1123,7 @@ class ScrollableTest {
     @Test
     fun scrollable_verticalScroll_reversed() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -941,7 +1133,7 @@ class ScrollableTest {
         setScrollableContent {
             Modifier.scrollable(
                 reverseDirection = true,
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Vertical,
             )
         }
@@ -953,11 +1145,10 @@ class ScrollableTest {
             )
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -980,7 +1171,7 @@ class ScrollableTest {
     @Test
     fun scrollable_verticalScroll_reversed_mouseWheel() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -990,7 +1181,7 @@ class ScrollableTest {
         setScrollableContent {
             Modifier.scrollable(
                 reverseDirection = true,
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Vertical,
             )
         }
@@ -998,11 +1189,10 @@ class ScrollableTest {
             this.scroll(-100f, ScrollWheel.Vertical)
         }
 
-        val lastTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0)
-                total
-            }
+        val lastTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performMouseInput {
             this.scroll(-100f, ScrollWheel.Horizontal)
@@ -1019,7 +1209,7 @@ class ScrollableTest {
     fun scrollable_disabledWontCallLambda() {
         val enabled = mutableStateOf(true)
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -1028,7 +1218,7 @@ class ScrollableTest {
             )
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
                 enabled = enabled.value,
             )
@@ -1040,12 +1230,11 @@ class ScrollableTest {
                 durationMillis = 100,
             )
         }
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0f)
-                enabled.value = false
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            enabled.value = false
+            total
+        }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             this.swipe(
                 start = this.center,
@@ -1060,7 +1249,7 @@ class ScrollableTest {
     fun scrollable_startWithoutSlop_ifFlinging() {
         rule.mainClock.autoAdvance = false
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -1068,7 +1257,7 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(state = controller, orientation = Orientation.Horizontal)
+            Modifier.scrollable(state = scrollableState, orientation = Orientation.Horizontal)
         }
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             swipeWithVelocity(
@@ -1099,7 +1288,7 @@ class ScrollableTest {
     fun scrollable_blocksDownEvents_ifFlingingCaught() {
         rule.mainClock.autoAdvance = false
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -1112,7 +1301,10 @@ class ScrollableTest {
                     contentAlignment = Alignment.Center,
                     modifier =
                         Modifier.size(300.dp)
-                            .scrollable(orientation = Orientation.Horizontal, state = controller),
+                            .scrollable(
+                                orientation = Orientation.Horizontal,
+                                state = scrollableState,
+                            ),
                 ) {
                     Box(
                         modifier =
@@ -1148,9 +1340,62 @@ class ScrollableTest {
     }
 
     @Test
+    fun scrollable_blocksDownEvents_ifOverscrollSettling() {
+        val mockOverscroll =
+            object : OverscrollEffect {
+                override fun applyToScroll(
+                    delta: Offset,
+                    source: NestedScrollSource,
+                    performScroll: (Offset) -> Offset,
+                ): Offset = performScroll(delta)
+
+                override suspend fun applyToFling(
+                    velocity: Velocity,
+                    performFling: suspend (Velocity) -> Velocity,
+                ) {
+                    performFling(velocity)
+                }
+
+                // Mark this overscroll as always settling. This should block clicks while true
+                override val isInProgress: Boolean
+                    get() = true
+            }
+
+        val scrollableState = ScrollableState(consumeScrollDelta = { it })
+        rule.setContent {
+            Box {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier.size(300.dp)
+                            .scrollable(
+                                orientation = Orientation.Horizontal,
+                                state = scrollableState,
+                                overscrollEffect = mockOverscroll,
+                            ),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier.size(300.dp).testTag(scrollableBoxTag).clickable {
+                                assertWithMessage(
+                                        "Clickable shouldn't click when overscroll settling"
+                                    )
+                                    .fail()
+                            }
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTouchInput { click(this.center) }
+
+        // shouldn't assert in clickable lambda
+    }
+
+    @Test
     fun scrollable_snappingScrolling() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -1158,16 +1403,16 @@ class ScrollableTest {
                 }
             )
         setScrollableContent {
-            Modifier.scrollable(orientation = Orientation.Vertical, state = controller)
+            Modifier.scrollable(orientation = Orientation.Vertical, state = scrollableState)
         }
         rule.waitForIdle()
         assertThat(total).isEqualTo(0f)
 
-        scope.launch { controller.animateScrollBy(1000f) }
+        scope.launch { scrollableState.animateScrollBy(1000f) }
         rule.waitForIdle()
         assertThat(total).isWithin(0.001f).of(1000f)
 
-        scope.launch { controller.animateScrollBy(-200f) }
+        scope.launch { scrollableState.animateScrollBy(-200f) }
         rule.waitForIdle()
         assertThat(total).isWithin(0.001f).of(800f)
     }
@@ -1178,7 +1423,7 @@ class ScrollableTest {
         val emit = mutableStateOf(true)
         val expectEmission = mutableStateOf(true)
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     assertWithMessage("Animating after dispose!")
@@ -1190,7 +1435,7 @@ class ScrollableTest {
             )
         setScrollableContent {
             if (emit.value) {
-                Modifier.scrollable(orientation = Orientation.Horizontal, state = controller)
+                Modifier.scrollable(orientation = Orientation.Horizontal, state = scrollableState)
             } else {
                 Modifier
             }
@@ -1271,14 +1516,13 @@ class ScrollableTest {
                 endVelocity = 0f,
             )
         }
-        val lastEqualDrag =
-            rule.runOnIdle {
-                assertThat(innerDrag).isGreaterThan(0f)
-                assertThat(outerDrag).isGreaterThan(0f)
-                // we consumed half delta in child, so exactly half should go to the parent
-                assertThat(outerDrag).isEqualTo(innerDrag)
-                innerDrag
-            }
+        val lastEqualDrag = rule.runOnIdle {
+            assertThat(innerDrag).isGreaterThan(0f)
+            assertThat(outerDrag).isGreaterThan(0f)
+            // we consumed half delta in child, so exactly half should go to the parent
+            assertThat(outerDrag).isEqualTo(innerDrag)
+            innerDrag
+        }
         rule.runOnIdle {
             // values should be the same since no fling
             assertThat(innerDrag).isEqualTo(lastEqualDrag)
@@ -1333,20 +1577,29 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        // make the swipe really slow so it won't generate velocities
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 64L)
-        val lastEqualDrag =
-            rule.runOnIdle {
-                assertThat(innerDrag).isNonZero()
-                assertThat(outerDrag).isNonZero()
-                // Swipe forward has a negative sign because indirect pointer events are inverted in
-                // Scrollable.
-                assertThat(innerDrag.sign).isEqualTo(-1f)
-                assertThat(outerDrag.sign).isEqualTo(-1f)
-                // we consumed half delta in child, so exactly half should go to the parent
-                assertThat(outerDrag).isEqualTo(innerDrag)
-                innerDrag
-            }
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 64L * defaultStepCount,
+            )
+        }
+
+        val lastEqualDrag = rule.runOnIdle {
+            assertThat(innerDrag).isNonZero()
+            assertThat(outerDrag).isNonZero()
+            // Swipe forward has a negative sign because indirect pointer events are inverted in
+            // Scrollable.
+            assertThat(innerDrag.sign).isEqualTo(-1f)
+            assertThat(outerDrag.sign).isEqualTo(-1f)
+            // we consumed half delta in child, so exactly half should go to the parent
+            assertThat(outerDrag).isEqualTo(innerDrag)
+            innerDrag
+        }
         rule.runOnIdle {
             // values should be the same since no fling
             assertThat(innerDrag).isEqualTo(lastEqualDrag)
@@ -1413,7 +1666,6 @@ class ScrollableTest {
      * at least one child within the scrollable must be focusable. (This matches the behavior in
      * Views.)
      */
-    @OptIn(ExperimentalTestApi::class)
     @Test
     fun scrollable_nestedScroll_childPartialConsumptionForKeyboardPageUpAndDown() {
         var innerDrag = 0f
@@ -1638,7 +1890,17 @@ class ScrollableTest {
         }
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 64L)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 64L * defaultStepCount,
+            )
+        }
 
         rule.runOnIdle {
             assertThat(innerDrag).isNonZero()
@@ -1791,7 +2053,13 @@ class ScrollableTest {
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
         // swipe again with velocity
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         assertThat(innerDrag).isNonZero()
         assertThat(outerDrag).isNonZero()
@@ -1812,7 +2080,7 @@ class ScrollableTest {
         var value = 0f
         var lastReceivedPreScrollAvailable = 0f
         val preConsumeFraction = 0.7f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     val expected = lastReceivedPreScrollAvailable * (1 - preConsumeFraction)
@@ -1845,7 +2113,7 @@ class ScrollableTest {
                             Modifier.size(300.dp)
                                 .testTag(scrollableBoxTag)
                                 .scrollable(
-                                    state = controller,
+                                    state = scrollableState,
                                     orientation = Orientation.Horizontal,
                                 )
                     )
@@ -1874,7 +2142,7 @@ class ScrollableTest {
         var value = 0f
         var lastReceivedPreScrollAvailable = 0f
         val preConsumeFraction = 0.7f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     val expected = lastReceivedPreScrollAvailable * (1 - preConsumeFraction)
@@ -1907,7 +2175,7 @@ class ScrollableTest {
                             Modifier.size(300.dp)
                                 .testTag(scrollableBoxTag)
                                 .scrollable(
-                                    state = controller,
+                                    state = scrollableState,
                                     orientation = Orientation.Horizontal,
                                 )
                     ) {
@@ -1922,7 +2190,17 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeEvent(rule, delayTimeMills = 300)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(
+                start = startOffsetForXAxisMovement,
+                end = endOffsetForXAxisMovement,
+                durationMillis = 300L * defaultStepCount,
+            )
+        }
 
         val preFlingValue = rule.runOnIdle { value }
         rule.runOnIdle {
@@ -1937,7 +2215,7 @@ class ScrollableTest {
         var value = 0f
         var expectedLeft = 0f
         val velocityFlung = 5000f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     val toConsume = it * 0.345f
@@ -1953,7 +2231,7 @@ class ScrollableTest {
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    // we should get in post scroll as much as left in controller callback
+                    // we should get in post scroll as much as left in scrollableState callback
                     assertThat(available.x).isEqualTo(expectedLeft)
                     return if (source == NestedScrollSource.SideEffect) Offset.Zero else available
                 }
@@ -1964,7 +2242,7 @@ class ScrollableTest {
                 ): Velocity {
                     val expected = velocityFlung - consumed.x
                     assertThat(consumed.x).isLessThan(velocityFlung)
-                    assertThat(abs(available.x - expected)).isLessThan(0.1f)
+                    assertThat(abs(available.x - expected)).isLessThan(0.05f * expected)
                     return available
                 }
             }
@@ -1980,7 +2258,7 @@ class ScrollableTest {
                             Modifier.size(300.dp)
                                 .testTag(scrollableBoxTag)
                                 .scrollable(
-                                    state = controller,
+                                    state = scrollableState,
                                     orientation = Orientation.Horizontal,
                                 )
                     )
@@ -2006,7 +2284,7 @@ class ScrollableTest {
         var value = 0f
         var expectedLeft = 0f
         val velocityFlung = 5000f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     val toConsume = it * 0.345f
@@ -2022,7 +2300,7 @@ class ScrollableTest {
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    // we should get in post scroll as much as left in controller callback
+                    // we should get in post scroll as much as left in scrollableState callback
                     assertThat(available.x).isEqualTo(-expectedLeft)
                     return if (source == NestedScrollSource.SideEffect) Offset.Zero else available
                 }
@@ -2033,7 +2311,7 @@ class ScrollableTest {
                 ): Velocity {
                     val expected = velocityFlung - consumed.x
                     assertThat(consumed.x).isLessThan(velocityFlung)
-                    assertThat(abs(available.x - expected)).isLessThan(0.1f)
+                    assertThat(abs(available.x - expected)).isLessThan(0.05f * expected)
                     return available
                 }
             }
@@ -2049,7 +2327,7 @@ class ScrollableTest {
                             Modifier.size(300.dp)
                                 .testTag(scrollableBoxTag)
                                 .scrollable(
-                                    state = controller,
+                                    state = scrollableState,
                                     reverseDirection = true,
                                     orientation = Orientation.Horizontal,
                                 )
@@ -2075,7 +2353,7 @@ class ScrollableTest {
     fun scrollable_nestedScrollBelow_listensDispatches() {
         var value = 0f
         var expectedConsumed = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     expectedConsumed = it * 0.3f
@@ -2091,7 +2369,10 @@ class ScrollableTest {
                 Box(
                     modifier =
                         Modifier.size(300.dp)
-                            .scrollable(state = controller, orientation = Orientation.Horizontal)
+                            .scrollable(
+                                state = scrollableState,
+                                orientation = Orientation.Horizontal,
+                            )
                 ) {
                     Box(
                         Modifier.size(200.dp)
@@ -2102,22 +2383,21 @@ class ScrollableTest {
             }
         }
 
-        val lastValueBeforeFling =
-            rule.runOnIdle {
-                val preScrollConsumed =
-                    dispatcher.dispatchPreScroll(Offset(20f, 20f), NestedScrollSource.UserInput)
-                // scrollable is not interested in pre scroll
-                assertThat(preScrollConsumed).isEqualTo(Offset.Zero)
+        val lastValueBeforeFling = rule.runOnIdle {
+            val preScrollConsumed =
+                dispatcher.dispatchPreScroll(Offset(20f, 20f), NestedScrollSource.UserInput)
+            // scrollable is not interested in pre scroll
+            assertThat(preScrollConsumed).isEqualTo(Offset.Zero)
 
-                val consumed =
-                    dispatcher.dispatchPostScroll(
-                        Offset(20f, 20f),
-                        Offset(50f, 50f),
-                        NestedScrollSource.UserInput,
-                    )
-                assertThat(consumed.x - expectedConsumed).isWithin(0.001f).of(0.0f)
-                value
-            }
+            val consumed =
+                dispatcher.dispatchPostScroll(
+                    Offset(20f, 20f),
+                    Offset(50f, 50f),
+                    NestedScrollSource.UserInput,
+                )
+            assertThat(consumed.x - expectedConsumed).isWithin(0.001f).of(0.0f)
+            value
+        }
 
         scope.launch {
             val preFlingConsumed = dispatcher.dispatchPreFling(Velocity(50f, 50f))
@@ -2140,14 +2420,14 @@ class ScrollableTest {
     fun scrollable_nestedScroll_allowParentWhenDisabled() {
         var childValue = 0f
         var parentValue = 0f
-        val childController =
+        val childScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     childValue += it
                     it
                 }
             )
-        val parentController =
+        val parentScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     parentValue += it
@@ -2161,7 +2441,7 @@ class ScrollableTest {
                     modifier =
                         Modifier.size(300.dp)
                             .scrollable(
-                                state = parentController,
+                                state = parentScrollableState,
                                 orientation = Orientation.Horizontal,
                             )
                 ) {
@@ -2171,7 +2451,7 @@ class ScrollableTest {
                             .scrollable(
                                 enabled = false,
                                 orientation = Orientation.Horizontal,
-                                state = childController,
+                                state = childScrollableState,
                             )
                     )
                 }
@@ -2198,21 +2478,21 @@ class ScrollableTest {
         var childValue = 0f
         var parentValue = 0f
         var selfValue = 0f
-        val childController =
+        val childScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     childValue += it / 2
                     it / 2
                 }
             )
-        val middleController =
+        val middleScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     selfValue += it / 2
                     it / 2
                 }
             )
-        val parentController =
+        val parentScrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     parentValue += it / 2
@@ -2226,7 +2506,7 @@ class ScrollableTest {
                     modifier =
                         Modifier.size(300.dp)
                             .scrollable(
-                                state = parentController,
+                                state = parentScrollableState,
                                 orientation = Orientation.Horizontal,
                             )
                 ) {
@@ -2235,7 +2515,7 @@ class ScrollableTest {
                             .scrollable(
                                 enabled = false,
                                 orientation = Orientation.Horizontal,
-                                state = middleController,
+                                state = middleScrollableState,
                             )
                     ) {
                         Box(
@@ -2243,7 +2523,7 @@ class ScrollableTest {
                                 .testTag(scrollableBoxTag)
                                 .scrollable(
                                     orientation = Orientation.Horizontal,
-                                    state = childController,
+                                    state = childScrollableState,
                                 )
                         )
                     }
@@ -2274,7 +2554,7 @@ class ScrollableTest {
     fun scrollable_nestedFlingCancellation_shouldPreventDeltasFromPropagating() {
         var childDeltas = 0f
         var touchSlop = 0f
-        val childController = ScrollableState {
+        val childScrollableState = ScrollableState {
             childDeltas += it
             it
         }
@@ -2299,7 +2579,7 @@ class ScrollableTest {
                     modifier =
                         Modifier.size(600.dp)
                             .testTag("childScrollable")
-                            .scrollable(childController, Orientation.Horizontal)
+                            .scrollable(childScrollableState, Orientation.Horizontal)
                 )
             }
         }
@@ -2308,6 +2588,7 @@ class ScrollableTest {
         rule.onNodeWithTag("childScrollable").performTouchInput {
             down(centerLeft)
             moveBy(Offset(100f, 0f))
+            advanceEventTime(3000L) // Prevent fling gesture.
             up()
         }
 
@@ -2324,7 +2605,6 @@ class ScrollableTest {
         assertThat(childDeltas).isEqualTo(dragged - touchSlop)
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun scrollable_nestedFling_shouldCancelWhenHitTheBounds_ifRemoved() {
         var shouldEmit by mutableStateOf(true)
@@ -2367,7 +2647,6 @@ class ScrollableTest {
         rule.runOnIdle { assertThat(latestScroll).isEqualTo(Offset.Zero) }
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     @Test
     fun scrollable_nestedFling_shouldContinueSendingDeltasWhenHitBounds() {
         var flingDeltas = Offset.Zero
@@ -2548,7 +2827,7 @@ class ScrollableTest {
                     available: Velocity,
                 ): Velocity {
                     assertThat(consumed.x).isEqualTo(0f)
-                    assertThat(available.x).isWithin(0.1f).of(velocityFlung)
+                    assertThat(available.x).isWithin(0.05f * velocityFlung).of(velocityFlung)
                     return available
                 }
             }
@@ -2593,7 +2872,7 @@ class ScrollableTest {
     fun scrollable_interactionSource() {
         val interactionSource = MutableInteractionSource()
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2605,7 +2884,7 @@ class ScrollableTest {
             Modifier.scrollable(
                 interactionSource = interactionSource,
                 orientation = Orientation.Horizontal,
-                state = controller,
+                state = scrollableState,
             )
         }
 
@@ -2640,7 +2919,7 @@ class ScrollableTest {
         val interactionSource = MutableInteractionSource()
         var emitScrollableBox by mutableStateOf(true)
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2658,7 +2937,7 @@ class ScrollableTest {
                                 .scrollable(
                                     interactionSource = interactionSource,
                                     orientation = Orientation.Horizontal,
-                                    state = controller,
+                                    state = scrollableState,
                                 )
                     )
                 }
@@ -2695,7 +2974,7 @@ class ScrollableTest {
     @Test
     fun scrollable_flingBehaviourCalled_whenVelocity0() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2714,7 +2993,7 @@ class ScrollableTest {
             }
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
             )
@@ -2722,6 +3001,7 @@ class ScrollableTest {
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
             down(this.center)
             moveBy(Offset(115f, 0f))
+            advanceEventTime(3000L) // Prevent fling gesture.
             up()
         }
         assertThat(flingCalled).isEqualTo(1)
@@ -2732,7 +3012,7 @@ class ScrollableTest {
     @Test
     fun scrollable_flingBehaviourCalled() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2751,7 +3031,7 @@ class ScrollableTest {
             }
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
             )
@@ -2764,9 +3044,44 @@ class ScrollableTest {
     }
 
     @Test
+    fun scrollable_flingBehaviourCalled_withTrackpad() {
+        var total = 0f
+        val scrollableState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    total += it
+                    it
+                }
+            )
+        var flingCalled = 0
+        var flingVelocity: Float = Float.MAX_VALUE
+        val flingBehaviour =
+            object : FlingBehavior {
+                override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                    flingCalled++
+                    flingVelocity = initialVelocity
+                    return 0f
+                }
+            }
+        setScrollableContent {
+            Modifier.scrollable(
+                state = scrollableState,
+                flingBehavior = flingBehaviour,
+                orientation = Orientation.Horizontal,
+            )
+        }
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            panWithVelocity(offset = Offset(115f, 0f), endVelocity = 500f)
+        }
+        assertThat(flingCalled).isEqualTo(1)
+        assertThat(flingVelocity).isWithin(10f).of(500f)
+    }
+
+    @Test
     fun scrollable_flingBehaviourCalled_indirectPointer() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2785,12 +3100,18 @@ class ScrollableTest {
             }
         setScrollableContent(enableInitialFocus = true) {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
             )
         }
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeForward(rule)
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
         rule.waitForIdle()
         assertThat(flingCalled).isEqualTo(1)
         assertThat(flingVelocity).isNonZero()
@@ -2801,7 +3122,14 @@ class ScrollableTest {
         flingCalled = 0
         flingVelocity = 0.0f
 
-        rule.onNodeWithTag(scrollableBoxTag).sendIndirectSwipeBackward(rule)
+        // Swipe back
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = endOffsetForXAxisMovement, end = startOffsetForXAxisMovement)
+        }
         rule.waitForIdle()
         assertThat(flingCalled).isEqualTo(1)
         assertThat(flingVelocity).isNonZero()
@@ -2813,7 +3141,7 @@ class ScrollableTest {
     @Test
     fun scrollable_flingBehaviourCalled_reversed() {
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2832,7 +3160,7 @@ class ScrollableTest {
             }
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 reverseDirection = true,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
@@ -2849,7 +3177,7 @@ class ScrollableTest {
     fun scrollable_flingBehaviourCalled_correctScope() {
         var total = 0f
         var returned = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2865,7 +3193,7 @@ class ScrollableTest {
             }
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
             )
@@ -2875,11 +3203,10 @@ class ScrollableTest {
             moveBy(Offset(x = 100f, y = 0f))
         }
 
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isGreaterThan(0f)
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isGreaterThan(0f)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput { up() }
 
@@ -2893,7 +3220,7 @@ class ScrollableTest {
     fun scrollable_flingBehaviourCalled_reversed_correctScope() {
         var total = 0f
         var returned = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -2909,7 +3236,7 @@ class ScrollableTest {
             }
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 reverseDirection = true,
                 flingBehavior = flingBehaviour,
                 orientation = Orientation.Horizontal,
@@ -2920,11 +3247,10 @@ class ScrollableTest {
             moveBy(Offset(x = 100f, y = 0f))
         }
 
-        val prevTotal =
-            rule.runOnIdle {
-                assertThat(total).isLessThan(0f)
-                total
-            }
+        val prevTotal = rule.runOnIdle {
+            assertThat(total).isLessThan(0f)
+            total
+        }
 
         rule.onNodeWithTag(scrollableBoxTag).performTouchInput { up() }
 
@@ -2935,114 +3261,11 @@ class ScrollableTest {
     }
 
     @Test
-    fun scrollable_setsModifierLocalScrollableContainer() {
-        val controller = ScrollableState { it }
-
-        var isOuterInScrollableContainer: Boolean? = null
-        var isInnerInScrollableContainer: Boolean? = null
-        rule.setContent {
-            Box {
-                Box(
-                    modifier =
-                        Modifier.testTag(scrollableBoxTag)
-                            .size(100.dp)
-                            .then(
-                                ScrollableContainerReaderNodeElement {
-                                    isOuterInScrollableContainer = it
-                                }
-                            )
-                            .scrollable(state = controller, orientation = Orientation.Horizontal)
-                            .then(
-                                ScrollableContainerReaderNodeElement {
-                                    isInnerInScrollableContainer = it
-                                }
-                            )
-                )
-            }
-        }
-
-        rule.runOnIdle {
-            assertThat(isOuterInScrollableContainer).isFalse()
-            assertThat(isInnerInScrollableContainer).isTrue()
-        }
-    }
-
-    @Test
-    fun scrollable_setsModifierLocalScrollableContainer_scrollDisabled() {
-        val controller = ScrollableState { it }
-
-        var isOuterInScrollableContainer: Boolean? = null
-        var isInnerInScrollableContainer: Boolean? = null
-        rule.setContent {
-            Box {
-                Box(
-                    modifier =
-                        Modifier.testTag(scrollableBoxTag)
-                            .size(100.dp)
-                            .then(
-                                ScrollableContainerReaderNodeElement {
-                                    isOuterInScrollableContainer = it
-                                }
-                            )
-                            .scrollable(
-                                state = controller,
-                                orientation = Orientation.Horizontal,
-                                enabled = false,
-                            )
-                            .then(
-                                ScrollableContainerReaderNodeElement {
-                                    isInnerInScrollableContainer = it
-                                }
-                            )
-                )
-            }
-        }
-
-        rule.runOnIdle {
-            assertThat(isOuterInScrollableContainer).isFalse()
-            assertThat(isInnerInScrollableContainer).isFalse()
-        }
-    }
-
-    @Test
-    fun scrollable_setsModifierLocalScrollableContainer_scrollUpdates() {
-        val controller = ScrollableState { it }
-
-        var isInnerInScrollableContainer: Boolean? = null
-        val enabled = mutableStateOf(true)
-        rule.setContent {
-            Box {
-                Box(
-                    modifier =
-                        Modifier.testTag(scrollableBoxTag)
-                            .size(100.dp)
-                            .scrollable(
-                                state = controller,
-                                orientation = Orientation.Horizontal,
-                                enabled = enabled.value,
-                            )
-                            .then(
-                                ScrollableContainerReaderNodeElement {
-                                    isInnerInScrollableContainer = it
-                                }
-                            )
-                )
-            }
-        }
-
-        rule.runOnIdle { assertThat(isInnerInScrollableContainer).isTrue() }
-
-        rule.runOnIdle { enabled.value = false }
-
-        rule.runOnIdle { assertThat(isInnerInScrollableContainer).isFalse() }
-    }
-
-    @Test
     fun scrollable_scrollByWorksWithRepeatableAnimations() {
         rule.mainClock.autoAdvance = false
 
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -3053,13 +3276,13 @@ class ScrollableTest {
             Box(
                 modifier =
                     Modifier.size(100.dp)
-                        .scrollable(state = controller, orientation = Orientation.Horizontal)
+                        .scrollable(state = scrollableState, orientation = Orientation.Horizontal)
             )
         }
 
         rule.runOnIdle {
             scope.launch {
-                controller.animateScrollBy(
+                scrollableState.animateScrollBy(
                     100f,
                     keyframes {
                         durationMillis = 2500
@@ -3120,7 +3343,7 @@ class ScrollableTest {
         rule.mainClock.autoAdvance = false
 
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -3131,23 +3354,23 @@ class ScrollableTest {
             Box(
                 modifier =
                     Modifier.size(100.dp)
-                        .scrollable(state = controller, orientation = Orientation.Horizontal)
+                        .scrollable(state = scrollableState, orientation = Orientation.Horizontal)
             )
         }
 
         lateinit var animateJob: Job
 
         rule.runOnIdle {
-            animateJob = scope.launch { controller.animateScrollBy(100f, tween(1000)) }
+            animateJob = scope.launch { scrollableState.animateScrollBy(100f, tween(1000)) }
         }
 
         rule.mainClock.advanceTimeBy(500)
-        rule.runOnIdle { assertThat(controller.isScrollInProgress).isTrue() }
+        rule.runOnIdle { assertThat(scrollableState.isScrollInProgress).isTrue() }
 
         // Stop halfway through the animation
         animateJob.cancel()
 
-        rule.runOnIdle { assertThat(controller.isScrollInProgress).isFalse() }
+        rule.runOnIdle { assertThat(scrollableState.isScrollInProgress).isFalse() }
     }
 
     @Test
@@ -3155,7 +3378,7 @@ class ScrollableTest {
         rule.mainClock.autoAdvance = false
 
         var total = 0f
-        val controller =
+        val scrollableState =
             ScrollableState(
                 consumeScrollDelta = {
                     total += it
@@ -3166,21 +3389,21 @@ class ScrollableTest {
             Box(
                 modifier =
                     Modifier.size(100.dp)
-                        .scrollable(state = controller, orientation = Orientation.Horizontal)
+                        .scrollable(state = scrollableState, orientation = Orientation.Horizontal)
             )
         }
 
-        rule.runOnIdle { scope.launch { controller.animateScrollBy(100f, tween(1000)) } }
+        rule.runOnIdle { scope.launch { scrollableState.animateScrollBy(100f, tween(1000)) } }
 
         rule.mainClock.advanceTimeBy(500)
         rule.runOnIdle {
             assertThat(total).isGreaterThan(0f)
             assertThat(total).isLessThan(100f)
-            assertThat(controller.isScrollInProgress).isTrue()
-            scope.launch { controller.animateScrollBy(-100f, tween(1000)) }
+            assertThat(scrollableState.isScrollInProgress).isTrue()
+            scope.launch { scrollableState.animateScrollBy(-100f, tween(1000)) }
         }
 
-        rule.runOnIdle { assertThat(controller.isScrollInProgress).isTrue() }
+        rule.runOnIdle { assertThat(scrollableState.isScrollInProgress).isTrue() }
 
         rule.mainClock.advanceTimeBy(1000)
         rule.mainClock.advanceTimeByFrame()
@@ -3188,7 +3411,7 @@ class ScrollableTest {
         rule.runOnIdle {
             assertThat(total).isGreaterThan(-75f)
             assertThat(total).isLessThan(0f)
-            assertThat(controller.isScrollInProgress).isFalse()
+            assertThat(scrollableState.isScrollInProgress).isFalse()
         }
     }
 
@@ -3198,17 +3421,17 @@ class ScrollableTest {
         var middleDelta = 0f
         var outerDelta = 0f
 
-        val outerStateController = ScrollableState {
+        val outerScrollableState = ScrollableState {
             outerDelta += it
             it
         }
 
-        val middleController = ScrollableState {
+        val middleScrollableState = ScrollableState {
             middleDelta += it
             it / 2
         }
 
-        val innerController = ScrollableState {
+        val innerScrollableState = ScrollableState {
             innerDelta += it
             it / 2
         }
@@ -3218,19 +3441,22 @@ class ScrollableTest {
                 modifier =
                     Modifier.testTag("outerScrollable")
                         .size(300.dp)
-                        .scrollable(outerStateController, orientation = Orientation.Horizontal)
+                        .scrollable(outerScrollableState, orientation = Orientation.Horizontal)
             ) {
                 Box(
                     modifier =
                         Modifier.testTag("middleScrollable")
                             .size(300.dp)
-                            .scrollable(middleController, orientation = Orientation.Vertical)
+                            .scrollable(middleScrollableState, orientation = Orientation.Vertical)
                 ) {
                     Box(
                         modifier =
                             Modifier.testTag("innerScrollable")
                                 .size(300.dp)
-                                .scrollable(innerController, orientation = Orientation.Horizontal)
+                                .scrollable(
+                                    innerScrollableState,
+                                    orientation = Orientation.Horizontal,
+                                )
                     )
                 }
             }
@@ -3293,12 +3519,12 @@ class ScrollableTest {
         var consumedPostScroll = Offset.Zero
         var postScrollAvailable = Offset.Zero
 
-        val outerStateController = ScrollableState {
+        val outerScrollableState = ScrollableState {
             consumedOuter += it
             it
         }
 
-        val innerController = ScrollableState {
+        val innerScrollableState = ScrollableState {
             consumedInner += it / 2
             it / 2
         }
@@ -3328,13 +3554,16 @@ class ScrollableTest {
                     modifier =
                         Modifier.testTag("outerScrollable")
                             .size(300.dp)
-                            .scrollable(outerStateController, orientation = Orientation.Horizontal)
+                            .scrollable(outerScrollableState, orientation = Orientation.Horizontal)
                 ) {
                     Box(
                         modifier =
                             Modifier.testTag("innerScrollable")
                                 .size(300.dp)
-                                .scrollable(innerController, orientation = Orientation.Horizontal)
+                                .scrollable(
+                                    innerScrollableState,
+                                    orientation = Orientation.Horizontal,
+                                )
                     )
                 }
             }
@@ -3345,6 +3574,7 @@ class ScrollableTest {
         rule.onRoot().performTouchInput {
             down(center)
             moveBy(Offset(scrollDelta, 0f))
+            advanceEventTime(3000L) // Prevent fling gesture.
             up()
         }
 
@@ -3368,12 +3598,12 @@ class ScrollableTest {
         var consumedPostScroll = Offset.Zero
         var postScrollAvailable = Offset.Zero
 
-        val outerStateController = ScrollableState {
+        val outerScrollableState = ScrollableState {
             consumedOuter += it
             it
         }
 
-        val innerController = ScrollableState {
+        val innerScrollableState = ScrollableState {
             consumedInner += it / 2
             it / 2
         }
@@ -3402,13 +3632,16 @@ class ScrollableTest {
                     modifier =
                         Modifier.testTag("outerScrollable")
                             .size(300.dp)
-                            .scrollable(outerStateController, orientation = Orientation.Horizontal)
+                            .scrollable(outerScrollableState, orientation = Orientation.Horizontal)
                 ) {
                     Box(
                         modifier =
                             Modifier.testTag("innerScrollable")
                                 .size(300.dp)
-                                .scrollable(innerController, orientation = Orientation.Horizontal)
+                                .scrollable(
+                                    innerScrollableState,
+                                    orientation = Orientation.Horizontal,
+                                )
                     ) {
                         Box(
                             modifier =
@@ -3421,7 +3654,14 @@ class ScrollableTest {
 
         rule.runOnIdle { assertThat(focusRequester.requestFocus()).isTrue() }
 
-        rule.onRoot().sendIndirectSwipeForward(rule)
+        // Swipe forward
+        rule.sendIndirectPointerInput(
+            indirectPointerEventPrimaryDirectionalMotionAxis =
+                IndirectPointerEventPrimaryDirectionalMotionAxis.X,
+            inputDeviceSize = horizontalExternalInputDeviceSize,
+        ) {
+            swipe(start = startOffsetForXAxisMovement, end = endOffsetForXAxisMovement)
+        }
 
         rule.runOnIdle {
             assertThat(consumedOuter).isEqualTo(consumedInner)
@@ -3431,10 +3671,11 @@ class ScrollableTest {
 
     @Test
     fun testInspectorValue() {
-        val controller = ScrollableState(consumeScrollDelta = { it })
+        val scrollableState = ScrollableState(consumeScrollDelta = { it })
         rule.setContentAndGetScope {
             val modifier =
-                Modifier.scrollable(controller, Orientation.Vertical).first() as InspectableValue
+                Modifier.scrollable(scrollableState, Orientation.Vertical).first()
+                    as InspectableValue
             assertThat(modifier.nameFallback).isEqualTo("scrollable")
             assertThat(modifier.valueOverride).isNull()
             assertThat(modifier.inspectableElements.map { it.name }.asIterable())
@@ -3515,12 +3756,12 @@ class ScrollableTest {
                     return Velocity.Zero
                 }
             }
-        val controller = ScrollableState { _ -> 0f }
+        val scrollableState = ScrollableState { _ -> 0f }
 
         setScrollableContent {
             Modifier.pointerInput(Unit) { savePointerInputEvents(tracker, this) }
                 .nestedScroll(capturingScrollConnection)
-                .scrollable(controller, Orientation.Vertical)
+                .scrollable(scrollableState, Orientation.Vertical)
         }
 
         // act
@@ -3556,12 +3797,12 @@ class ScrollableTest {
                     return Velocity.Zero
                 }
             }
-        val controller = ScrollableState { _ -> 0f }
+        val scrollableState = ScrollableState { _ -> 0f }
 
         setScrollableContent {
             Modifier.pointerInput(Unit) { savePointerInputEvents(tracker, this) }
                 .nestedScroll(capturingScrollConnection)
-                .scrollable(controller, Orientation.Horizontal)
+                .scrollable(scrollableState, Orientation.Horizontal)
         }
 
         // act
@@ -3639,19 +3880,21 @@ class ScrollableTest {
     @Test
     fun disableSystemAnimations_defaultFlingBehaviorShouldContinueToWork() {
 
-        val controller = ScrollableState { 0f }
+        val scrollableState = ScrollableState { 0f }
         var defaultFlingBehavior: DefaultFlingBehavior? = null
         setScrollableContent {
             defaultFlingBehavior = ScrollableDefaults.flingBehavior() as? DefaultFlingBehavior
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
                 flingBehavior = defaultFlingBehavior,
             )
         }
 
         scope.launch {
-            controller.scroll { defaultFlingBehavior?.let { with(it) { performFling(1000f) } } }
+            scrollableState.scroll {
+                defaultFlingBehavior?.let { with(it) { performFling(1000f) } }
+            }
         }
 
         rule.runOnIdle {
@@ -3660,7 +3903,7 @@ class ScrollableTest {
 
         // Simulate turning of animation
         scope.launch {
-            controller.scroll {
+            scrollableState.scroll {
                 withContext(TestScrollMotionDurationScale(0f)) {
                     defaultFlingBehavior?.let { with(it) { performFling(1000f) } }
                 }
@@ -3675,7 +3918,7 @@ class ScrollableTest {
     @Test
     fun defaultFlingBehavior_useScrollMotionDurationScale() {
 
-        val controller = ScrollableState { 0f }
+        val scrollableState = ScrollableState { 0f }
         var defaultFlingBehavior: DefaultFlingBehavior? = null
         var switchMotionDurationScale by mutableStateOf(true)
 
@@ -3689,7 +3932,7 @@ class ScrollableTest {
                         Modifier.testTag(scrollableBoxTag)
                             .size(100.dp)
                             .scrollable(
-                                state = controller,
+                                state = scrollableState,
                                 orientation = Orientation.Horizontal,
                                 flingBehavior = defaultFlingBehavior,
                             )
@@ -3702,7 +3945,7 @@ class ScrollableTest {
                         Modifier.testTag(scrollableBoxTag)
                             .size(100.dp)
                             .scrollable(
-                                state = controller,
+                                state = scrollableState,
                                 orientation = Orientation.Horizontal,
                                 flingBehavior = defaultFlingBehavior,
                             )
@@ -3711,7 +3954,9 @@ class ScrollableTest {
         }
 
         scope.launch {
-            controller.scroll { defaultFlingBehavior?.let { with(it) { performFling(1000f) } } }
+            scrollableState.scroll {
+                defaultFlingBehavior?.let { with(it) { performFling(1000f) } }
+            }
         }
 
         rule.runOnIdle {
@@ -3722,7 +3967,9 @@ class ScrollableTest {
         rule.waitForIdle()
 
         scope.launch {
-            controller.scroll { defaultFlingBehavior?.let { with(it) { performFling(1000f) } } }
+            scrollableState.scroll {
+                defaultFlingBehavior?.let { with(it) { performFling(1000f) } }
+            }
         }
 
         rule.runOnIdle { assertThat(defaultFlingBehavior?.lastAnimationCycleCount).isEqualTo(1) }
@@ -3745,8 +3992,7 @@ class ScrollableTest {
                 moveBy(Offset(0f, delta), delayMillis = 8L)
                 previousScrollValue += delta.toInt()
             }
-            // stop for a moment
-            advanceEventTime(3000L)
+            advanceEventTime(3000L) // Prevent fling gesture.
             up()
         }
 
@@ -3757,7 +4003,7 @@ class ScrollableTest {
 
     @Test
     fun defaultScrollableState_scrollByWithNan_shouldFilterOutNan() {
-        val controller = ScrollableState {
+        val scrollableState = ScrollableState {
             assertThat(it).isNotNaN()
             0f
         }
@@ -3771,7 +4017,7 @@ class ScrollableTest {
 
         setScrollableContent {
             Modifier.scrollable(
-                state = controller,
+                state = scrollableState,
                 orientation = Orientation.Horizontal,
                 flingBehavior = nanGenerator,
             )
@@ -3795,22 +4041,22 @@ class ScrollableTest {
 
     @Test
     fun scrollableState_checkLastScrollDirection() {
-        val controller = ScrollableState { it }
+        val scrollableState = ScrollableState { it }
 
         setScrollableContent {
-            Modifier.scrollable(orientation = Orientation.Horizontal, state = controller)
+            Modifier.scrollable(orientation = Orientation.Horizontal, state = scrollableState)
         }
 
         // Assert both isLastScrollForward and isLastScrollBackward are false before any scroll
         rule.runOnIdle {
-            assertThat(controller.lastScrolledForward).isFalse()
-            assertThat(controller.lastScrolledBackward).isFalse()
+            assertThat(scrollableState.lastScrolledForward).isFalse()
+            assertThat(scrollableState.lastScrolledBackward).isFalse()
         }
 
         lateinit var animateJob: Job
 
         rule.runOnIdle {
-            animateJob = scope.launch { controller.animateScrollBy(100f, tween(1000)) }
+            animateJob = scope.launch { scrollableState.animateScrollBy(100f, tween(1000)) }
         }
 
         rule.mainClock.advanceTimeBy(500)
@@ -3818,8 +4064,8 @@ class ScrollableTest {
         // Assert isLastScrollForward is true during forward-scroll and isLastScrollBackward is
         // false
         rule.runOnIdle {
-            assertThat(controller.lastScrolledForward).isTrue()
-            assertThat(controller.lastScrolledBackward).isFalse()
+            assertThat(scrollableState.lastScrolledForward).isTrue()
+            assertThat(scrollableState.lastScrolledBackward).isFalse()
         }
 
         // Stop halfway through the animation
@@ -3827,12 +4073,12 @@ class ScrollableTest {
 
         // Assert isLastScrollForward is true after forward-scroll and isLastScrollBackward is false
         rule.runOnIdle {
-            assertThat(controller.lastScrolledForward).isTrue()
-            assertThat(controller.lastScrolledBackward).isFalse()
+            assertThat(scrollableState.lastScrolledForward).isTrue()
+            assertThat(scrollableState.lastScrolledBackward).isFalse()
         }
 
         rule.runOnIdle {
-            animateJob = scope.launch { controller.animateScrollBy(-100f, tween(1000)) }
+            animateJob = scope.launch { scrollableState.animateScrollBy(-100f, tween(1000)) }
         }
 
         rule.mainClock.advanceTimeBy(500)
@@ -3840,8 +4086,8 @@ class ScrollableTest {
         // Assert isLastScrollForward is false during backward-scroll and isLastScrollBackward is
         // true
         rule.runOnIdle {
-            assertThat(controller.lastScrolledForward).isFalse()
-            assertThat(controller.lastScrolledBackward).isTrue()
+            assertThat(scrollableState.lastScrolledForward).isFalse()
+            assertThat(scrollableState.lastScrolledBackward).isTrue()
         }
 
         // Stop halfway through the animation
@@ -3850,8 +4096,8 @@ class ScrollableTest {
         // Assert isLastScrollForward is false after backward-scroll and isLastScrollBackward is
         // true
         rule.runOnIdle {
-            assertThat(controller.lastScrolledForward).isFalse()
-            assertThat(controller.lastScrolledBackward).isTrue()
+            assertThat(scrollableState.lastScrolledForward).isFalse()
+            assertThat(scrollableState.lastScrolledBackward).isTrue()
         }
     }
 
@@ -3871,30 +4117,18 @@ class ScrollableTest {
             )
         }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollByOffset))
 
         rule.runOnIdle { enabled = false }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyNotDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyNotDefined(ScrollByOffset))
 
         rule.runOnIdle { enabled = true }
 
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
-        rule
-            .onNodeWithTag(scrollableBoxTag)
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollByOffset))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollBy))
+        rule.onNodeWithTag(scrollableBoxTag).assert(SemanticsMatcher.keyIsDefined(ScrollByOffset))
     }
 
     @Test
@@ -3971,13 +4205,12 @@ class ScrollableTest {
 
         rule.runOnIdle {
             // causes the inner scrollable to dispatch a post fling to the outer scrollable
-            flingJob =
-                scope.launch {
-                    innerState.scroll {
-                        dispatcher.dispatchPreFling(Velocity(0f, 10000f))
-                        dispatcher.dispatchPostFling(Velocity.Zero, Velocity(0f, 10000f))
-                    }
+            flingJob = scope.launch {
+                innerState.scroll {
+                    dispatcher.dispatchPreFling(Velocity(0f, 10000f))
+                    dispatcher.dispatchPostFling(Velocity.Zero, Velocity(0f, 10000f))
                 }
+            }
         }
 
         rule.mainClock.advanceTimeBy(200L)
@@ -3990,7 +4223,7 @@ class ScrollableTest {
         outerStateDeltas = 0f
 
         rule.runOnIdle {
-            flingJob?.cancel() // cancel job mid fling
+            flingJob?.cancel() // cancel job mid-fling
 
             // try to run fling again
             scope.launch {
@@ -4007,6 +4240,67 @@ class ScrollableTest {
             // outer scrollable is flinging from onPostFling
             assertThat(outerStateDeltas).isNonZero()
         }
+    }
+
+    @Test
+    fun overscroll_applyToScrollCalledIfIsInProgress() {
+        var applyToScrollCalled = false
+        val mockOverscroll =
+            object : OverscrollEffect {
+                override fun applyToScroll(
+                    delta: Offset,
+                    source: NestedScrollSource,
+                    performScroll: (Offset) -> Offset,
+                ): Offset {
+                    applyToScrollCalled = true
+                    return performScroll(delta)
+                }
+
+                override suspend fun applyToFling(
+                    velocity: Velocity,
+                    performFling: suspend (Velocity) -> Velocity,
+                ) {
+                    performFling(velocity)
+                }
+
+                // Forcing true should mean that applyToScroll is called
+                override val isInProgress
+                    get() = true
+            }
+
+        val scrollableState =
+            object : ScrollableState {
+                override fun dispatchRawDelta(delta: Float) = 0f
+
+                override val isScrollInProgress = false
+                override val canScrollForward = false
+                override val canScrollBackward = false
+
+                override suspend fun scroll(
+                    scrollPriority: MutatePriority,
+                    block: suspend ScrollScope.() -> Unit,
+                ) {
+                    block(
+                        object : ScrollScope {
+                            override fun scrollBy(pixels: Float) = 0f
+                        }
+                    )
+                }
+            }
+
+        setScrollableContent {
+            Modifier.scrollable(
+                state = scrollableState,
+                orientation = Orientation.Vertical,
+                overscrollEffect = mockOverscroll,
+            )
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTouchInput {
+            swipe(start = center, end = Offset(center.x, center.y + 100f), durationMillis = 100)
+        }
+
+        rule.runOnIdle { assertTrue(applyToScrollCalled) }
     }
 
     private fun setScrollableContent(
@@ -4033,21 +4327,10 @@ class ScrollableTest {
 }
 
 // Very low tolerance on the difference
-internal val VelocityTrackerCalculationThreshold = 1
+internal const val VelocityTrackerCalculationThreshold = 1
 
 @OptIn(ExperimentalComposeUiApi::class)
 internal suspend fun savePointerInputEvents(
-    tracker: VelocityTracker,
-    pointerInputScope: PointerInputScope,
-) {
-    if (VelocityTrackerAddPointsFix) {
-        savePointerInputEventsWithFix(tracker, pointerInputScope)
-    } else {
-        savePointerInputEventsLegacy(tracker, pointerInputScope)
-    }
-}
-
-internal suspend fun savePointerInputEventsWithFix(
     tracker: VelocityTracker,
     pointerInputScope: PointerInputScope,
 ) {
@@ -4074,26 +4357,64 @@ internal suspend fun savePointerInputEventsWithFix(
     }
 }
 
-internal suspend fun savePointerInputEventsLegacy(
-    tracker: VelocityTracker,
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun saveTrackpadInputEvents(
+    tracker: DifferentialVelocityTracker,
     pointerInputScope: PointerInputScope,
 ) {
+    suspend fun AwaitPointerEventScope.awaitPanEvent(): PointerEvent {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            when (event.type) {
+                PointerEventType.PanStart,
+                PointerEventType.PanMove,
+                PointerEventType.PanEnd -> return event
+            }
+        }
+    }
+
     with(pointerInputScope) {
         coroutineScope {
             awaitPointerEventScope {
                 while (true) {
-                    var event = awaitFirstDown()
-                    tracker.addPosition(event.uptimeMillis, event.position)
-                    while (!event.changedToUpIgnoreConsumed()) {
-                        val currentEvent = awaitPointerEvent().changes.firstOrNull()
-
-                        if (currentEvent != null) {
-                            currentEvent.historical.fastForEach {
-                                tracker.addPosition(it.uptimeMillis, it.position)
-                            }
-                            tracker.addPosition(currentEvent.uptimeMillis, currentEvent.position)
-                            event = currentEvent
+                    val event = awaitPanEvent()
+                    val change = event.changes.firstOrNull()
+                    if (change != null) {
+                        change.historical.fastForEach {
+                            tracker.addDelta(it.uptimeMillis, it.panOffset)
                         }
+                        tracker.addDelta(change.uptimeMillis, change.panOffset)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal suspend fun saveScrollInputEvents(
+    tracker: DifferentialVelocityTracker,
+    scrollConfig: ScrollConfig,
+    pointerInputScope: PointerInputScope,
+) {
+    suspend fun AwaitPointerEventScope.awaitScrollEvent(): PointerEvent {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            if (event.type == PointerEventType.Scroll) return event
+        }
+    }
+
+    with(pointerInputScope) {
+        coroutineScope {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitScrollEvent()
+                    val change = event.changes.firstOrNull() ?: continue
+                    with(scrollConfig) {
+                        tracker.addDelta(
+                            timeMillis = change.uptimeMillis,
+                            delta = calculateMouseWheelScroll(event, size),
+                        )
                     }
                 }
             }
@@ -4130,43 +4451,55 @@ private fun espressoSwipe(
 
 internal class TestScrollMotionDurationScale(override val scaleFactor: Float) : MotionDurationScale
 
-internal class ScrollableContainerReaderNodeElement(val hasScrollableBlock: (Boolean) -> Unit) :
-    ModifierNodeElement<ScrollableContainerReaderNode>() {
-    override fun create(): ScrollableContainerReaderNode {
-        return ScrollableContainerReaderNode(hasScrollableBlock)
+internal class InspectGestureNodeElement(
+    val onDownEvent: (GestureConnection, PointerInputChange) -> Unit
+) : ModifierNodeElement<InspectGestureNode>() {
+    override fun create(): InspectGestureNode {
+        return InspectGestureNode(onDownEvent)
     }
 
-    override fun update(node: ScrollableContainerReaderNode) {
-        node.hasScrollableBlock = hasScrollableBlock
-        node.onUpdate()
+    override fun update(node: InspectGestureNode) {
+        node.onDownEvent = onDownEvent
     }
 
-    override fun hashCode(): Int = hasScrollableBlock.hashCode()
+    override fun hashCode(): Int = onDownEvent.hashCode()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other === null) return false
         if (this::class != other::class) return false
 
-        other as ScrollableContainerReaderNodeElement
+        other as InspectGestureNodeElement
 
-        if (hasScrollableBlock !== other.hasScrollableBlock) return false
+        if (onDownEvent !== other.onDownEvent) return false
 
         return true
     }
 }
 
-internal class ScrollableContainerReaderNode(var hasScrollableBlock: (Boolean) -> Unit) :
-    Modifier.Node(), TraversableNode {
-    override val traverseKey: Any = TraverseKey
+internal class InspectGestureNode(
+    var onDownEvent: (GestureConnection, PointerInputChange) -> Unit
+) : PointerInputModifierNode, DelegatingNode() {
 
-    override fun onAttach() {
-        hasScrollableBlock.invoke(hasScrollableContainer())
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (
+            pass == PointerEventPass.Main &&
+                pointerEvent.changes.first().changedToDownIgnoreConsumed()
+        ) {
+            var connection: GestureConnection? = null
+            traverseAncestorGestures {
+                connection = it
+                false
+            }
+            connection?.let { onDownEvent(it, pointerEvent.changes.first()) }
+        }
     }
 
-    fun onUpdate() {
-        hasScrollableBlock.invoke(hasScrollableContainer())
+    override fun onCancelPointerInput() {
+        // no-op
     }
-
-    companion object TraverseKey
 }

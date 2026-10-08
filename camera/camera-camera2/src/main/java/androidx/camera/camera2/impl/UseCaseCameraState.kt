@@ -21,21 +21,20 @@ package androidx.camera.camera2.impl
 import android.hardware.camera2.CaptureRequest
 import androidx.annotation.GuardedBy
 import androidx.camera.camera2.compat.workaround.TemplateParamsOverride
+import androidx.camera.camera2.config.UseCaseCameraContext
 import androidx.camera.camera2.config.UseCaseCameraScope
-import androidx.camera.camera2.config.UseCaseGraphConfig
 import androidx.camera.camera2.pipe.AeMode
 import androidx.camera.camera2.pipe.AfMode
 import androidx.camera.camera2.pipe.AwbMode
 import androidx.camera.camera2.pipe.CameraGraph
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
-import androidx.camera.camera2.pipe.Metadata
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestFailure
 import androidx.camera.camera2.pipe.RequestMetadata
 import androidx.camera.camera2.pipe.RequestTemplate
 import androidx.camera.camera2.pipe.StreamId
-import androidx.camera.core.impl.SessionConfig
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.Metadata
 import javax.inject.Inject
 import kotlin.collections.removeFirst as removeFirstKt
 import kotlinx.atomicfu.atomic
@@ -56,12 +55,10 @@ import kotlinx.coroutines.Deferred
 public class UseCaseCameraState
 @Inject
 constructor(
-    useCaseGraphConfig: UseCaseGraphConfig,
+    private val useCaseCameraContext: UseCaseCameraContext,
     private val templateParamsOverride: TemplateParamsOverride,
 ) {
     private val lock = Any()
-
-    private val cameraGraph = useCaseGraphConfig.graph
 
     @GuardedBy("lock") private var updateSignal: CompletableDeferred<Unit>? = null
 
@@ -83,9 +80,12 @@ constructor(
 
     @GuardedBy("lock") private var currentTemplate: RequestTemplate? = null
 
-    @GuardedBy("lock") private var currentSessionConfig: SessionConfig? = null
+    @GuardedBy("lock") private var lastAeMode: AeMode? = null
+    @GuardedBy("lock") private var lastAfMode: AfMode? = null
+    @GuardedBy("lock") private var lastAwbMode: AwbMode? = null
 
     private val requestListener = RequestListener()
+    private val pendingSignalCount = atomic(0)
 
     /**
      * Updates the camera state by applying the provided parameters to a repeating request and
@@ -108,7 +108,6 @@ constructor(
         streams: Set<StreamId>? = null,
         template: RequestTemplate? = null,
         listeners: Set<Request.Listener>? = null,
-        sessionConfig: SessionConfig? = null,
     ): Deferred<Unit> {
         val result: Deferred<Unit>
         synchronized(lock) {
@@ -134,7 +133,6 @@ constructor(
                 streams,
                 template,
                 listeners,
-                sessionConfig,
             )
 
             if (updateSignal == null) {
@@ -155,14 +153,13 @@ constructor(
 
     @GuardedBy("lock")
     private inline fun updateState(
-        parameters: Map<CaptureRequest.Key<*>, Any>? = null,
-        appendParameters: Boolean = true,
-        internalParameters: Map<Metadata.Key<*>, Any>? = null,
-        appendInternalParameters: Boolean = true,
-        streams: Set<StreamId>? = null,
-        template: RequestTemplate? = null,
-        listeners: Set<Request.Listener>? = null,
-        sessionConfig: SessionConfig? = null,
+        parameters: Map<CaptureRequest.Key<*>, Any>?,
+        appendParameters: Boolean,
+        internalParameters: Map<Metadata.Key<*>, Any>?,
+        appendInternalParameters: Boolean,
+        streams: Set<StreamId>?,
+        template: RequestTemplate?,
+        listeners: Set<Request.Listener>?,
     ) {
         // TODO: Consider if this should detect changes and only invoke an update if state has
         //  actually changed.
@@ -194,9 +191,6 @@ constructor(
             currentListeners.clear()
             currentListeners.addAll(listeners)
         }
-        if (sessionConfig != null) {
-            currentSessionConfig = sessionConfig
-        }
     }
 
     /**
@@ -213,20 +207,19 @@ constructor(
         // synchronously with the latest values. The startRepeating/stopRepeating call happens
         // outside of the synchronized block to avoid holding a lock while updating the camera
         // state.
-        val result: CompletableDeferred<Unit>?
-        val request: Request?
+        var signalToComplete: CompletableDeferred<Unit>? = null
+
         try {
-                cameraGraph.acquireSession()
-            } catch (e: CancellationException) {
-                Camera2Logger.debug(e) { "Cannot acquire session at ${this@UseCaseCameraState}" }
-                null
-            }
-            .let { session ->
+            useCaseCameraContext.useGraphSession { session ->
+                val request: Request?
+                val result: CompletableDeferred<Unit>?
+
+                // Synchronize state reads and signal resets
                 synchronized(lock) {
-                    request =
-                        if (currentStreams.isEmpty() || session == null) {
-                            null
-                        } else {
+                    if (currentStreams.isEmpty()) {
+                        request = null
+                    } else {
+                        request =
                             Request(
                                 template = currentTemplate,
                                 streams = currentStreams.toList(),
@@ -243,40 +236,65 @@ constructor(
                                         listeners.add(requestListener)
                                     },
                             )
-                        }
+                    }
                     result = updateSignal
                     updating = false
                     updateSignal = null
                 }
-                session?.use {
-                    if (request == null) {
-                        it.stopRepeating()
-                    } else {
-                        result?.let { result ->
-                            synchronized(lock) {
-                                updateSignals.add(
-                                    RequestSignal(submittedRequestCounter.value, result)
-                                )
-                            }
-                        }
-                        Camera2Logger.debug { "Update RepeatingRequest: $request" }
-                        it.startRepeating(request)
-                        // TODO: Invoke update3A only if required e.g. a 3A value has changed
-                        it.update3A(request.parameters)
-                    }
-                }
 
-                // complete the result instantly only when the request was not submitted
                 if (request == null) {
-                    // Complete the result after the session closes to allow other threads to
-                    // acquire a lock. This also avoids cases where complete() synchronously
-                    // invokes expensive calls.
-                    result?.complete(Unit)
+                    session.stopRepeating()
+                    signalToComplete = result
+                } else {
+                    result?.let { res ->
+                        synchronized(lock) {
+                            updateSignals.add(RequestSignal(submittedRequestCounter.value, res))
+                            pendingSignalCount.incrementAndGet()
+                        }
+                    }
+                    Camera2Logger.debug { "Update RepeatingRequest: $request" }
+                    session.startRepeating(request)
+                    session.update3A(request.parameters)
                 }
             }
+        } catch (e: CancellationException) {
+            Camera2Logger.debug(e) { "Cannot acquire session at ${this@UseCaseCameraState}" }
+            synchronized(lock) {
+                if (updating) {
+                    updating = false
+                    signalToComplete = updateSignal
+                    updateSignal = null
+                }
+            }
+        }
+
+        // Complete the result after the session closes to allow other threads to
+        // acquire a lock. This also avoids cases where complete() synchronously
+        // invokes expensive calls.
+        signalToComplete?.complete(Unit)
     }
 
-    private fun CameraGraph.Session.update3A(parameters: Map<CaptureRequest.Key<*>, Any>?) {
+    public fun close() {
+        synchronized(lock) {
+            if (updating) {
+                updating = false
+                updateSignal?.completeExceptionally(
+                    CancellationException("UseCaseCameraState closed")
+                )
+                updateSignal = null
+            }
+
+            while (updateSignals.isNotEmpty()) {
+                updateSignals
+                    .removeFirst()
+                    .signal
+                    .completeExceptionally(CancellationException("UseCaseCameraState closed"))
+                pendingSignalCount.decrementAndGet()
+            }
+        }
+    }
+
+    private fun CameraGraph.Session.update3A(parameters: Map<CaptureRequest.Key<*>, Any?>?) {
         val aeMode =
             parameters.getIntOrNull(CaptureRequest.CONTROL_AE_MODE)?.let {
                 AeMode.fromIntOrNull(it)
@@ -290,21 +308,40 @@ constructor(
                 AwbMode.fromIntOrNull(it)
             }
 
-        if (aeMode != null || afMode != null || awbMode != null) {
+        val aeChanged = aeMode != null && aeMode != lastAeMode
+        val afChanged = afMode != null && afMode != lastAfMode
+        val awbChanged = awbMode != null && awbMode != lastAwbMode
+
+        if (aeChanged || afChanged || awbChanged) {
+            Camera2Logger.debug {
+                "UseCaseCameraState: Updating 3A modes: " +
+                    "AE($aeMode, changed=$aeChanged), " +
+                    "AF($afMode, changed=$afChanged), " +
+                    "AWB($awbMode, changed=$awbChanged)"
+            }
+
+            // Dispatch the update. The underlying implementation handles nulls.
             update3A(aeMode = aeMode, afMode = afMode, awbMode = awbMode)
+
+            // Update the cache *only* for the values that were non-null.
+            if (aeMode != null) lastAeMode = aeMode
+            if (afMode != null) lastAfMode = afMode
+            if (awbMode != null) lastAwbMode = awbMode
         }
     }
 
-    private fun Map<CaptureRequest.Key<*>, Any>?.getIntOrNull(key: CaptureRequest.Key<*>): Int? =
+    private fun Map<CaptureRequest.Key<*>, Any?>?.getIntOrNull(key: CaptureRequest.Key<*>): Int? =
         this?.get(key) as? Int
 
     public inner class RequestListener : Request.Listener {
         override fun onTotalCaptureResult(
             requestMetadata: RequestMetadata,
-            frameNumber: FrameNumber,
+            frameNumber: CameraFrameNumber,
             totalCaptureResult: FrameInfo,
         ) {
-            super.onTotalCaptureResult(requestMetadata, frameNumber, totalCaptureResult)
+            if (pendingSignalCount.value == 0) {
+                return
+            }
             requestMetadata[USE_CASE_CAMERA_STATE_CUSTOM_TAG]?.let { requestNo ->
                 synchronized(lock) { updateSignals.complete(requestNo) }
             }
@@ -312,10 +349,12 @@ constructor(
 
         override fun onFailed(
             requestMetadata: RequestMetadata,
-            frameNumber: FrameNumber,
+            frameNumber: CameraFrameNumber,
             requestFailure: RequestFailure,
         ) {
-            @Suppress("DEPRECATION") super.onFailed(requestMetadata, frameNumber, requestFailure)
+            if (pendingSignalCount.value == 0) {
+                return
+            }
             completeExceptionally(requestMetadata, requestFailure)
         }
 
@@ -341,6 +380,7 @@ constructor(
             while (isNotEmpty() && first().requestNo <= requestNo) {
                 first().signal.complete(Unit)
                 removeFirstKt()
+                pendingSignalCount.decrementAndGet()
             }
         }
 
@@ -351,6 +391,7 @@ constructor(
             while (isNotEmpty() && first().requestNo <= requestNo) {
                 first().signal.completeExceptionally(throwable)
                 removeFirstKt()
+                pendingSignalCount.decrementAndGet()
             }
         }
     }

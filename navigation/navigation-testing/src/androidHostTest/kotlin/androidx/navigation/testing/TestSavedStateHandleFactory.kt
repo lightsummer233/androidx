@@ -200,6 +200,28 @@ class TestSavedStateHandleBuilder : RobolectricTest() {
     }
 
     @Test
+    fun stringListArgument() {
+        @Serializable class TestClass(val arg: List<String>)
+
+        val list = listOf("/a/", "/b/", "/c/")
+        val handle = SavedStateHandle(TestClass(list))
+        assertThat(handle.contains("arg")).isTrue()
+        val route = handle.toRoute<TestClass>()
+        assertThat(route.arg).containsExactlyElementsIn(list).inOrder()
+    }
+
+    @Test
+    fun intListArgument() {
+        @Serializable class TestClass(val arg: List<Int>)
+
+        val list = listOf(1, 2, 3)
+        val handle = SavedStateHandle(TestClass(list))
+        assertThat(handle.contains("arg")).isTrue()
+        val route = handle.toRoute<TestClass>()
+        assertThat(route.arg).containsExactlyElementsIn(list).inOrder()
+    }
+
+    @Test
     fun defaultPrimitiveArgument() {
         @Serializable class TestClass(val arg: Int = 1)
 
@@ -252,11 +274,13 @@ class TestSavedStateHandleBuilder : RobolectricTest() {
         val testNavType =
             object : NavType<TestType>(isNullableAllowed = false) {
 
-                override fun put(bundle: SavedState, key: String, value: TestType) =
-                    bundle.write { putString(key, value.id) }
+                override fun put(bundle: SavedState, key: String, value: TestType) = bundle.write {
+                    putString(key, value.id)
+                }
 
-                override fun get(bundle: SavedState, key: String): TestType? =
-                    bundle.read { TestType(getString(key)) }
+                override fun get(bundle: SavedState, key: String): TestType? = bundle.read {
+                    TestType(getString(key))
+                }
 
                 override fun serializeAsValue(value: TestType): String = Uri.encode((value.id))
 
@@ -292,8 +316,9 @@ private val testNavType =
 
 private val testCollectionNavType: NavType<List<TestType>> =
     object : CollectionNavType<List<TestType>>(false) {
-        override fun serializeAsValues(value: List<TestType>): List<String> =
-            value.map { "${it.id}.${it.name}" }
+        override fun serializeAsValues(value: List<TestType>): List<String> = value.map {
+            "${it.id}.${it.name}"
+        }
 
         override fun put(bundle: SavedState, key: String, value: List<TestType>) {
             bundle.write { putStringArray(key, serializeAsValues(value).toTypedArray()) }

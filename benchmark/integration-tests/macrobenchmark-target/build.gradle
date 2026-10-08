@@ -17,21 +17,17 @@
 plugins {
     id("AndroidXPlugin")
     id("com.android.application")
-    id("com.android.experimental.built-in-kotlin")
 }
 
 android {
     buildTypes {
         release {
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles(
-                    getDefaultProguardFile("proguard-android-optimize.txt"),
-                    "proguard-rules.pro"
-            )
+            optimization {
+                enable = true
+            }
         }
     }
-    compileSdk = 35
+    compileSdk { version = release(35) }
     namespace = "androidx.benchmark.integration.macrobenchmark.target"
 }
 
@@ -42,9 +38,10 @@ dependencies {
     implementation(project(":profileinstaller:profileinstaller"))
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation(project(":tracing:tracing-ktx"))
+    implementation(project(":tracing:tracing-wire"))
     implementation(project(":tracing:tracing-perfetto"))
     implementation(libs.material)
 
-    implementation("androidx.work:work-runtime:2.10.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.work:work-runtime:2.11.0")
+    implementation("androidx.work:work-runtime-ktx:2.11.0")
 }

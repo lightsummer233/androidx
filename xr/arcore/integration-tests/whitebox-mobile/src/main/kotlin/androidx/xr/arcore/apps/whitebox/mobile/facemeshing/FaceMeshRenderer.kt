@@ -58,10 +58,12 @@ class FaceMeshRenderer(val render: SampleRender, textureAssetPath: String) {
                     .setCullFace(false)
                     .setDepthWrite(false)
         } catch (e: IOException) {
-            Log.e(TAG, "Failed to initialize FaceMesh assets")
+            Log.e("JetpackXR", "Failed to initialize FaceMesh assets", e)
         }
     }
 
+    @Suppress("RestrictedApiAndroidX")
+    // TODO(b/505135098) - Fix frame rate on face mesh rendering.
     fun draw(
         faceMesh: Face,
         viewMatrix: Matrix4,
@@ -73,16 +75,16 @@ class FaceMeshRenderer(val render: SampleRender, textureAssetPath: String) {
             Mesh(
                 render,
                 Mesh.PrimitiveMode.TRIANGLES,
-                IndexBuffer(render, faceState.mesh!!.triangleIndices),
+                IndexBuffer(render, faceState.getMeshData()?.triangleIndices),
                 arrayOf(
-                    VertexBuffer(3, faceState.mesh!!.vertices),
-                    VertexBuffer(3, faceState.mesh!!.normals),
-                    VertexBuffer(2, faceState.mesh!!.textureCoordinates),
+                    VertexBuffer(3, faceState.getMeshData()?.vertices),
+                    VertexBuffer(3, faceState.getMeshData()?.normals),
+                    VertexBuffer(2, faceState.getMeshData()?.textureCoordinates),
                 ),
             )
 
         // render the face mesh
-        modelMatrix = Matrix4.fromPose(faceState.centerPose!!)
+        modelMatrix = Matrix4.fromPose(faceState.getMeshCenterPose()!!)
         modelViewProjectionMatrix = projectionMatrix * viewMatrix * modelMatrix
         modelViewMatrix = viewMatrix * modelMatrix
 

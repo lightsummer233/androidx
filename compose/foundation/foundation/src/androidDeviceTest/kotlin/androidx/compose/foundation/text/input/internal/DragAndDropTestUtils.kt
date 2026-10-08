@@ -31,7 +31,7 @@ import androidx.compose.ui.geometry.Offset
  * This class originated from the DragAndDrop artifact with the addition of configurable offset.
  * Also it does not mock but uses Parcel to create a DragEvent.
  */
-object DragAndDropTestUtils {
+internal object DragAndDropTestUtils {
     private const val SAMPLE_TEXT = "Drag Text"
     private val SAMPLE_URI = Uri.parse("http://www.google.com")
 
@@ -42,7 +42,7 @@ object DragAndDropTestUtils {
      * @param text The text of the event
      * @param position The position of the drag event
      * @param displayId The display id of the drag event, [Display.DEFAULT_DISPLAY] by default. Only
-     *   used on API 36+. This is only relevant for multi-display environments. For technical
+     *   used on API 37+. This is only relevant for multi-display environments. For technical
      *   correctness, you should obtain the correct display id, for example from the closest View's
      *   display (see [android.view.View.getDisplay]).
      */
@@ -67,7 +67,7 @@ object DragAndDropTestUtils {
      * @param item The [Uri] of the item
      * @param position The position of the drag event
      * @param displayId The display id of the drag event, [Display.DEFAULT_DISPLAY] by default. Only
-     *   used on API 36+. This is only relevant for multi-display environments. For technical
+     *   used on API 37+. This is only relevant for multi-display environments. For technical
      *   correctness, you should obtain the correct display id, for example from the closest View's
      *   display (see [android.view.View.getDisplay]).
      */
@@ -95,21 +95,20 @@ object DragAndDropTestUtils {
      * [DragEvent.CREATOR].
      *
      * @param action The action passed to [DragEvent], for example [DragEvent.ACTION_DRAG_ENDED]
-     * @param clipData The [ClipData] associated with the event
+     * @param clipData The [ClipData] associated with the event. This is optional since e.g. WebView
+     *   can create DragEvents that do not carry a ClipData.
      * @param position The position of the drag event
      * @param displayId The display id of the drag event, [Display.DEFAULT_DISPLAY] by default. Only
-     *   used on API 36+. This is only relevant for multi-display environments. For technical
+     *   used on API 37+. This is only relevant for multi-display environments. For technical
      *   correctness, you should obtain the correct display id, for example from the closest View's
      *   display (see [android.view.View.getDisplay]).
      */
     fun makeDragEvent(
         action: Int,
-        clipData: ClipData,
+        clipData: ClipData?,
         position: Offset = Offset.Zero,
         displayId: Int = Display.DEFAULT_DISPLAY,
-    ): DragEvent {
-        val parcel = Parcel.obtain()
-
+    ): DragEvent = withParcel { parcel ->
         // mAction
         parcel.writeInt(action)
         // mX
@@ -123,21 +122,35 @@ object DragAndDropTestUtils {
             parcel.writeFloat(0f)
         }
         // mDisplayId
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT >= 37) {
             parcel.writeInt(displayId)
         }
         // mFlags
         if (Build.VERSION.SDK_INT >= 35) {
             parcel.writeInt(0)
         }
+        // mInputSource and mMetaState
+        if (
+            Build.VERSION.SDK_INT > 37 ||
+                (Build.getMajorSdkVersion(Build.VERSION.SDK_INT_FULL) >= 37 &&
+                    Build.getMinorSdkVersion(Build.VERSION.SDK_INT_FULL) > 0)
+        ) {
+            parcel.writeInt(0) // Input source
+            parcel.writeInt(0) // Meta state
+        }
         // mDragResult
         parcel.writeInt(0)
         // mClipData
-        parcel.writeInt(1) // 0 = no clip data, 1 = clip data present
-        clipData.writeToParcel(parcel, 0)
-        // mClipDescription
-        parcel.writeInt(1) // 0 = no description, 1 = description present
-        clipData.description.writeToParcel(parcel, 0)
+        if (clipData != null) {
+            parcel.writeInt(1) // 0 = no clip data, 1 = clip data present
+            clipData.writeToParcel(parcel, 0)
+            // mClipDescription
+            parcel.writeInt(1) // 0 = no description, 1 = description present
+            clipData.description.writeToParcel(parcel, 0)
+        } else {
+            parcel.writeInt(0) // ClipData
+            parcel.writeInt(0) // ClipDescription
+        }
         // mDragSurface
         parcel.writeInt(0) // 0 = no SurfaceControl, 1 = SurfaceControl present
         // mDragAndDropPermissions
@@ -145,5 +158,16 @@ object DragAndDropTestUtils {
 
         parcel.setDataPosition(0)
         return DragEvent.CREATOR.createFromParcel(parcel)
+    }
+
+    private inline fun <reified T> withParcel(block: (Parcel) -> T): T {
+        val parcel = Parcel.obtain()
+        val result: T
+        try {
+            result = block(parcel)
+        } finally {
+            parcel.recycle()
+        }
+        return result
     }
 }

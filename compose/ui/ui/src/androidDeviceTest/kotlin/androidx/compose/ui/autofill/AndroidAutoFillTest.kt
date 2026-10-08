@@ -21,19 +21,17 @@ import android.view.View
 import android.view.ViewStructure
 import android.view.autofill.AutofillValue
 import androidx.autofill.HintConstants.AUTOFILL_HINT_PERSON_NAME
-import androidx.compose.ui.ComposeUiFlags.isSemanticAutofillEnabled
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalAutofill
 import androidx.compose.ui.platform.LocalAutofillTree
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.core.view.accessibility.AccessibilityNodeProviderCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.filters.SmallTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -43,7 +41,7 @@ import org.junit.runner.RunWith
 @SmallTest
 @RunWith(AndroidJUnit4::class)
 class AndroidAutoFillTest {
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     private var autofill: @Suppress("Deprecation") Autofill? = null
     private lateinit var autofillTree: @Suppress("Deprecation") AutofillTree
@@ -98,13 +96,11 @@ class AndroidAutoFillTest {
         assertThat(viewStructure)
             .isEqualTo(
                 FakeViewStructure().apply {
-                    if (isSemanticAutofillEnabled) {
-                        autofillId = ownerView.autofillId
-                        bounds = android.graphics.Rect(0, 0, 0, 0)
-                        packageName = currentPackageName
-                        virtualId = AccessibilityNodeProviderCompat.HOST_VIEW_ID
-                        dataIsSensitive = true
-                    }
+                    autofillId = ownerView.autofillId
+                    bounds = android.graphics.Rect(0, 0, 0, 0)
+                    packageName = currentPackageName
+                    virtualId = AccessibilityNodeProviderCompat.HOST_VIEW_ID
+                    dataIsSensitive = true
                     children.add(
                         FakeViewStructure().apply {
                             autofillHints = mutableListOf(AUTOFILL_HINT_PERSON_NAME)

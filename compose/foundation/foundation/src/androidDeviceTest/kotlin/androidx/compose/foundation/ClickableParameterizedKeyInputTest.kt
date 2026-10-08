@@ -38,9 +38,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -49,7 +48,6 @@ import androidx.test.filters.MediumTest
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,10 +75,9 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
             )
     }
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun clickWithKey() {
         var counter = 0
         val focusRequester = FocusRequester()
@@ -110,7 +107,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun clickWithKey_notInvokedIfFocusIsLostWhilePressed() {
         var counter = 0
         val outerFocusRequester = FocusRequester()
@@ -149,7 +145,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun clickWithKey_notInvokedIfCorrespondingDownEventWasNotReceived() {
         var counter = 0
         val outerFocusRequester = FocusRequester()
@@ -195,7 +190,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun keyPress_emitsInteraction() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -239,7 +233,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun keyPress_emitsCancelInteractionWhenFocusIsRemovedWhilePressed() {
         val interactionSource = MutableInteractionSource()
         val outerFocusRequester = FocusRequester()
@@ -287,7 +280,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun doubleKeyPress_emitsFurtherInteractions() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -346,7 +338,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun repeatKeyEvents_doNotEmitFurtherInteractions() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -402,7 +393,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun interruptedKeyClick_emitsCancelInteraction() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -466,7 +456,6 @@ class ClickableParameterizedKeyInputTest(keyCode: Long) {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun modifierReusedBetweenKeyDownAndKeyUp_doesNotCallListeners() {
         var counter = 0
         var reuseKey by mutableStateOf(0)

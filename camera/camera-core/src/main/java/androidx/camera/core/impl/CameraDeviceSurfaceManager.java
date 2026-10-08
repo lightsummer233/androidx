@@ -21,6 +21,7 @@ import android.util.Size;
 
 import androidx.camera.core.InitializationException;
 import androidx.camera.core.SessionConfig;
+import androidx.camera.core.impl.stabilization.VideoStabilization;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
@@ -45,11 +46,13 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
          * @param context            the android context
          * @param cameraManager      the camera manager object used to query the camera information.
          * @param availableCameraIds current available camera ids.
+         * @param extraSupportedSurfaceCombinations extra supported surface combinations.
          * @return the factory instance
          * @throws InitializationException if it fails to create the factory
          */
         @NonNull CameraDeviceSurfaceManager newInstance(@NonNull Context context,
-                @Nullable Object cameraManager, @NonNull Set<String> availableCameraIds)
+                @Nullable Object cameraManager, @NonNull Set<String> availableCameraIds,
+                @Nullable String extraSupportedSurfaceCombinations)
                 throws InitializationException;
     }
 
@@ -85,19 +88,19 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
      * @param newUseCaseConfigsSupportedSizeMap  map of configurations of the use cases to the
      *                                           supported output sizes list that will be given a
      *                                           suggested stream specification
-     * @param isPreviewStabilizationOn           whether the preview stabilization is enabled.
+     * @param videoStabilization                 the video stabilization.
      * @param hasVideoCapture                    whether the use cases has video capture.
      * @param isFeatureComboInvocation           whether a code flow invoked through feature combo
      *                                           APIs (e.g. {@link
      *                                           SessionConfig#requiredFeatureGroup}).
-     * @param findMaxSupportedFrameRate          if {@code true}, the maximum supported frame
-     *                                           rate will be calculated and returned in
-     *                              {@link SurfaceStreamSpecQueryResult#getMaxSupportedFrameRate()}
+     * @param findSupportedFrameRateRanges       if {@code true}, the supported frame rate ranges
+     *                                           will be calculated and returned in
+     *                  {@link SurfaceStreamSpecQueryResult#getSupportedFrameRateRanges()}
      *                                           and the target frame rate settings in use cases
      *                                           will be ignored while calculating the stream spec.
      *                                           If {@code false}, the value of
-     *                               {@link SurfaceStreamSpecQueryResult#getMaxSupportedFrameRate()}
-     *                                           is undetermined.
+     *                  {@link SurfaceStreamSpecQueryResult#getSupportedFrameRateRanges()}
+     *                                           is {@code null}.
      * @return a {@link SurfaceStreamSpecQueryResult}.
      * @throws IllegalStateException    if not initialized
      * @throws IllegalArgumentException if {@code newUseCaseConfigs} is an empty list, if
@@ -110,8 +113,8 @@ public interface CameraDeviceSurfaceManager extends InternalCameraPresenceListen
             @NonNull String cameraId,
             @NonNull List<AttachedSurfaceInfo> existingSurfaces,
             @NonNull Map<UseCaseConfig<?>, List<Size>> newUseCaseConfigsSupportedSizeMap,
-            boolean isPreviewStabilizationOn,
+            @NonNull VideoStabilization videoStabilization,
             boolean hasVideoCapture,
             boolean isFeatureComboInvocation,
-            boolean findMaxSupportedFrameRate);
+            boolean findSupportedFrameRateRanges);
 }

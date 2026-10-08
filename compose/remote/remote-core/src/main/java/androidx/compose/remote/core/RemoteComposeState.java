@@ -39,13 +39,10 @@ import java.util.HashMap;
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class RemoteComposeState implements CollectionsAccess {
     public static final int START_ID = 42;
-    //    private static final int MAX_FLOATS = 500;
-    private static int sMaxColors = 200;
 
     /** Offset added to bitmap to cache bitmap textures */
     public static final int BITMAP_TEXTURE_ID_OFFSET = 2000;
 
-    private static final int MAX_DATA = 1000;
     private final IntMap<Object> mIntDataMap = new IntMap<>();
     private final IntMap<Boolean> mIntWrittenMap = new IntMap<>();
     private final HashMap<Object, Integer> mDataIntMap = new HashMap<>();
@@ -60,14 +57,15 @@ public class RemoteComposeState implements CollectionsAccess {
     private final IntMap<float[]> mPathData = new IntMap<>();
     private final IntIntMap mPathWinding = new IntIntMap();
 
-    private boolean[] mColorOverride = new boolean[sMaxColors];
+    private final IntIntMap mColorOverride = new IntIntMap();
     @NonNull private final IntMap<ArrayAccess> mCollectionMap = new IntMap<>();
 
-    private final boolean[] mDataOverride = new boolean[MAX_DATA];
-    private final boolean[] mIntegerOverride = new boolean[MAX_DATA];
-    private final boolean[] mFloatOverride = new boolean[MAX_DATA];
+    private final boolean[] mDataOverride = new boolean[Limits.MAX_STATE_DATA];
+    private final boolean[] mIntegerOverride = new boolean[Limits.MAX_STATE_DATA];
+    private final boolean[] mFloatOverride = new boolean[Limits.MAX_STATE_DATA];
 
     private int mNextId = START_ID;
+    private int mNextLocalId = 0x4000;
     private final int @NonNull [] mIdMaps =
             new int[] {START_ID, NanMap.START_VAR, NanMap.START_ARRAY};
     @Nullable private RemoteContext mRemoteContext = null;
@@ -133,6 +131,9 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /** Insert an item in the cache */
     public void updateData(int id, @NonNull Object item) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         if (!mDataOverride[id]) {
             Object previous = mIntDataMap.get(id);
             if (previous != item) {
@@ -188,6 +189,7 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /**
      * Get the winding associated with the path id
+     *
      * @param id the id of the path
      * @return the winding
      */
@@ -197,6 +199,7 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /**
      * Set the winding associated with the path id
+     *
      * @param id the id of the path
      * @param winding the winding
      */
@@ -211,6 +214,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param item the new value
      */
     public void overrideData(int id, @NonNull Object item) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         Object previous = mIntDataMap.get(id);
         if (previous != item) {
             mDataIntMap.remove(previous);
@@ -236,6 +242,9 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /** Insert an float item in the cache */
     public void updateFloat(int id, float value) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         if (!mFloatOverride[id]) {
             float previous = mFloatMap.get(id);
             if (previous != value) {
@@ -253,6 +262,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the override value
      */
     public void overrideFloat(int id, float value) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         float previous = mFloatMap.get(id);
         if (previous != value) {
             mFloatMap.put(id, value);
@@ -282,6 +294,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the value of the integer
      */
     public void updateInteger(int id, int value) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         if (!mIntegerOverride[id]) {
             int previous = mIntegerMap.get(id);
             if (previous != value) {
@@ -299,6 +314,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param value the new value
      */
     public void overrideInteger(int id, int value) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         int previous = mIntegerMap.get(id);
         if (previous != value) {
             mIntegerMap.put(id, value);
@@ -345,7 +363,7 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param color color (as an int)
      */
     public void updateColor(int id, int color) {
-        if (id < sMaxColors && mColorOverride[id]) {
+        if (mColorOverride.contains(id)) {
             return;
         }
         mColorMap.put(id, color);
@@ -369,18 +387,14 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param color color (as an int)
      */
     public void overrideColor(int id, int color) {
-        if (id >= sMaxColors) {
-            sMaxColors *= 2;
-            mColorOverride = Arrays.copyOf(mColorOverride, sMaxColors);
-        }
-        mColorOverride[id] = true;
+        mColorOverride.put(id, 1);
         mColorMap.put(id, color);
         updateListeners(id);
     }
 
     /** Clear the color Overrides */
     public void clearColorOverride() {
-        Arrays.fill(mColorOverride, false);
+        mColorOverride.clear();
     }
 
     /**
@@ -389,6 +403,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the data id to clear
      */
     public void clearDataOverride(int id) {
+        if (id < 0 || id >= mDataOverride.length) {
+            return;
+        }
         mDataOverride[id] = false;
         updateListeners(id);
     }
@@ -399,6 +416,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the integer id to clear
      */
     public void clearIntegerOverride(int id) {
+        if (id < 0 || id >= mIntegerOverride.length) {
+            return;
+        }
         mIntegerOverride[id] = false;
         updateListeners(id);
     }
@@ -409,6 +429,9 @@ public class RemoteComposeState implements CollectionsAccess {
      * @param id the float id to clear
      */
     public void clearFloatOverride(int id) {
+        if (id < 0 || id >= mFloatOverride.length) {
+            return;
+        }
         mFloatOverride[id] = false;
         updateListeners(id);
     }
@@ -433,6 +456,30 @@ public class RemoteComposeState implements CollectionsAccess {
     public void reset() {
         mIntWrittenMap.clear();
         mDataIntMap.clear();
+        mIntDataMap.clear();
+        mFloatMap.clear();
+        mIntegerMap.clear();
+        mColorMap.clear();
+        mDataMapMap.clear();
+        mObjectMap.clear();
+        mPathMap.clear();
+        mPathData.clear();
+        mPathWinding.clear();
+        mColorOverride.clear();
+        mCollectionMap.clear();
+        Arrays.fill(mDataOverride, false);
+        Arrays.fill(mIntegerOverride, false);
+        Arrays.fill(mFloatOverride, false);
+        mVarListeners.clear();
+        mAllVarListeners.clear();
+        mNextId = START_ID;
+        mNextLocalId = 0x4000;
+        mIdMaps[0] = START_ID;
+        mIdMaps[1] = NanMap.START_VAR;
+        mIdMaps[2] = NanMap.START_ARRAY;
+        mRepaintSeconds = Float.NaN;
+        mLastRepaint = Float.NaN;
+        mRemoteContext = null;
     }
 
     /**
@@ -458,6 +505,15 @@ public class RemoteComposeState implements CollectionsAccess {
     }
 
     /**
+     * Get the next available macro-local id
+     *
+     * @return next available local id
+     */
+    public int createNextLocalId() {
+        return mNextLocalId++;
+    }
+
+    /**
      * Set the next id
      *
      * @param id set the id to increment off of
@@ -475,8 +531,10 @@ public class RemoteComposeState implements CollectionsAccess {
             v = new ArrayList<VariableSupport>();
             mVarListeners.put(id, v);
         }
-        v.add(variableSupport);
-        mAllVarListeners.add(variableSupport);
+        if (!v.contains(variableSupport)) {
+            v.add(variableSupport);
+            mAllVarListeners.add(variableSupport);
+        }
     }
 
     /**
@@ -535,7 +593,9 @@ public class RemoteComposeState implements CollectionsAccess {
             int sub = (int) (currentTime % 60000);
             return Math.min(repaintMs, 2 + 1000 * 60 - sub);
         }
-
+        if (!Float.isNaN(mRepaintSeconds)) {
+            return (int) (mRepaintSeconds * 1000);
+        }
         return -1;
     }
 
@@ -682,10 +742,10 @@ public class RemoteComposeState implements CollectionsAccess {
 
     /**
      * Mark the variable with id to be dirty
+     *
      * @param id
      */
     public void markVariableDirty(int id) {
         updateListeners(id);
     }
-
 }

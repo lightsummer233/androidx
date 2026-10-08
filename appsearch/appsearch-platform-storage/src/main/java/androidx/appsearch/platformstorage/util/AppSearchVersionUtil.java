@@ -26,15 +26,15 @@ import androidx.annotation.ChecksSdkIntAtLeast;
 import androidx.annotation.DoNotInline;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.RestrictTo;
+import androidx.appsearch.annotation.HideInPlatform;
 import androidx.core.util.Preconditions;
 
 import org.jspecify.annotations.NonNull;
 
 /**
  * Utilities for retrieving platform AppSearch's module version code.
- *
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class AppSearchVersionUtil {
     public static class TExtensionVersions {
@@ -86,13 +86,6 @@ public class AppSearchVersionUtil {
             }
         }
         return sAppSearchVersionCode;
-    }
-
-    // TODO(b/326656531): Remove this function once BuildCompat#isAtLeastB is available.
-    @ChecksSdkIntAtLeast(api = 36, codename = "Baklava")
-    public static boolean isAtLeastB() {
-        return Build.VERSION.SDK_INT >= 36
-                || (Build.VERSION.SDK_INT >= 35 && Build.VERSION.CODENAME.equals("Baklava"));
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)

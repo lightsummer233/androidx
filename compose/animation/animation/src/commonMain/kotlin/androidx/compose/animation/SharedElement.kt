@@ -16,20 +16,24 @@
 
 package androidx.compose.animation
 
+import androidx.collection.MutableObjectList
+import androidx.collection.ObjectList
+import androidx.collection.mutableObjectListOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFirstOrNull
-import androidx.compose.ui.util.fastForEach
 import kotlinx.coroutines.launch
 
 internal class SharedElement(val key: Any, val scope: SharedTransitionScopeImpl) {
@@ -39,28 +43,48 @@ internal class SharedElement(val key: Any, val scope: SharedTransitionScopeImpl)
     internal val state
         get() = stateMachine.state
 
+    /**
+     * Each entry comes from a call site of sharedElement/sharedBounds of the same key. In most
+     * cases there will be 1 (i.e. no match) or 2 (i.e. match found) entries. In the interrupted
+     * cases, there may be multiple scenes showing simultaneously, resulting in more than 2 shared
+     * element entries for the same key to be present. In those cases, we expect there to be only 1
+     * state that is becoming visible, which we will use to derive target bounds. If none is
+     * becoming visible, then we consider this an error case for the lack of target, and
+     * consequently animate none of them.
+     */
+    private val _allEntries: MutableObjectList<SharedElementEntry> = mutableObjectListOf()
+    // Note: This list needs to be observable, in order to properly invalidate overlay drawing.
+    private var _enabledEntries: List<SharedElementEntry> by mutableStateOf(emptyList())
+
     // Read-only entries
     val enabledEntries: List<SharedElementEntry>
         get() = _enabledEntries
 
     // Read-only entries
-    val allEntries: List<SharedElementEntry>
+    val allEntries: ObjectList<SharedElementEntry>
         get() = _allEntries
 
     fun isAnimating(): Boolean = enabledEntries.fastAny { it.boundsAnimation.isRunning }
+
+    fun isMutating(): Boolean = enabledEntries.fastAny {
+        it.activeMutableTransformState?.isMutating == true
+    }
 
     private val momentumAnimation = Animatable(Offset.Zero, Offset.VectorConverter)
 
     internal fun updateMatch() {
         @Suppress("VisibleForTests") scope.testBlockToRun?.invoke()
-        _enabledEntries.removeAll { !allEntries.contains(it) || !it.isEnabled }
-        allEntries.fastForEach {
-            if (it.isEnabled && !enabledEntries.contains(it)) {
-                _enabledEntries.add(it)
+        val newEnabledEntries = mutableListOf<SharedElementEntry>()
+        var hasVisibleContent = false
+        _allEntries.forEach {
+            if (it.isEnabled) {
+                newEnabledEntries.add(it)
+                if (it.boundsAnimation.target) hasVisibleContent = true
             }
         }
-        val hasVisibleContent = _enabledEntries.hasVisibleContent()
+        _enabledEntries = newEnabledEntries
         stateMachine.checkForAndDeferStateUpdates(hasVisibleContent)
+        _allEntries.forEach { it.updateTransitionActiveness() }
     }
 
     private var animationSpecFinalized = false
@@ -159,30 +183,13 @@ internal class SharedElement(val key: Any, val scope: SharedTransitionScopeImpl)
         }
     }
 
-    /**
-     * Each entry comes from a call site of sharedElement/sharedBounds of the same key. In most
-     * cases there will be 1 (i.e. no match) or 2 (i.e. match found) entries. In the interrupted
-     * cases, there may be multiple scenes showing simultaneously, resulting in more than 2 shared
-     * element entries for the same key to be present. In those cases, we expect there to be only 1
-     * state that is becoming visible, which we will use to derive target bounds. If none is
-     * becoming visible, then we consider this an error case for the lack of target, and
-     * consequently animate none of them.
-     */
-    private val _allEntries = mutableStateListOf<SharedElementEntry>()
-    private val _enabledEntries = mutableStateListOf<SharedElementEntry>()
-
-    internal val observingVisibilityChange: () -> Unit = {
-        allEntries.fastAny { it.target && it.isEnabled }
-    }
-
-    fun addEntry(sharedElementState: SharedElementEntry) {
-        _allEntries.add(sharedElementState)
+    fun addEntry(sharedElementEntry: SharedElementEntry) {
+        _allEntries.add(sharedElementEntry)
         updateMatch()
     }
 
-    fun removeEntry(sharedElementState: SharedElementEntry) {
-        _allEntries.remove(sharedElementState)
-        _enabledEntries.remove(sharedElementState)
+    fun removeEntry(sharedElementEntry: SharedElementEntry) {
+        _allEntries.remove(sharedElementEntry)
         updateMatch()
     }
 }

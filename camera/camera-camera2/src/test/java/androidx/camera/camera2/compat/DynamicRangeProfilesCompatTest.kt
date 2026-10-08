@@ -18,8 +18,8 @@ package androidx.camera.camera2.compat
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.params.DynamicRangeProfiles
+import android.hardware.camera2.params.DynamicRangeProfiles.HLG10
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.camera.camera2.internal.DOLBY_VISION_10B_UNCONSTRAINED
 import androidx.camera.camera2.internal.DOLBY_VISION_10B_UNCONSTRAINED_SLOW
 import androidx.camera.camera2.internal.DOLBY_VISION_8B_UNCONSTRAINED
@@ -31,18 +31,21 @@ import androidx.camera.camera2.internal.HLG10_SDR_CONSTRAINED
 import androidx.camera.camera2.internal.HLG10_UNCONSTRAINED
 import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.core.DynamicRange
 import com.google.common.truth.Truth
 import org.junit.Assert
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
-import org.robolectric.shadows.ShadowCameraCharacteristics
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class DynamicRangeProfilesCompatTest {
 
     private val cameraId = CameraId.fromCamera1Id(0)
@@ -185,7 +188,8 @@ class DynamicRangeProfilesCompatTest {
     @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
     @Test
     fun producesNullDynamicRangeProfilesFromNullCharacteristics() {
-        val cameraMetadata = FakeCameraMetadata(cameraId = cameraId)
+        val cameraMetadata =
+            FakeCameraMetadata.fromTemplate(template = HighEndDeviceTemplate, cameraId = cameraId)
 
         val dynamicRangeProfilesCompat =
             DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
@@ -197,13 +201,15 @@ class DynamicRangeProfilesCompatTest {
     @Test
     fun canProduceDynamicRangesCompatFromCharacteristics() {
         val cameraMetadata =
-            FakeCameraMetadata(
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
                 cameraId = cameraId,
-                characteristics =
-                    mutableMapOf(
-                        CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                            HLG10_CONSTRAINED
-                    ),
+                characteristicsOverrides =
+                    TEN_BIT_CAPABILITIES +
+                        mapOf(
+                            CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                HLG10_CONSTRAINED
+                        ),
             )
 
         val dynamicRangeProfilesCompat =
@@ -213,9 +219,34 @@ class DynamicRangeProfilesCompatTest {
             .isEqualTo(HLG10_CONSTRAINED)
     }
 
+    // b/570642640: Some devices populate the dynamic range profiles without advertising the
+    // DYNAMIC_RANGE_TEN_BIT capability. The profiles must be ignored in that case.
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun ignoresDynamicRangeProfiles_whenTenBitCapabilityIsAbsent() {
+        val cameraMetadata =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides =
+                    mapOf(
+                        CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                            HLG10_UNCONSTRAINED
+                    ),
+            )
+
+        val dynamicRangeProfilesCompat =
+            DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
+
+        Truth.assertThat(dynamicRangeProfilesCompat.supportedDynamicRanges)
+            .containsExactly(DynamicRange.SDR)
+        Truth.assertThat(dynamicRangeProfilesCompat.toDynamicRangeProfiles()).isNull()
+    }
+
     @Test
     fun alwaysSupportsOnlySdrWithoutDynamicRangeProfilesInCharacteristics() {
-        val cameraMetadata = FakeCameraMetadata(cameraId = cameraId)
+        val cameraMetadata =
+            FakeCameraMetadata.fromTemplate(template = HighEndDeviceTemplate, cameraId = cameraId)
 
         val dynamicRangeProfilesCompat =
             DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
@@ -232,13 +263,17 @@ class DynamicRangeProfilesCompatTest {
 
     @Test
     fun unsupportedDynamicRangeAlwaysThrowsException() {
-        val characteristics = mutableMapOf<CameraCharacteristics.Key<*>, Any?>()
+        val characteristics = TEN_BIT_CAPABILITIES.toMutableMap()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             characteristics[CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES] =
                 DOLBY_VISION_8B_UNCONSTRAINED
         }
         val cameraMetadata =
-            FakeCameraMetadata(cameraId = cameraId, characteristics = characteristics)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristics,
+            )
 
         val dynamicRangeProfilesCompat =
             DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
@@ -264,13 +299,17 @@ class DynamicRangeProfilesCompatTest {
 
     @Test
     fun sdrHasNoExtraLatency() {
-        val characteristics = mutableMapOf<CameraCharacteristics.Key<*>, Any?>()
+        val characteristics = TEN_BIT_CAPABILITIES.toMutableMap()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             characteristics[CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES] =
                 HLG10_CONSTRAINED
         }
         val cameraMetadata =
-            FakeCameraMetadata(cameraId = cameraId, characteristics = characteristics)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristics,
+            )
         val dynamicRangeProfilesCompat =
             DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
 
@@ -280,13 +319,17 @@ class DynamicRangeProfilesCompatTest {
 
     @Test
     fun sdrHasSdrConstraint_whenConcurrentDynamicRangesNotSupported() {
-        val characteristics = mutableMapOf<CameraCharacteristics.Key<*>, Any?>()
+        val characteristics = TEN_BIT_CAPABILITIES.toMutableMap()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             characteristics[CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES] =
                 HLG10_CONSTRAINED
         }
         val cameraMetadata =
-            FakeCameraMetadata(cameraId = cameraId, characteristics = characteristics)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristics,
+            )
         val dynamicRangeProfilesCompat =
             DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
 
@@ -297,11 +340,49 @@ class DynamicRangeProfilesCompatTest {
             )
             .containsExactly(DynamicRange.SDR)
     }
-}
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-fun ShadowCameraCharacteristics.addDynamicRangeProfiles(
-    dynamicRangeProfiles: DynamicRangeProfiles
-) {
-    set(CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES, dynamicRangeProfiles)
+    /**
+     * Verifies that the [DynamicRangeProfilesCompat] utility filters out unrecognized dynamic range
+     * profile constants reported by the device (e.g., simulating future profile IDs).
+     *
+     * This ensures **forward compatibility** and prevents application crashes when a device reports
+     * profiles not yet known to the current CameraX version. See b/463465353.
+     */
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun filtersOutUnknownDynamicRangeProfiles() {
+        // The DynamicRangeProfiles constructor validates profile values and throws exception if
+        // unknown values are used. Use mock instead.
+        val mockDynamicRangeProfiles = mock(DynamicRangeProfiles::class.java)
+        val unknownProfile = 99999L
+        `when`(mockDynamicRangeProfiles.supportedProfiles).thenReturn(setOf(HLG10, unknownProfile))
+
+        val characteristics = TEN_BIT_CAPABILITIES.toMutableMap()
+        characteristics[CameraCharacteristics.REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES] =
+            mockDynamicRangeProfiles
+
+        val cameraMetadata =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristics,
+            )
+        val dynamicRangeProfilesCompat =
+            DynamicRangeProfilesCompat.fromCameraMetaData(cameraMetadata)
+
+        // The compat layer should filter out the 'unknownProfile' and only return the HLG_10_BIT.
+        Truth.assertThat(dynamicRangeProfilesCompat.supportedDynamicRanges)
+            .containsExactly(DynamicRange.HLG_10_BIT)
+    }
+
+    private companion object {
+        val TEN_BIT_CAPABILITIES: Map<CameraCharacteristics.Key<*>, Any?> =
+            mapOf(
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                    intArrayOf(
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE,
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT,
+                    )
+            )
+    }
 }

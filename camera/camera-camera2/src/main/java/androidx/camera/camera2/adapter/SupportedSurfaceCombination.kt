@@ -35,8 +35,8 @@ import androidx.camera.camera2.adapter.SupportedSurfaceCombination.CheckingMetho
 import androidx.camera.camera2.adapter.SupportedSurfaceCombination.CheckingMethod.WITHOUT_FEATURE_COMBO_FIRST_AND_THEN_WITH_IT
 import androidx.camera.camera2.adapter.SupportedSurfaceCombination.CheckingMethod.WITH_FEATURE_COMBO
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
+import androidx.camera.camera2.compat.quirk.CameraQuirks
 import androidx.camera.camera2.compat.workaround.ExtraSupportedSurfaceCombinationsContainer
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.compat.workaround.ResolutionCorrector
 import androidx.camera.camera2.compat.workaround.TargetAspectRatio
 import androidx.camera.camera2.impl.Camera2Logger
@@ -47,6 +47,7 @@ import androidx.camera.camera2.internal.StreamUseCaseUtil
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.CameraMetadata.Companion.supportsPreviewStabilization
 import androidx.camera.core.DynamicRange
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.featuregroup.impl.FeatureCombinationQuery
 import androidx.camera.core.featuregroup.impl.FeatureCombinationQuery.Companion.createSessionConfigBuilder
 import androidx.camera.core.featuregroup.impl.feature.FpsRangeFeature
@@ -54,6 +55,7 @@ import androidx.camera.core.impl.AttachedSurfaceInfo
 import androidx.camera.core.impl.CameraMode
 import androidx.camera.core.impl.EncoderProfilesProvider
 import androidx.camera.core.impl.FrameRates.FRAME_RATE_UNLIMITED
+import androidx.camera.core.impl.ImageCaptureConfig
 import androidx.camera.core.impl.ImageFormatConstants
 import androidx.camera.core.impl.SessionConfig
 import androidx.camera.core.impl.SessionConfig.SESSION_TYPE_HIGH_SPEED
@@ -70,6 +72,7 @@ import androidx.camera.core.impl.SurfaceSizeDefinition
 import androidx.camera.core.impl.SurfaceStreamSpecQueryResult
 import androidx.camera.core.impl.UseCaseConfig
 import androidx.camera.core.impl.stabilization.StabilizationMode
+import androidx.camera.core.impl.stabilization.VideoStabilization
 import androidx.camera.core.impl.utils.AspectRatioUtil
 import androidx.camera.core.impl.utils.CompareSizesByArea
 import androidx.camera.core.internal.utils.SizeUtil
@@ -99,6 +102,9 @@ public class SupportedSurfaceCombination(
     private val cameraMetadata: CameraMetadata,
     private val encoderProfilesProvider: EncoderProfilesProvider,
     private val featureCombinationQuery: FeatureCombinationQuery,
+    private val extraSupportedSurfaceCombinationsContainer:
+        ExtraSupportedSurfaceCombinationsContainer =
+        ExtraSupportedSurfaceCombinationsContainer(),
 ) {
     private val cameraId = cameraMetadata.camera.value
     private val hardwareLevel =
@@ -126,13 +132,15 @@ public class SupportedSurfaceCombination(
     internal lateinit var surfaceSizeDefinition: SurfaceSizeDefinition
     private val surfaceSizeDefinitionFormats = mutableListOf<Int>()
     private val streamConfigurationMapCompat = getStreamConfigurationMapCompat()
-    private val extraSupportedSurfaceCombinationsContainer =
-        ExtraSupportedSurfaceCombinationsContainer()
+    private val cameraQuirks = CameraQuirks(cameraMetadata, streamConfigurationMapCompat)
     private val displayInfoManager = DisplayInfoManager.getInstance(context)
     private val resolutionCorrector = ResolutionCorrector()
     private val targetAspectRatio: TargetAspectRatio = TargetAspectRatio()
     private val dynamicRangeResolver: DynamicRangeResolver = DynamicRangeResolver(cameraMetadata)
     private val highSpeedResolver: HighSpeedResolver = HighSpeedResolver(cameraMetadata)
+
+    private val zslIntersectionSizes: List<Size> =
+        ZslUtil.computeZslIntersectionSizes(cameraMetadata, ImageFormat.PRIVATE)
 
     init {
         checkCapabilities()
@@ -233,8 +241,10 @@ public class SupportedSurfaceCombination(
                             } ?: FpsRangeFeature.DEFAULT_FPS_RANGE
                         )
 
-                        if (featureSettings.isPreviewStabilizationOn) {
+                        if (featureSettings.videoStabilization == VideoStabilization.PREVIEW) {
                             setPreviewStabilization(StabilizationMode.ON)
+                        } else if (featureSettings.videoStabilization == VideoStabilization.ON) {
+                            setVideoStabilization(StabilizationMode.ON)
                         }
                     }
 
@@ -296,10 +306,7 @@ public class SupportedSurfaceCombination(
         var supportedSurfaceCombinations: MutableList<SurfaceCombination> = mutableListOf()
         if (featureSettings.requiresFeatureComboQuery) {
             supportedSurfaceCombinations.addAll(
-                getQueryableFcqCombinations(
-                    cameraMetadata,
-                    featureSettings.isPreviewStabilizationOn,
-                )
+                getQueryableFcqCombinations(cameraMetadata, featureSettings.videoStabilization)
             )
         } else if (featureSettings.isUltraHdrOn) {
             if (surfaceCombinationsUltraHdr.isEmpty()) {
@@ -324,7 +331,7 @@ public class SupportedSurfaceCombination(
                 }
                 else -> {
                     supportedSurfaceCombinations.addAll(
-                        if (featureSettings.isPreviewStabilizationOn)
+                        if (featureSettings.videoStabilization == VideoStabilization.PREVIEW)
                             previewStabilizationSurfaceCombinations
                         else surfaceCombinations
                     )
@@ -372,25 +379,26 @@ public class SupportedSurfaceCombination(
      * @param attachedSurfaces the existing surfaces.
      * @param newUseCaseConfigsSupportedSizeMap newly added UseCaseConfig to supported output sizes
      *   map.
-     * @param isPreviewStabilizationOn whether the preview stabilization is enabled.
+     * @param videoStabilization the video stabilization mode.
      * @param hasVideoCapture whether the use cases has video capture.
      * @param isFeatureComboInvocation whether the code flow involves CameraX feature combo API
      *   (e.g. [androidx.camera.core.SessionConfig.requiredFeatureGroup]).
-     * @param findMaxSupportedFrameRate whether to find the max supported frame rate. If this is
-     *   true, the target frame rate settings will be ignored. If false, the returned value of
-     *   [SurfaceStreamSpecQueryResult.maxSupportedFrameRate] is undetermined.
+     * @param findSupportedFrameRateRanges whether to find the supported frame rate ranges. If this
+     *   is true, the target frame rate settings will be ignored. If false, the returned value of
+     *   [SurfaceStreamSpecQueryResult.supportedFrameRateRanges] will be null.
      * @return a [SurfaceStreamSpecQueryResult].
      * @throws IllegalArgumentException if the suggested solution for newUseCaseConfigs cannot be
      *   found. This may be due to no available output size or no available surface combination.
      */
+    @androidx.annotation.OptIn(androidx.camera.core.ExperimentalZeroShutterLag::class)
     public fun getSuggestedStreamSpecifications(
         cameraMode: Int,
         attachedSurfaces: List<AttachedSurfaceInfo>,
         newUseCaseConfigsSupportedSizeMap: Map<UseCaseConfig<*>, List<Size>>,
-        isPreviewStabilizationOn: Boolean = false,
+        videoStabilization: VideoStabilization = VideoStabilization.UNSPECIFIED,
         hasVideoCapture: Boolean = false,
         isFeatureComboInvocation: Boolean,
-        findMaxSupportedFrameRate: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): SurfaceStreamSpecQueryResult {
         // Refresh Preview Size based on current display configurations.
         refreshPreviewSize()
@@ -402,12 +410,37 @@ public class SupportedSurfaceCombination(
             )
         // Filter out unsupported sizes for high-speed at the beginning to ensure correct
         // resolution selection later. High-speed session requires all surface sizes to be the same.
-        val filteredNewUseCaseConfigsSupportedSizeMap =
+        var filteredNewUseCaseConfigsSupportedSizeMap =
             if (isHighSpeedOn) {
                 highSpeedResolver.filterCommonSupportedSizes(newUseCaseConfigsSupportedSizeMap)
             } else {
                 newUseCaseConfigsSupportedSizeMap
             }
+
+        val isZslOn =
+            StreamUseCaseUtil.containsZslUseCase(
+                attachedSurfaces,
+                newUseCaseConfigsSupportedSizeMap.keys.toList(),
+            )
+
+        val zslIntersection = zslIntersectionSizes
+        if (zslIntersection.isNotEmpty() && isZslOn) {
+            filteredNewUseCaseConfigsSupportedSizeMap =
+                filteredNewUseCaseConfigsSupportedSizeMap.mapValues { (useCaseConfig, sizes) ->
+                    val isZsl =
+                        useCaseConfig is ImageCaptureConfig &&
+                            useCaseConfig.hasCaptureMode() &&
+                            useCaseConfig.captureMode ==
+                                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG &&
+                            !useCaseConfig.isZslDisabled(false)
+
+                    if (isZsl) {
+                        sizes.filter { zslIntersection.contains(it) }
+                    } else {
+                        sizes
+                    }
+                }
+        }
 
         val newUseCaseConfigs = filteredNewUseCaseConfigsSupportedSizeMap.keys.toList()
 
@@ -426,9 +459,10 @@ public class SupportedSurfaceCombination(
 
         // Calculates the target FPS range
         val (isStrictFpsRequired, targetFpsRange) =
-            if (findMaxSupportedFrameRate) {
-                // In finding maxFps mode, ignore targetFpsRange and isStrictFpsRequired so that the
-                // calculations won't be interrupted by any frame rate checks.
+            if (findSupportedFrameRateRanges) {
+                // When finding supported frame rate ranges, ignore targetFpsRange and
+                // isStrictFpsRequired so that the calculations won't be interrupted by any frame
+                // rate checks.
                 false to FRAME_RATE_RANGE_UNSPECIFIED
             } else {
                 val isStrictFpsRequired = isStrictFpsRequired(attachedSurfaces, newUseCaseConfigs)
@@ -442,9 +476,10 @@ public class SupportedSurfaceCombination(
                 isStrictFpsRequired to targetFpsRange
             }
 
+        val isPreviewStabilizationOn = videoStabilization == VideoStabilization.PREVIEW
+
         Camera2Logger.debug {
             "getSuggestedStreamSpecifications: " +
-                "isPreviewStabilizationOn = $isPreviewStabilizationOn, " +
                 "isPreviewStabilizationSupported = $isPreviewStabilizationSupported, " +
                 "isFeatureComboInvocation = $isFeatureComboInvocation"
         }
@@ -463,7 +498,7 @@ public class SupportedSurfaceCombination(
                 cameraMode = cameraMode,
                 hasVideoCapture = hasVideoCapture,
                 resolvedDynamicRanges = resolvedDynamicRanges,
-                isPreviewStabilizationOn = isPreviewStabilizationOn,
+                videoStabilization = videoStabilization,
                 isUltraHdrOn = isUltraHdrOn,
                 isHighSpeedOn = isHighSpeedOn,
                 isFeatureComboInvocation = isFeatureComboInvocation,
@@ -476,7 +511,7 @@ public class SupportedSurfaceCombination(
             getCheckingMethod(
                 resolvedDynamicRanges.values,
                 targetFpsRange,
-                isPreviewStabilizationOn,
+                videoStabilization,
                 isUltraHdrOn,
                 isFeatureComboInvocation,
             )
@@ -489,7 +524,7 @@ public class SupportedSurfaceCombination(
             newUseCaseConfigs,
             useCasesPriorityOrder,
             resolvedDynamicRanges,
-            findMaxSupportedFrameRate,
+            findSupportedFrameRateRanges,
         )
     }
 
@@ -521,7 +556,7 @@ public class SupportedSurfaceCombination(
         newUseCaseConfigs: List<UseCaseConfig<*>>,
         useCasesPriorityOrder: List<Int>,
         resolvedDynamicRanges: Map<UseCaseConfig<*>, DynamicRange>,
-        findMaxSupportedFrameRate: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): SurfaceStreamSpecQueryResult {
         Camera2Logger.debug { "resolveSpecsByCheckingMethod: checkingMethod = $checkingMethod" }
 
@@ -534,7 +569,7 @@ public class SupportedSurfaceCombination(
                     newUseCaseConfigs,
                     useCasesPriorityOrder,
                     resolvedDynamicRanges,
-                    findMaxSupportedFrameRate,
+                    findSupportedFrameRateRanges,
                 )
             WITH_FEATURE_COMBO -> {
                 // Use FpsRangeFeature.DEFAULT_FPS_RANGE when Camera2 FCQ checking is required
@@ -561,7 +596,7 @@ public class SupportedSurfaceCombination(
                     newUseCaseConfigs,
                     useCasesPriorityOrder,
                     resolvedDynamicRanges,
-                    findMaxSupportedFrameRate,
+                    findSupportedFrameRateRanges,
                 )
             }
             WITHOUT_FEATURE_COMBO_FIRST_AND_THEN_WITH_IT -> {
@@ -573,7 +608,7 @@ public class SupportedSurfaceCombination(
                         newUseCaseConfigs,
                         useCasesPriorityOrder,
                         resolvedDynamicRanges,
-                        findMaxSupportedFrameRate,
+                        findSupportedFrameRateRanges,
                     )
                 } catch (e: IllegalArgumentException) {
                     Camera2Logger.debug(e) {
@@ -588,7 +623,7 @@ public class SupportedSurfaceCombination(
                         newUseCaseConfigs,
                         useCasesPriorityOrder,
                         resolvedDynamicRanges,
-                        findMaxSupportedFrameRate,
+                        findSupportedFrameRateRanges,
                     )
                 }
             }
@@ -611,7 +646,7 @@ public class SupportedSurfaceCombination(
         newUseCaseConfigs: List<UseCaseConfig<*>>,
         useCasesPriorityOrder: List<Int>,
         resolvedDynamicRanges: Map<UseCaseConfig<*>, DynamicRange>,
-        findMaxSupportedFrameRate: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): SurfaceStreamSpecQueryResult {
         Camera2Logger.debug { "resolveSpecsBySettings: featureSettings = $featureSettings" }
 
@@ -638,7 +673,7 @@ public class SupportedSurfaceCombination(
             filterSupportedSizes(
                 filteredNewUseCaseConfigsSupportedSizeMap,
                 featureSettings,
-                /*forceUniqueMaxFpsFiltering=*/ findMaxSupportedFrameRate,
+                /*forceUniqueMaxFpsFiltering=*/ findSupportedFrameRateRanges,
             )
         val supportedOutputSizesList =
             getSupportedOutputSizesList(
@@ -692,7 +727,7 @@ public class SupportedSurfaceCombination(
                 featureSettings,
                 orderedSurfaceConfigListForStreamUseCase,
                 resolvedDynamicRanges,
-                findMaxSupportedFrameRate,
+                findSupportedFrameRateRanges,
             )
 
         require(bestSizesAndFps != null) {
@@ -727,14 +762,14 @@ public class SupportedSurfaceCombination(
         return SurfaceStreamSpecQueryResult(
             useCaseStreamSpecs = suggestedStreamSpecMap,
             attachedSurfaceStreamSpecs = attachedSurfaceStreamSpecMap,
-            maxSupportedFrameRate = bestSizesAndFps.maxFpsForAllSizes,
+            supportedFrameRateRanges = bestSizesAndFps.supportedFrameRateRanges,
         )
     }
 
     private fun getCheckingMethod(
         dynamicRanges: Collection<DynamicRange>,
         fps: Range<Int>?,
-        isPreviewStabilizationOn: Boolean,
+        videoStabilization: VideoStabilization,
         isUltraHdrOn: Boolean,
         isFeatureComboInvocation: Boolean,
     ): CheckingMethod {
@@ -752,7 +787,10 @@ public class SupportedSurfaceCombination(
         if (fps?.getUpper() == 60) {
             count++
         }
-        if (isPreviewStabilizationOn) {
+        if (
+            videoStabilization == VideoStabilization.ON ||
+                videoStabilization == VideoStabilization.PREVIEW
+        ) {
             count++
         }
         if (isUltraHdrOn) {
@@ -773,14 +811,14 @@ public class SupportedSurfaceCombination(
      *
      * @param cameraMode the working camera mode.
      * @param resolvedDynamicRanges the resolved dynamic range list of the newly added UseCases
-     * @param isPreviewStabilizationOn whether the preview stabilization is enabled.
+     * @param videoStabilization the video stabilization mode.
      * @param isUltraHdrOn whether the Ultra HDR image capture is enabled.
      */
     private fun createFeatureSettings(
         @CameraMode.Mode cameraMode: Int,
         hasVideoCapture: Boolean,
         resolvedDynamicRanges: Map<UseCaseConfig<*>, DynamicRange>,
-        isPreviewStabilizationOn: Boolean,
+        videoStabilization: VideoStabilization,
         isUltraHdrOn: Boolean,
         isHighSpeedOn: Boolean,
         isFeatureComboInvocation: Boolean,
@@ -794,7 +832,7 @@ public class SupportedSurfaceCombination(
                 cameraMode,
                 requiredMaxBitDepth,
                 hasVideoCapture,
-                isPreviewStabilizationOn,
+                videoStabilization,
                 isUltraHdrOn,
                 isHighSpeedOn,
                 isFeatureComboInvocation = isFeatureComboInvocation,
@@ -1093,6 +1131,16 @@ public class SupportedSurfaceCombination(
         featureSettings: FeatureSettings,
         forceUniqueMaxFpsFiltering: Boolean = false,
     ): Map<UseCaseConfig<*>, List<Size>> {
+        if (featureSettings.isHighSpeedOn) {
+            // High-speed sessions require all streams to adopt the exact same size. Independent
+            // filtering relies on strict descending area ordering. Differences in sorting order
+            // between use cases in newUseCaseConfigsSupportedSizeMap (e.g., due to aspect-ratio
+            // preferences) can cause a size to be filtered in one use case but kept in another,
+            // resulting in an empty size intersection when resolving common supported sizes later
+            // in getSuggestedStreamSpecifications.
+            return newUseCaseConfigsSupportedSizeMap
+        }
+
         val filteredUseCaseConfigToSupportedSizesMap = mutableMapOf<UseCaseConfig<*>, List<Size>>()
         for (useCaseConfig in newUseCaseConfigsSupportedSizeMap.keys) {
             val reducedSizeList = mutableListOf<Size>()
@@ -1214,7 +1262,7 @@ public class SupportedSurfaceCombination(
         featureSettings: FeatureSettings,
         orderedSurfaceConfigListForStreamUseCase: List<SurfaceConfig>?,
         resolvedDynamicRanges: Map<UseCaseConfig<*>, DynamicRange>,
-        findMaxFpsForAllSizes: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): BestSizesAndMaxFpsForConfigs? {
         var bestSizes: List<Size>? = null
         var maxFpsForBestSizes = FRAME_RATE_UNLIMITED
@@ -1222,7 +1270,7 @@ public class SupportedSurfaceCombination(
         var maxFpsForStreamUseCase = FRAME_RATE_UNLIMITED
         var supportedSizesFound = false
         var supportedSizesForStreamUseCaseFound = false
-        var maxFpsForAllSizes = Int.MAX_VALUE
+        val supportedFrameRateRanges = mutableSetOf<Range<Int>>()
 
         // Transform use cases to SurfaceConfig list and find the first (best) workable combination
         for (possibleSizeList in allPossibleSizeArrangements) {
@@ -1250,11 +1298,18 @@ public class SupportedSurfaceCombination(
                     existingSurfaceFrameRateCeiling,
                     featureSettings.isHighSpeedOn,
                 )
+            val configSupportedFpsRanges =
+                getSupportedFpsRangesFor(
+                    featureSettings,
+                    attachedSurfaces.map { it.size } + possibleSizeList,
+                    currentConfigFrameRateCeiling,
+                )
             val isConfigFrameRateAcceptable =
                 isConfigFrameRateAcceptable(
+                    featureSettings,
                     existingSurfaceFrameRateCeiling,
-                    featureSettings.targetFpsRange,
                     currentConfigFrameRateCeiling,
+                    configSupportedFpsRanges,
                 )
 
             val dynamicRangesBySurfaceConfig = mutableMapOf<SurfaceConfig, DynamicRange>()
@@ -1278,12 +1333,8 @@ public class SupportedSurfaceCombination(
                     )
                 }
 
-            if (findMaxFpsForAllSizes && isSupported) {
-                if (maxFpsForAllSizes == Int.MAX_VALUE) {
-                    maxFpsForAllSizes = currentConfigFrameRateCeiling
-                } else if (maxFpsForAllSizes < currentConfigFrameRateCeiling) {
-                    maxFpsForAllSizes = currentConfigFrameRateCeiling
-                }
+            if (findSupportedFrameRateRanges && isSupported) {
+                supportedFrameRateRanges.addAll(configSupportedFpsRanges)
             }
 
             // Find the same possible size arrangement that is supported by stream use case again
@@ -1308,8 +1359,8 @@ public class SupportedSurfaceCombination(
                     supportedSizesFound = true
 
                     // if we have a configuration where the max fps is acceptable for our target,
-                    // break. But never break when findMaxFpsForAllSizes flag is set.
-                    if (supportedSizesForStreamUseCaseFound && !findMaxFpsForAllSizes) {
+                    // break. But never break when findSupportedFrameRateRanges flag is set.
+                    if (supportedSizesForStreamUseCaseFound && !findSupportedFrameRateRanges) {
                         break
                     }
                 }
@@ -1339,8 +1390,8 @@ public class SupportedSurfaceCombination(
                     maxFpsForStreamUseCase = currentConfigFrameRateCeiling
                     bestSizesForStreamUseCase = possibleSizeList
                     supportedSizesForStreamUseCaseFound = true
-                    // Never break when findMaxFpsForAllSizes flag is set.
-                    if (supportedSizesFound && !findMaxFpsForAllSizes) {
+                    // Never break when findSupportedFrameRateRanges flag is set.
+                    if (supportedSizesFound && !findSupportedFrameRateRanges) {
                         break
                     }
                 }
@@ -1367,37 +1418,76 @@ public class SupportedSurfaceCombination(
             bestSizesForStreamUseCase,
             maxFpsForBestSizes,
             maxFpsForStreamUseCase,
-            maxFpsForAllSizes,
+            if (findSupportedFrameRateRanges) supportedFrameRateRanges else null,
         )
     }
 
-    private fun isConfigFrameRateAcceptable(
-        existingSurfaceFrameRateCeiling: Int,
-        targetFpsRange: Range<Int>,
-        currentConfigFrameRateCeiling: Int,
-    ): Boolean {
-        var isConfigFrameRateAcceptable = true
-        if (targetFpsRange != FRAME_RATE_RANGE_UNSPECIFIED) {
-            // TODO: b/402372530 - currentConfigFrameRateCeiling < targetFpsRange.getUpper() to
-            //  return false means that there should still be other better choice because
-            //  currentConfigFrameRateCeiling is still smaller than both maxSupportedFps and
-            //  targetFpsRange.getUpper(). However, for feature combo cases, we should strictly
-            //  maintain the target FPS range being fully supported. It doesn't need to be handled
-            //  right now though since feature combo API supports lower == upper case (i.e. FPS_60)
-            //  only right now.
-            if (
-                currentConfigFrameRateCeiling < existingSurfaceFrameRateCeiling &&
-                    currentConfigFrameRateCeiling < targetFpsRange.upper
-            ) {
-                // if the max fps before adding new use cases supports our target fps range
-                // BUT the max fps of the new configuration is below
-                // our target fps range, we'll want to check the next configuration until we
-                // get one that supports our target FPS
-                isConfigFrameRateAcceptable = false
+    /**
+     * Returns the frame rate ranges that the device can run with the given surface sizes.
+     *
+     * This is the only place where regular and high-speed sessions differ when evaluating frame
+     * rates, due to how Camera2 exposes the information:
+     * - Regular session: the device-wide
+     *   [CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES] applies to all sizes,
+     *   bounded only by the per-size minimum frame duration (i.e. [frameRateCeiling]).
+     * - High-speed session: each size has its own explicit list of ranges from
+     *   [android.hardware.camera2.params.StreamConfigurationMap.getHighSpeedVideoFpsRangesFor]. A
+     *   size is NOT guaranteed to support lower ranges than its maximum, e.g. 1080p may only
+     *   support [240, 240] but not [120, 120].
+     *
+     * @param featureSettings the feature settings, used to determine the session type.
+     * @param surfaceSizes the sizes of all surfaces in the configuration.
+     * @param frameRateCeiling the maximum frame rate of the configuration.
+     * @return the supported frame rate ranges whose upper bound doesn't exceed [frameRateCeiling].
+     */
+    private fun getSupportedFpsRangesFor(
+        featureSettings: FeatureSettings,
+        surfaceSizes: List<Size>,
+        frameRateCeiling: Int,
+    ): List<Range<Int>> {
+        val candidateRanges =
+            if (featureSettings.isHighSpeedOn) {
+                highSpeedResolver.getFrameRateRangesFor(surfaceSizes)
+            } else {
+                cameraMetadata[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]
             }
+        return candidateRanges?.filter { it.upper <= frameRateCeiling } ?: emptyList()
+    }
+
+    /**
+     * Checks whether a configuration's frame rate capability is acceptable for the target frame
+     * rate in [featureSettings].
+     * - If the target frame rate is unspecified, any configuration is acceptable.
+     * - If strict frame rate is required, the configuration must support the exact target range.
+     * - Otherwise (best-effort), a configuration is acceptable as long as its frame rate ceiling
+     *   isn't the limiting factor. The closest device-supported range is resolved later by
+     *   [getClosestSupportedDeviceFrameRate].
+     */
+    private fun isConfigFrameRateAcceptable(
+        featureSettings: FeatureSettings,
+        existingSurfaceFrameRateCeiling: Int,
+        currentConfigFrameRateCeiling: Int,
+        configSupportedFpsRanges: List<Range<Int>>,
+    ): Boolean {
+        val targetFpsRange = featureSettings.targetFpsRange
+        if (targetFpsRange == FRAME_RATE_RANGE_UNSPECIFIED) {
+            return true
         }
 
-        return isConfigFrameRateAcceptable
+        if (featureSettings.isStrictFpsRequired) {
+            return configSupportedFpsRanges.contains(targetFpsRange)
+        }
+
+        // Best-effort: accept the first (i.e. largest) configuration that either
+        // - doesn't lower the frame rate ceiling of the existing surfaces. A configuration's
+        //   ceiling can't exceed that of the existing surfaces, so no other configuration can get
+        //   closer to the target, or
+        // - still reaches the target upper bound.
+        // Otherwise, the new surfaces are what limits the target FPS, so check the next
+        // configuration.
+        val isExistingCeilingKept = existingSurfaceFrameRateCeiling <= currentConfigFrameRateCeiling
+        val isTargetWithinCeiling = targetFpsRange.upper <= currentConfigFrameRateCeiling
+        return isExistingCeilingKept || isTargetWithinCeiling
     }
 
     private fun generateSuggestedStreamSpecMap(
@@ -1585,7 +1675,7 @@ public class SupportedSurfaceCombination(
                 return FRAME_RATE_UNLIMITED
             }
         }
-        return (1_000_000_000.0 / minFrameDuration).toInt()
+        return (1_000_000_000.0 / minFrameDuration + 0.5).toInt()
     }
 
     /**
@@ -2007,7 +2097,9 @@ public class SupportedSurfaceCombination(
     private fun generateStreamUseCaseSupportedCombinationList() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             surfaceCombinationsStreamUseCase.addAll(
-                GuaranteedConfigurationsUtil.getStreamUseCaseSupportedCombinationList()
+                GuaranteedConfigurationsUtil.getStreamUseCaseSupportedCombinationList(
+                    cameraQuirks.quirks
+                )
             )
         }
     }
@@ -2152,7 +2244,7 @@ public class SupportedSurfaceCombination(
         val map =
             cameraMetadata[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
                 ?: throw IllegalArgumentException("Cannot retrieve SCALER_STREAM_CONFIGURATION_MAP")
-        return StreamConfigurationMapCompat(map, OutputSizesCorrector(cameraMetadata, map))
+        return StreamConfigurationMapCompat(map, cameraMetadata)
     }
 
     /**
@@ -2165,10 +2257,10 @@ public class SupportedSurfaceCombination(
         val map = streamConfigurationMapCompat.toStreamConfigurationMap()
         val videoSizeArr =
             runCatching {
-                    // b/378508360: try-catch to workaround the exception when using
-                    // StreamConfigurationMap provided by Robolectric.
-                    map?.getOutputSizes(MediaRecorder::class.java)
-                }
+                // b/378508360: try-catch to workaround the exception when using
+                // StreamConfigurationMap provided by Robolectric.
+                map?.getOutputSizes(MediaRecorder::class.java)
+            }
                 .getOrNull() ?: return null
         Arrays.sort(videoSizeArr, CompareSizesByArea(true))
         for (size in videoSizeArr) {
@@ -2276,22 +2368,22 @@ public class SupportedSurfaceCombination(
         aspectRatio: Rational? = null,
     ): Array<Size>? {
         return runCatching {
-                // b/378508360: try-catch to workaround the exception when using
-                // StreamConfigurationMap provided by Robolectric.
-                if (imageFormat == ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE) {
-                    // This is a little tricky that 0x22 that is internal defined in
-                    // StreamConfigurationMap.java to be equal to ImageFormat.PRIVATE that is
-                    // public
-                    // after Android level 23 but not public in Android L. Use {@link
-                    // SurfaceTexture}
-                    // or {@link MediaCodec} will finally mapped to 0x22 in
-                    // StreamConfigurationMap to
-                    // retrieve the output sizes information.
-                    map?.getOutputSizes(SurfaceTexture::class.java)
-                } else {
-                    map?.getOutputSizes(imageFormat)
-                }
+            // b/378508360: try-catch to workaround the exception when using
+            // StreamConfigurationMap provided by Robolectric.
+            if (imageFormat == ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE) {
+                // This is a little tricky that 0x22 that is internal defined in
+                // StreamConfigurationMap.java to be equal to ImageFormat.PRIVATE that is
+                // public
+                // after Android level 23 but not public in Android L. Use {@link
+                // SurfaceTexture}
+                // or {@link MediaCodec} will finally mapped to 0x22 in
+                // StreamConfigurationMap to
+                // retrieve the output sizes information.
+                map?.getOutputSizes(SurfaceTexture::class.java)
+            } else {
+                map?.getOutputSizes(imageFormat)
             }
+        }
             .getOrNull()
             ?.run {
                 if (aspectRatio != null) {
@@ -2360,13 +2452,13 @@ public class SupportedSurfaceCombination(
      * @param requiredMaxBitDepth The required maximum bit depth for any non-RAW stream attached to
      *   the camera. A value of [DynamicRange.BIT_DEPTH_10_BIT] corresponds to the camera capability
      *   [CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT].
-     * @param isPreviewStabilizationOn Whether the preview stabilization is enabled.
+     * @param videoStabilization The video stabilization mode.
      */
     public data class FeatureSettings(
         @CameraMode.Mode val cameraMode: Int,
         val requiredMaxBitDepth: Int,
         val hasVideoCapture: Boolean = false,
-        val isPreviewStabilizationOn: Boolean = false,
+        val videoStabilization: VideoStabilization = VideoStabilization.UNSPECIFIED,
         val isUltraHdrOn: Boolean = false,
         val isHighSpeedOn: Boolean = false,
         val isFeatureComboInvocation: Boolean = false,
@@ -2380,7 +2472,7 @@ public class SupportedSurfaceCombination(
         val bestSizesForStreamUseCase: List<Size>?,
         val maxFpsForBestSizes: Int,
         val maxFpsForStreamUseCase: Int,
-        val maxFpsForAllSizes: Int,
+        val supportedFrameRateRanges: Set<Range<Int>>?,
     )
 
     internal enum class CheckingMethod {

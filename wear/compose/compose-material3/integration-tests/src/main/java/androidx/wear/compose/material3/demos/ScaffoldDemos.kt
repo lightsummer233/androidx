@@ -17,10 +17,10 @@
 package androidx.wear.compose.material3.demos
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberOverscrollEffect
@@ -37,18 +37,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerState
 import androidx.wear.compose.foundation.pager.VerticalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
+import androidx.wear.compose.integration.demos.common.Centralize
 import androidx.wear.compose.integration.demos.common.ComposableDemo
 import androidx.wear.compose.material3.AnimatedPage
 import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.AppScaffoldDefaults
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.PagerScaffoldDefaults
@@ -58,18 +59,29 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.VerticalPagerScaffold
 import androidx.wear.compose.material3.samples.HorizontalPagerScaffoldSample
+import androidx.wear.compose.material3.samples.HorizontalPagerScaffoldWithLowSensitivitySample
 import androidx.wear.compose.material3.samples.ScaffoldSample
-import androidx.wear.compose.material3.samples.ScaffoldWithSLCEdgeButtonSample
 import androidx.wear.compose.material3.samples.ScaffoldWithTLCEdgeButtonSample
 import androidx.wear.compose.material3.samples.VerticalPagerScaffoldSample
+import androidx.wear.compose.material3.samples.VerticalPagerScaffoldWithLowSensitivitySample
+import androidx.wear.compose.material3.timeTextCurvedText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 val ScaffoldDemos =
     listOf(
+        ComposableDemo("AppScaffold (system status bar)") { AppScaffoldSystemStatusBarDemo() },
+        ComposableDemo("AppScaffold (custom time text)") { AppScaffoldCustomTimeTextDemo() },
+        ComposableDemo("AppScaffold (explicit default)") {
+            AppScaffoldExplicitDefaultTimeTextDemo()
+        },
+        ComposableDemo("ScreenScaffold (system status bar)") {
+            ScreenScaffoldSystemStatusBarDemo()
+        },
+        ComposableDemo("ScreenScaffold (custom time text)") { ScreenScaffoldCustomTimeTextDemo() },
+        ComposableDemo("ScreenScaffold (immersive / hidden)") { ScreenScaffoldImmersiveDemo() },
         ComposableDemo("Scaffold Sample") { ScaffoldSample() },
-        ComposableDemo("Screen Scaffold with SLC") { ScaffoldWithSLCEdgeButtonSample() },
-        ComposableDemo("Screen Scaffold Loading SLC") { ScaffoldLoadingSLCEdgeButtonSample() },
+        ComposableDemo("Screen Scaffold Loading TLC") { ScaffoldLoadingTLCEdgeButtonDemo() },
         ComposableDemo("Screen Scaffold with TLC") { ScaffoldWithTLCEdgeButtonSample() },
         ComposableDemo("Screen Scaffold with TLC2") { ScaffoldWithTLCNavigationSample() },
         ComposableDemo("Horizontal Pager Scaffold") {
@@ -84,7 +96,110 @@ val ScaffoldDemos =
         },
         ComposableDemo("Complex Horizontal Pager") { ComplexHorizontalPager() },
         ComposableDemo("Nested Pagers") { NestedPagers() },
+        ComposableDemo("Horizontal Pager (PagerSensitivity.Low)") {
+            HorizontalPagerScaffoldWithLowSensitivitySample(it.navigateBack)
+        },
+        ComposableDemo("Vertical Pager (PagerSensitivity.Low)") {
+            VerticalPagerScaffoldWithLowSensitivitySample()
+        },
     )
+
+@Composable
+fun AppScaffoldSystemStatusBarDemo() {
+    AppScaffold { Centralize { Text("AppScaffold default\n(System status bar enabled)") } }
+}
+
+@Composable
+fun AppScaffoldCustomTimeTextDemo() {
+    AppScaffold(timeText = { TimeText { timeTextCurvedText("CUSTOM TIME") } }) {
+        Centralize { Text("AppScaffold custom time text\n(Status bar disabled)") }
+    }
+}
+
+@Composable
+fun AppScaffoldExplicitDefaultTimeTextDemo() {
+    AppScaffold(timeText = AppScaffoldDefaults.timeText) {
+        Centralize { Text("AppScaffold explicit default\n(System status bar enabled)") }
+    }
+}
+
+@Composable
+fun ScreenScaffoldSystemStatusBarDemo() {
+    AppScaffold {
+        val listState = rememberTransformingLazyColumnState()
+        ScreenScaffold(scrollState = listState) { contentPadding ->
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = contentPadding,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item {
+                    Text(
+                        "ScreenScaffold default\n(Status bar scrolls away)",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                items(15) {
+                    Button(
+                        onClick = {},
+                        label = { Text("Item ${it + 1}") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScreenScaffoldCustomTimeTextDemo() {
+    AppScaffold {
+        val listState = rememberTransformingLazyColumnState()
+        ScreenScaffold(
+            scrollState = listState,
+            timeText = { TimeText { timeTextCurvedText("CUSTOM TIME") } },
+        ) { contentPadding ->
+            TransformingLazyColumn(
+                state = listState,
+                contentPadding = contentPadding,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item {
+                    Text(
+                        "ScreenScaffold custom time text\n(Status bar disabled)",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                items(15) {
+                    Button(
+                        onClick = {},
+                        label = { Text("Item ${it + 1}") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ScreenScaffoldImmersiveDemo() {
+    AppScaffold {
+        ScreenScaffold(timeText = {}) {
+            Centralize {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("ScreenScaffold Immersive")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("(No status bar, no TimeText)")
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun RandomComponent(page: Int) {
@@ -177,7 +292,7 @@ fun VerticalPagerScaffoldFadeOutIndicatorDemo() {
 }
 
 @Composable
-fun ScaffoldLoadingSLCEdgeButtonSample() {
+fun ScaffoldLoadingTLCEdgeButtonDemo() {
     // Simulate the loading of the UI's content
     val loaded = remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -187,18 +302,28 @@ fun ScaffoldLoadingSLCEdgeButtonSample() {
         }
     }
 
-    val loadedListState = rememberScalingLazyListState()
-    val unLoadedListState = rememberScalingLazyListState()
+    val loadedListState = rememberTransformingLazyColumnState()
+    val unLoadedListState = rememberTransformingLazyColumnState()
 
     val listState = if (loaded.value) loadedListState else unLoadedListState
     ScreenScaffold(scrollState = listState, timeText = { TimeText() }) { contentPadding ->
-        ScalingLazyColumn(
+        TransformingLazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
         ) {
             if (loaded.value) {
-                items(10) { Button(onClick = {}, label = { Text("Item ${it + 1}") }) }
+                items(10) {
+                    Button(
+                        onClick = {},
+                        label = { Text("Item ${it + 1}") },
+                        modifier =
+                            Modifier.minimumVerticalContentPadding(
+                                    ButtonDefaults.minimumVerticalListContentPadding
+                                )
+                                .fillMaxWidth(),
+                    )
+                }
             } else {
                 item { Text("Loading...") }
             }
@@ -210,7 +335,8 @@ fun ScaffoldLoadingSLCEdgeButtonSample() {
 fun ComplexHorizontalPager() {
     AppScaffold {
         val pageCount = 3
-        val pagerState = PagerState(currentPage = 0, currentPageOffsetFraction = 0f) { pageCount }
+        val pagerState =
+            rememberPagerState(initialPage = 0, initialPageOffsetFraction = 0f) { pageCount }
 
         HorizontalPagerScaffold(
             pagerState = pagerState,
@@ -245,7 +371,7 @@ fun ComplexHorizontalPager() {
 fun NestedPagers() {
     val pageCount = 3
     val horizontalPagerState =
-        PagerState(currentPage = 0, currentPageOffsetFraction = 0f) { pageCount }
+        rememberPagerState(initialPage = 0, initialPageOffsetFraction = 0f) { pageCount }
     val verticalPagerStates = remember {
         Array(pageCount) { PagerState(currentPage = 0, currentPageOffsetFraction = 0f) { 5 } }
     }
@@ -253,9 +379,26 @@ fun NestedPagers() {
     HorizontalPagerScaffold(pagerState = horizontalPagerState, modifier = Modifier.fillMaxSize()) {
         HorizontalPager(state = horizontalPagerState) { pageIndex ->
             VerticalPagerScaffold(pagerState = verticalPagerStates[pageIndex]) {
-                VerticalPager(state = verticalPagerStates[pageIndex]) { innerPage ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Page #$pageIndex-$innerPage")
+                VerticalPager(
+                    state = verticalPagerStates[pageIndex],
+                    flingBehavior =
+                        PagerScaffoldDefaults.snapWithSpringFlingBehavior(
+                            state = verticalPagerStates[pageIndex]
+                        ),
+                ) { innerPage ->
+                    AnimatedPage(
+                        pageIndex = innerPage,
+                        pagerState = verticalPagerStates[pageIndex],
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("Page #$pageIndex-$innerPage")
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(onClick = {}) { Text("Button #$pageIndex-$innerPage") }
+                        }
                     }
                 }
             }

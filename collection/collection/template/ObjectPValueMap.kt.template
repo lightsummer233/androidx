@@ -415,21 +415,16 @@ public sealed class ObjectPValueMap<K> {
         val lastIndex = m.size - 2 // We always have 0 or at least 2 entries
 
         for (i in 0..lastIndex) {
-            var slot = m[i]
-            if (slot.maskEmptyOrDeleted() != BitmaskMsb) {
-                // Branch-less if (i == lastIndex) 7 else 8
-                // i - lastIndex returns a negative value when i < lastIndex,
-                // so 1 is set as the MSB. By inverting and shifting we get
-                // 0 when i < lastIndex, 1 otherwise.
-                val bitCount = 8 - ((i - lastIndex).inv() ushr 31)
-                for (j in 0 until bitCount) {
-                    if (isFull(slot and 0xFFL)) {
-                        val index = (i shl 3) + j
-                        block(index)
-                    }
-                    slot = slot shr 8
-                }
-                if (bitCount != 8) return
+            val slot = m[i]
+            // In metadata, Empty (0x80), Deleted (0xFE), and Sentinel (0xFF) all have bit 7
+            // set; Full slots have bit 7 unset (< 0x80). Inverting the word and masking
+            // with BitmaskMsb sets bit (8j + 7) iff slot j is Full. Sentinel (0xFF) at
+            // capacity index is naturally skipped since its bit 7 is set.
+            var mask = slot.inv() and BitmaskMsb
+            while (mask != 0L) {
+                val index = (i shl 3) + (mask.countTrailingZeroBits() ushr 3)
+                block(index)
+                mask = mask and (mask - 1L)
             }
         }
     }
@@ -785,12 +780,14 @@ public class MutableObjectPValueMap<K>(
      * and puts the result in the map associated with [key].
      */
     public inline fun getOrPut(key: K, defaultValue: () -> PValue): PValue {
-        val index = findKeyIndex(key)
+        val index = findInsertIndex(key)
         if (index >= 0) {
             return values[index]
         }
         val value = defaultValue()
-        set(key, value)
+        val insertIndex = index.inv()
+        keys[insertIndex] = key
+        values[insertIndex] = value
         return value
     }
 
@@ -802,8 +799,7 @@ public class MutableObjectPValueMap<K>(
      * and cause allocations.
      */
     public operator fun set(key: K, value: PValue) {
-        var index = findIndex(key)
-        if (index < 0) index = index.inv()
+        val index = findInsertIndex(key).let { index -> if (index < 0) index.inv() else index }
         keys[index] = key
         values[index] = value
     }
@@ -829,7 +825,7 @@ public class MutableObjectPValueMap<K>(
      * @return value previously associated with [key] or [default] if key was not present.
      */
     public fun put(key: K, value: PValue, default: PValue): PValue {
-        var index = findIndex(key)
+        var index = findInsertIndex(key)
         var previous = default
         if (index < 0) {
             index = index.inv()
@@ -962,11 +958,12 @@ public class MutableObjectPValueMap<K>(
     /**
      * Scans the hash table to find the index at which we can store a value
      * for the give [key]. If the key already exists in the table, its index
-     * will be returned, otherwise the index of an empty slot will be returned.
+     * will be returned, otherwise the `index.inv()` of an empty slot will be returned.
      * Calling this function may cause the internal storage to be reallocated
      * if the table is full.
      */
-    private fun findIndex(key: K): Int {
+    @PublishedApi
+    internal fun findInsertIndex(key: K): Int {
         val hash = hash(key)
         val hash1 = h1(hash)
         val hash2 = h2(hash)

@@ -31,9 +31,9 @@ import androidx.camera.core.impl.StreamSpec
 import androidx.camera.core.impl.StreamSpec.FRAME_RATE_RANGE_UNSPECIFIED
 import androidx.camera.core.impl.UseCaseConfig
 import androidx.camera.core.impl.UseCaseConfigFactory
-import androidx.camera.core.impl.stabilization.StabilizationMode
 import androidx.camera.core.impl.utils.TransformUtils
 import androidx.camera.core.impl.utils.UseCaseUtil.containsVideoCapture
+import androidx.camera.core.impl.utils.UseCaseUtil.getVideoStabilization
 import androidx.camera.core.streamsharing.StreamSharing
 
 /**
@@ -65,7 +65,7 @@ public interface StreamSpecsCalculator {
         sessionType: Int = SESSION_TYPE_REGULAR,
         targetFrameRate: Range<Int> = FRAME_RATE_RANGE_UNSPECIFIED,
         isFeatureComboInvocation: Boolean = false,
-        findMaxSupportedFrameRate: Boolean = false,
+        findSupportedFrameRateRanges: Boolean = false,
     ): StreamSpecQueryResult
 
     public companion object {
@@ -81,7 +81,7 @@ public interface StreamSpecsCalculator {
                     sessionType: Int,
                     targetFrameRate: Range<Int>,
                     isFeatureComboInvocation: Boolean,
-                    findMaxSupportedFrameRate: Boolean,
+                    findSupportedFrameRateRanges: Boolean,
                 ): StreamSpecQueryResult {
                     return StreamSpecQueryResult()
                 }
@@ -107,7 +107,7 @@ public interface StreamSpecsCalculator {
             attachedUseCases: List<UseCase> = emptyList(),
             sessionType: Int = SESSION_TYPE_REGULAR,
             targetFrameRate: Range<Int> = FRAME_RATE_RANGE_UNSPECIFIED,
-            findMaxSupportedFrameRate: Boolean = false,
+            findSupportedFrameRateRanges: Boolean = false,
         ): StreamSpecQueryResult {
             return calculateSuggestedStreamSpecs(
                 cameraMode = cameraMode,
@@ -118,7 +118,7 @@ public interface StreamSpecsCalculator {
                 sessionType = sessionType,
                 targetFrameRate = targetFrameRate,
                 isFeatureComboInvocation = isFeatureComboInvocation,
-                findMaxSupportedFrameRate = findMaxSupportedFrameRate,
+                findSupportedFrameRateRanges = findSupportedFrameRateRanges,
             )
         }
     }
@@ -143,7 +143,7 @@ public class StreamSpecsCalculatorImpl(
         sessionType: Int,
         targetFrameRate: Range<Int>,
         isFeatureComboInvocation: Boolean,
-        findMaxSupportedFrameRate: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): StreamSpecQueryResult {
         // Calculate stream specs for use cases already attached.
         val result =
@@ -168,12 +168,12 @@ public class StreamSpecsCalculatorImpl(
                     targetFrameRate,
                 ),
                 isFeatureComboInvocation,
-                findMaxSupportedFrameRate,
+                findSupportedFrameRateRanges,
             )
 
         return StreamSpecQueryResult(
             result.first + surfaceStreamSpecQueryResult.streamSpecs,
-            surfaceStreamSpecQueryResult.maxSupportedFrameRate,
+            surfaceStreamSpecQueryResult.supportedFrameRateRanges,
         )
     }
 
@@ -219,7 +219,9 @@ public class StreamSpecsCalculatorImpl(
                         useCase.currentConfig.getTargetFrameRate(FRAME_RATE_RANGE_UNSPECIFIED)
                     ),
                     useCase.currentConfig.isStrictFrameRateRequired,
-                    useCase.currentConfig.getCustomMaxFrameRate(useCase.attachedSurfaceResolution!!),
+                    useCase.currentConfig.getCustomMaxFrameRate(
+                        useCase.attachedSurfaceResolution!!
+                    ),
                 )
             existingSurfaces.add(attachedSurfaceInfo)
             surfaceInfoUseCaseMap.put(attachedSurfaceInfo, useCase)
@@ -236,11 +238,11 @@ public class StreamSpecsCalculatorImpl(
         attachedSurfaceInfoToUseCaseMap: Map<AttachedSurfaceInfo, UseCase>,
         configPairMap: Map<UseCase, CameraUseCaseAdapter.ConfigPair>,
         isFeatureComboInvocation: Boolean,
-        findMaxSupportedFrameRate: Boolean,
+        findSupportedFrameRateRanges: Boolean,
     ): StreamSpecQueryResult {
         val cameraId = cameraInfoInternal.getCameraId()
         val suggestedStreamSpecs = mutableMapOf<UseCase, StreamSpec>()
-        var maxSupportedFrameRate = Int.MAX_VALUE
+        var supportedFrameRateRanges: Set<Range<Int>>? = null
 
         // Calculate resolution for new use cases.
         if (!newUseCases.isEmpty()) {
@@ -259,7 +261,6 @@ public class StreamSpecsCalculatorImpl(
                     cameraInfoInternal,
                     if (sensorRect != null) TransformUtils.rectToSize(sensorRect) else null,
                 )
-            var isPreviewStabilizationOn = false
             for (useCase in newUseCases) {
                 val configPair: CameraUseCaseAdapter.ConfigPair =
                     requireNotNull(configPairMap[useCase])
@@ -271,35 +272,37 @@ public class StreamSpecsCalculatorImpl(
                         configPair.mExtendedConfig,
                         configPair.mCameraConfig,
                     )
-                configToUseCaseMap.put(combinedUseCaseConfig, useCase)
-                configToSupportedSizesMap.put(
-                    combinedUseCaseConfig,
-                    supportedOutputSizesSorter.getSortedSupportedOutputSizes(combinedUseCaseConfig),
-                )
+                configToUseCaseMap[combinedUseCaseConfig] = useCase
+                configToSupportedSizesMap[combinedUseCaseConfig] =
+                    supportedOutputSizesSorter.getSortedSupportedOutputSizes(combinedUseCaseConfig)
+            }
 
-                // Let isPreviewStabilizationOn be true only if stabilization mode of combined use
-                // case config is on for any use case. Preview stabilization can be enabled through
-                // either the Preview use case (which can propagate to StreamSharing) or through
-                // groupable feature in session config (which can be used with VideoCapture as
-                // well).
-                if (combinedUseCaseConfig.previewStabilizationMode == StabilizationMode.ON) {
-                    isPreviewStabilizationOn = true
-                }
+            val videoStabilization = newUseCases.getVideoStabilization {
+                val configPair = requireNotNull(configPairMap[it])
+
+                it.mergeConfigs(
+                    cameraInfoInternal,
+                    configPair.mExtendedConfig,
+                    configPair.mCameraConfig,
+                )
             }
 
             // Get suggested stream specifications and update the use case session configuration
-            val (streamSpecMapForNewUseCases, streamSpecMapForAttachedSurfaces, maxSupportedFps) =
-                checkNotNull(cameraDeviceSurfaceManager)
-                    .getSuggestedStreamSpecs(
-                        cameraMode,
-                        cameraId,
-                        ArrayList<AttachedSurfaceInfo?>(attachedSurfaceInfoToUseCaseMap.keys),
-                        configToSupportedSizesMap,
-                        isPreviewStabilizationOn,
-                        newUseCases.containsVideoCapture(),
-                        isFeatureComboInvocation,
-                        findMaxSupportedFrameRate,
-                    )
+            val (
+                streamSpecMapForNewUseCases,
+                streamSpecMapForAttachedSurfaces,
+                supportedFpsRanges,
+            ) = checkNotNull(cameraDeviceSurfaceManager)
+                .getSuggestedStreamSpecs(
+                    cameraMode,
+                    cameraId,
+                    ArrayList<AttachedSurfaceInfo?>(attachedSurfaceInfoToUseCaseMap.keys),
+                    configToSupportedSizesMap,
+                    videoStabilization,
+                    newUseCases.containsVideoCapture(),
+                    isFeatureComboInvocation,
+                    findSupportedFrameRateRanges,
+                )
 
             for (entry in configToUseCaseMap.entries) {
                 suggestedStreamSpecs.put(
@@ -316,8 +319,12 @@ public class StreamSpecsCalculatorImpl(
                 }
             }
 
-            maxSupportedFrameRate = maxSupportedFps
+            supportedFrameRateRanges = supportedFpsRanges
         }
-        return StreamSpecQueryResult(suggestedStreamSpecs, maxSupportedFrameRate)
+        return StreamSpecQueryResult(suggestedStreamSpecs, supportedFrameRateRanges)
+    }
+
+    private companion object {
+        private const val TAG = "StreamSpecsCalculatorImpl"
     }
 }

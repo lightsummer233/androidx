@@ -36,8 +36,8 @@ import androidx.camera.core.featuregroup.impl.feature.FeatureTypeInternal
 import androidx.camera.core.featuregroup.impl.feature.FpsRangeFeature
 import androidx.camera.core.featuregroup.impl.feature.ImageFormatFeature
 import androidx.camera.core.featuregroup.impl.feature.VideoStabilizationFeature
-import androidx.camera.core.featuregroup.impl.feature.VideoStabilizationFeature.StabilizationMode
 import androidx.camera.core.impl.CameraInfoInternal
+import androidx.camera.core.impl.stabilization.VideoStabilization
 
 /**
  * Represents distinct, groupable camera functionalities that can be requested for a camera session.
@@ -134,10 +134,11 @@ public constructor() {
          * stabilization mode that applies to the preview as well.
          *
          * @see Preview.Builder.setPreviewStabilizationEnabled
+         * @see androidx.camera.video.GroupableFeatures.VIDEO_STABILIZATION
          */
         @JvmField
         public val PREVIEW_STABILIZATION: GroupableFeature =
-            VideoStabilizationFeature(StabilizationMode.PREVIEW)
+            VideoStabilizationFeature(VideoStabilization.PREVIEW)
 
         /**
          * A feature object of type [FEATURE_TYPE_IMAGE_FORMAT] that makes the [ImageCapture] use
@@ -184,10 +185,10 @@ public constructor() {
          * Represents the recording quality feature that can be used to select a specific quality
          * for video recording.
          *
-         * @see androidx.camera.video.UHD_RECORDING
-         * @see androidx.camera.video.FHD_RECORDING
-         * @see androidx.camera.video.HD_RECORDING
-         * @see androidx.camera.video.SD_RECORDING
+         * @see androidx.camera.video.GroupableFeatures.UHD_RECORDING
+         * @see androidx.camera.video.GroupableFeatures.FHD_RECORDING
+         * @see androidx.camera.video.GroupableFeatures.HD_RECORDING
+         * @see androidx.camera.video.GroupableFeatures.SD_RECORDING
          */
         public const val FEATURE_TYPE_RECORDING_QUALITY: Int = 4
     }

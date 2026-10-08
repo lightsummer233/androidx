@@ -18,10 +18,12 @@ package androidx.appfunctions.compiler.core
 
 import androidx.appfunctions.compiler.core.metadata.AppFunctionComponentsMetadataDocument
 import androidx.appfunctions.compiler.core.metadata.AppFunctionDataTypeMetadataDocument
+import androidx.appfunctions.compiler.core.metadata.AppFunctionDeprecationMetadataDocument
 import androidx.appfunctions.compiler.core.metadata.AppFunctionMetadataDocument
 import androidx.appfunctions.compiler.core.metadata.AppFunctionNamedDataTypeMetadataDocument
 import androidx.appfunctions.compiler.core.metadata.AppFunctionParameterMetadataDocument
 import androidx.appfunctions.compiler.core.metadata.AppFunctionResponseMetadataDocument
+import androidx.appfunctions.compiler.core.metadata.AppFunctionStringPatternDocument
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 
@@ -32,9 +34,15 @@ internal fun AppFunctionMetadataDocument.toXmlElement(doc: Document, elementName
     doc.createElement(elementName).apply {
         appendChild(doc.createElementWithTextNode("id", id))
 
-        appendChild(
-            doc.createElementWithTextNode("enabledByDefault", isEnabledByDefault.toString())
-        )
+        if (isEnabledByDefault != null) {
+            appendChild(
+                doc.createElementWithTextNode("enabledByDefault", isEnabledByDefault.toString())
+            )
+        }
+
+        if (scope != null) {
+            appendChild(doc.createElementWithTextNode("scope", scope))
+        }
 
         if (description.isNotEmpty()) {
             appendChild(doc.createElementWithTextNode("description", description))
@@ -54,6 +62,23 @@ internal fun AppFunctionMetadataDocument.toXmlElement(doc: Document, elementName
 
         schemaVersion?.let {
             appendChild(doc.createElementWithTextNode("schemaVersion", it.toString()))
+        }
+
+        if (deprecation != null) {
+            appendChild(deprecation.toXmlElement(doc, "deprecation"))
+        }
+
+        if (accessLevel != null) {
+            appendChild(doc.createElementWithTextNode("accessLevel", accessLevel))
+        }
+
+        if (isCompatEnforcementEnabled != null) {
+            appendChild(
+                doc.createElementWithTextNode(
+                    "isCompatEnforcementEnabled",
+                    isCompatEnforcementEnabled.toString(),
+                )
+            )
         }
     }
 
@@ -111,7 +136,24 @@ private fun AppFunctionDataTypeMetadataDocument.toXmlElement(
             appendChild(doc.createElementWithTextNode("enumValues", enumValue))
         }
 
+        for (pattern in patterns) {
+            appendChild(pattern.toXmlElement(doc, "patterns"))
+        }
+        if (format != null) {
+            appendChild(doc.createElementWithTextNode("format", format))
+        }
+
         appendChild(doc.createElementWithTextNode("type", type.toString()))
+    }
+
+private fun AppFunctionStringPatternDocument.toXmlElement(
+    doc: Document,
+    elementName: String,
+): Element =
+    doc.createElement(elementName).apply {
+        appendChild(doc.createElementWithTextNode("id", id))
+        appendChild(doc.createElementWithTextNode("type", type.toString()))
+        appendChild(doc.createElementWithTextNode("value", value))
     }
 
 private fun AppFunctionNamedDataTypeMetadataDocument.toXmlElement(
@@ -149,3 +191,13 @@ private fun AppFunctionParameterMetadataDocument.toXmlElement(
             appendChild(doc.createElementWithTextNode("description", description))
         }
     }
+
+private fun AppFunctionDeprecationMetadataDocument.toXmlElement(
+    doc: Document,
+    elementName: String,
+): Element {
+    return doc.createElement(elementName).apply {
+        appendChild(doc.createElementWithTextNode("id", id))
+        appendChild(doc.createElementWithTextNode("message", message))
+    }
+}

@@ -13,143 +13,146 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-
 package androidx.compose.remote.creation.compose.state
 
-import android.graphics.BlendMode
-import android.graphics.BlendModeColorFilter
-import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.Paint
-import android.os.Build
-import androidx.annotation.ColorInt
-import androidx.annotation.RequiresApi
 import androidx.annotation.RestrictTo
-import androidx.annotation.RestrictTo.Scope
-import androidx.compose.remote.creation.compose.capture.RemoteComposeCreationState
-
-/** Base type for [ColorFilter]s that are parameterized by expressions. */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP) public interface RemoteColorFilter
-
-/**
- * An [RemoteColorFilter] that represents a [BlendModeColorFilter] where the [color] is
- * parameterized by a [RemoteColor] expression.
- */
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public class RemoteBlendModeColorFilter(
-    public val color: RemoteColor,
-    public val blendMode: BlendMode,
-) : RemoteColorFilter
+import androidx.compose.remote.creation.compose.shaders.RemoteShader
+import androidx.compose.remote.creation.compose.text.RemoteTypeface
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.PaintingStyle
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.text.font.FontVariation
 
 /**
- * An extension of [Paint] that supports binding expressions where we can't do that via existing
- * APIs.
+ * A paint object used for remote drawing operations.
+ *
+ * [RemotePaint] bridges standard platform paint properties with remote-first types like
+ * [RemoteFloat] and [RemoteColor], allowing properties to be associated with remote IDs for
+ * efficient serialization and dynamic expressions.
+ *
+ * This interface can be instantiated via the [RemotePaint] factory function, or converted from
+ * platform paints using platform-specific extension functions.
  */
+public sealed interface RemotePaint {
+
+    /** The [BlendMode] to use when drawing with this paint. */
+    public var blendMode: BlendMode
+
+    /** The [PaintingStyle] to use (e.g., Fill, Stroke). */
+    public var style: PaintingStyle
+
+    /** The width of the stroke when [style] is set to Stroke. */
+    public var strokeWidth: RemoteFloat
+
+    /** The [StrokeCap] to use for the ends of lines and paths. */
+    public var strokeCap: StrokeCap
+
+    /** The [StrokeJoin] to use for the joints of lines and paths. */
+    public var strokeJoin: StrokeJoin
+
+    /** The color to use for drawing. */
+    public var color: RemoteColor
+
+    /** The size of the text to draw. */
+    public var textSize: RemoteFloat
+
+    /** Whether anti-aliasing is enabled when drawing with this paint. */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var isAntiAlias: Boolean
+
+    /** The [FilterQuality] to use when scaling bitmaps. */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var filterQuality: FilterQuality
+
+    /** The [RemoteShader] to use for drawing gradients or other patterns. */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var shader: RemoteShader?
+
+    /** The [PathEffect] to apply to the stroke. */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var pathEffect: PathEffect?
+
+    /** The color filter to apply to the drawn content. */
+    @get:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    @set:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    public var colorFilter: RemoteColorFilter?
+
+    /** The [RemoteTypeface] to use for drawing text. */
+    public var typeface: RemoteTypeface?
+
+    /** The CSS-style font feature settings string (e.g., "tnum", "zero"). */
+    public var fontFeatureSettings: String?
+
+    /** The [FontVariation.Settings] to use for drawing text. */
+    public var fontVariationSettings: FontVariation.Settings?
+
+    public companion object {
+        /**
+         * Creates a new [RemotePaint] instance using [StandardRemotePaint].
+         *
+         * @param init An optional initialization block to configure the paint.
+         */
+        public operator fun invoke(init: RemotePaint.() -> Unit = {}): RemotePaint =
+            StandardRemotePaint().apply(init)
+    }
+}
+
+/** A default implementation of [RemotePaint] that stores properties as fields. */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public open class RemotePaint : Paint {
-    /**
-     * Constructs a [RemotePaint] with the default arguments.
-     *
-     * @see [Paint]'s default constructor.
-     */
-    public constructor() : super()
+public class StandardRemotePaint() : RemotePaint {
+
+    public override var isAntiAlias: Boolean = true
+    public override var blendMode: BlendMode = BlendMode.SrcOver
+    public override var style: PaintingStyle = PaintingStyle.Fill
+    public override var strokeWidth: RemoteFloat = 0.0f.rf
+    public override var strokeCap: StrokeCap = StrokeCap.Butt
+    public override var strokeJoin: StrokeJoin = StrokeJoin.Miter
+    public override var filterQuality: FilterQuality = FilterQuality.Low
+    public override var shader: RemoteShader? = null
+    public override var pathEffect: PathEffect? = null
+    public override var textSize: RemoteFloat = 12f.rf
+    public override var typeface: RemoteTypeface? = RemoteTypeface.Default
+    public override var color: RemoteColor = Color.Black.rc
+    public override var colorFilter: RemoteColorFilter? = null
+    public override var fontFeatureSettings: String? = null
+    public override var fontVariationSettings: FontVariation.Settings? = null
 
     /**
-     * Constructs a [RemotePaint] with the with the provided flags.
+     * Creates a [StandardRemotePaint] by copying properties from another [RemotePaint].
      *
-     * @see [Paint]'s constructor with a flag.
+     * @param other The paint to copy properties from.
      */
-    public constructor(flags: Int) : super(flags)
-
-    /**
-     * Constructs a [RemotePaint] with the all the settings from the provided paint.
-     *
-     * @see [Paint]'s copy constructor.
-     */
-    @RequiresApi(29)
-    public constructor(paint: Paint) : super(paint) {
-        if (paint is RemotePaint) {
-            if (paint.remoteColorFilter != null) {
-                remoteColorFilter = paint.remoteColorFilter
-            }
-            if (paint.remoteColor != null) {
-                remoteColor = paint.remoteColor
-            }
-        }
+    public constructor(other: RemotePaint) : this() {
+        this.isAntiAlias = other.isAntiAlias
+        this.blendMode = other.blendMode
+        this.style = other.style
+        this.strokeWidth = other.strokeWidth
+        this.strokeCap = other.strokeCap
+        this.strokeJoin = other.strokeJoin
+        this.filterQuality = other.filterQuality
+        this.shader = other.shader
+        this.pathEffect = other.pathEffect
+        this.colorFilter = other.colorFilter
+        this.textSize = other.textSize
+        this.typeface = other.typeface
+        this.color = other.color
+        this.fontFeatureSettings = other.fontFeatureSettings
+        this.fontVariationSettings = other.fontVariationSettings
     }
 
-    /**
-     * The current [RemoteColorFilter] if any.
-     *
-     * Note if this is assigned with a [RemoteBlendModeColorFilter] with a constant [RemoteColor]
-     * then this will also call [setColorFilter] with either the corresponding
-     * [BlendModeColorFilter] or null if the [RemoteColor] is not constant.
-     */
-    @set:RequiresApi(29)
-    public var remoteColorFilter: RemoteColorFilter? = null
-        set(remoteColorFilter) {
-            field = remoteColorFilter
-            when {
-                remoteColorFilter is RemoteBlendModeColorFilter -> {
-                    val constantValue = remoteColorFilter.color.constantValue
-                    if (constantValue != null) {
-                        super.setColorFilter(
-                            BlendModeColorFilter(
-                                constantValue.toArgb(),
-                                remoteColorFilter.blendMode,
-                            )
-                        )
-                    } else {
-                        super.setColorFilter(null)
-                    }
-                }
-
-                else -> super.setColorFilter(null)
-            }
-        }
-
-    override fun setColorFilter(filter: ColorFilter?): ColorFilter? {
-        // We don't want both a ColorFilter and a RemoteColorFilter, however that requires API 29.
-        if (Build.VERSION.SDK_INT >= 29) {
-            remoteColorFilter = null
-        }
-        return super.setColorFilter(filter)
-    }
-
-    /**
-     * The [RemoteColor] to paint with, if any.
-     *
-     * Note if this is assigned with a constant [RemoteColor] then this will also call [setColor]
-     * with the corresponding ARGB value, or [Color.TRANSPARENT] if the [RemoteColor] is not
-     * constant.
-     */
-    public var remoteColor: RemoteColor? = null
-        set(value) {
-            field = value
-            if (value != null) {
-                val constantValue = value.constantValue
-                if (constantValue != null) {
-                    super.setColor(constantValue.toArgb())
-                } else {
-                    // If the remote color isn't a constant value then we don't have a way of
-                    // accuratly its via setColor, so set it to a known value.
-                    super.setColor(Color.TRANSPARENT)
-                }
-            }
-        }
-
-    override fun setColor(@ColorInt color: Int) {
-        // We don't want both a Color and a RemoteColor.
-        remoteColor = null // Note this clears the color to transparent as a sideeffect.
-        super.setColor(color)
-    }
-
-    internal fun getColorLong(creationState: RemoteComposeCreationState): Long? {
-        remoteColor?.let {
-            return it.constantValue?.let { it.pack() }
-                ?: it.getIdForCreationState(creationState).toLong()
-        }
-        return null
-    }
+    override fun toString(): String =
+        "RemotePaint(isAntiAlias=$isAntiAlias, blendMode=$blendMode, style=$style, " +
+            "strokeWidth=$strokeWidth, strokeCap=$strokeCap, strokeJoin=$strokeJoin, " +
+            "filterQuality=$filterQuality, shader=$shader, pathEffect=$pathEffect, " +
+            "textSize=$textSize, typeface=$typeface, remoteColor=$color, " +
+            "colorFilter=$colorFilter, fontFeatureSettings=$fontFeatureSettings, " +
+            "fontVariationSettings=$fontVariationSettings)"
 }

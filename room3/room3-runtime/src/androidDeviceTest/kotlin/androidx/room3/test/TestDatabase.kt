@@ -22,8 +22,10 @@ import androidx.room3.DatabaseConfiguration
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
 import androidx.room3.RoomDatabase
+import androidx.room3.SingleConnection
+import androidx.room3.coroutines.DEFAULT_CONNECTION_POOL_TIMEOUT
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
 
 @Database(entities = [TestEntity::class], version = 1, exportSchema = false)
 abstract class TestDatabase : RoomDatabase()
@@ -34,21 +36,22 @@ fun createDefaultConfiguration(instrumentation: Instrumentation) =
     DatabaseConfiguration(
         context = instrumentation.targetContext,
         name = null,
-        sqliteOpenHelperFactory = null,
         migrationContainer = RoomDatabase.MigrationContainer(),
-        callbacks = null,
+        callbacks = emptyList(),
         allowMainThreadQueries = true,
         journalMode = RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING,
-        queryExecutor = Dispatchers.IO.asExecutor(),
-        transactionExecutor = Dispatchers.IO.asExecutor(),
         multiInstanceInvalidationServiceIntent = null,
-        requireMigration = false,
+        isMigrationRequired = false,
         allowDestructiveMigrationOnDowngrade = false,
         migrationNotRequiredFrom = null,
         prepackagedDatabaseCallback = null,
-        typeConverters = emptyList(),
+        columnTypeConverters = emptyList(),
+        daoReturnTypeConverters = emptyList(),
         autoMigrationSpecs = emptyList(),
         allowDestructiveMigrationForAllTables = true,
-        sqliteDriver = null,
+        sqliteDriver = AndroidSQLiteDriver(),
         queryCoroutineContext = Dispatchers.IO,
+        connectionPoolConfiguration = SingleConnection,
+        connectionPoolTimeout = DEFAULT_CONNECTION_POOL_TIMEOUT,
+        allowDataLossOnRecovery = false,
     )

@@ -25,11 +25,13 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.UseCase
+import androidx.camera.core.featuregroup.GroupableFeature
 import androidx.camera.core.featuregroup.GroupableFeature.Companion.FPS_60
 import androidx.camera.core.featuregroup.GroupableFeature.Companion.HDR_HLG10
 import androidx.camera.core.featuregroup.GroupableFeature.Companion.IMAGE_ULTRA_HDR
 import androidx.camera.core.featuregroup.GroupableFeature.Companion.PREVIEW_STABILIZATION
 import androidx.camera.core.featuregroup.impl.feature.DynamicRangeFeature
+import androidx.camera.core.featuregroup.impl.feature.FeatureTypeInternal
 import androidx.camera.core.featuregroup.impl.feature.VideoStabilizationFeature
 import androidx.camera.core.featuregroup.impl.resolver.FeatureGroupResolutionResult.Supported
 import androidx.camera.core.featuregroup.impl.resolver.FeatureGroupResolutionResult.Unsupported
@@ -42,6 +44,7 @@ import androidx.camera.core.impl.ImageFormatConstants.INTERNAL_DEFINED_IMAGE_FOR
 import androidx.camera.core.impl.StreamSpec
 import androidx.camera.core.impl.stabilization.StabilizationMode.OFF
 import androidx.camera.core.impl.stabilization.StabilizationMode.ON
+import androidx.camera.core.impl.stabilization.VideoStabilization
 import androidx.camera.core.internal.CameraUseCaseAdapter
 import androidx.camera.core.internal.StreamSpecQueryResult
 import androidx.camera.core.internal.StreamSpecsCalculator
@@ -56,10 +59,12 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class DefaultFeatureGroupResolverTest {
     private val fakeStreamSpecsCalculator = FakeStreamSpecsCalculator()
 
@@ -93,6 +98,8 @@ class DefaultFeatureGroupResolverTest {
             )
 
             supportedDynamicRanges = setOf(DynamicRange.SDR, DynamicRange.HLG_10_BIT)
+
+            setIsPreviewStabilizationSupported(true)
         }
 
     private val defaultResolver = DefaultFeatureGroupResolver(fakeCameraInfo)
@@ -109,7 +116,7 @@ class DefaultFeatureGroupResolverTest {
             expectedFrameRateRange = StreamSpec.FRAME_RATE_RANGE_UNSPECIFIED,
             imageFormat = INTERNAL_DEFINED_IMAGE_FORMAT_PRIVATE,
             previewStabilizationMode =
-                VideoStabilizationFeature.DEFAULT_STABILIZATION_MODE.toPreviewStabilizationMode(),
+                VideoStabilizationFeature.DEFAULT_STABILIZATION.toPreviewStabilizationMode(),
         )
 
     private val defaultJpegStreamSpec =
@@ -118,7 +125,7 @@ class DefaultFeatureGroupResolverTest {
             expectedFrameRateRange = StreamSpec.FRAME_RATE_RANGE_UNSPECIFIED,
             imageFormat = ImageFormat.JPEG,
             previewStabilizationMode =
-                VideoStabilizationFeature.DEFAULT_STABILIZATION_MODE.toPreviewStabilizationMode(),
+                VideoStabilizationFeature.DEFAULT_STABILIZATION.toPreviewStabilizationMode(),
         )
 
     @Test
@@ -412,7 +419,8 @@ class DefaultFeatureGroupResolverTest {
         // and Ultra HDR as the requiring feature.
         assertThat(result).isInstanceOf(UseCaseMissing::class.java)
         val useCaseMissingResult = result as UseCaseMissing
-        assertThat(useCaseMissingResult.requiredUseCases).isEqualTo("Preview or VideoCapture")
+        assertThat(useCaseMissingResult.requiredUseCases)
+            .isEqualTo("Preview or VideoCapture or ImageAnalysis")
         assertThat(useCaseMissingResult.featureRequiring).isEqualTo(PREVIEW_STABILIZATION)
     }
 
@@ -520,7 +528,8 @@ class DefaultFeatureGroupResolverTest {
         // and Ultra HDR as the requiring feature.
         assertThat(result).isInstanceOf(UseCaseMissing::class.java)
         val useCaseMissingResult = result as UseCaseMissing
-        assertThat(useCaseMissingResult.requiredUseCases).isEqualTo("Preview or VideoCapture")
+        assertThat(useCaseMissingResult.requiredUseCases)
+            .isEqualTo("Preview or VideoCapture or ImageAnalysis")
         assertThat(useCaseMissingResult.featureRequiring).isEqualTo(FPS_60)
     }
 
@@ -647,6 +656,46 @@ class DefaultFeatureGroupResolverTest {
     }
 
     @Test
+    fun resolve_twoSameTypeFeaturesSupportedAndPreferred_returnsSupportedWithCorrectFeature() {
+        // Arrange: Support both HDR_HLG10 and SDR and create a sdrFeature which has same type as
+        // HDR_HLG10.
+        fakeStreamSpecsCalculator.addSupportedStreamSpecs(
+            defaultPrivStreamSpec.copy(dynamicRange = DynamicRange.SDR),
+            defaultPrivStreamSpec.copy(dynamicRange = DynamicRange.HLG_10_BIT),
+        )
+        val sdrFeature = FakeDynamicRangeFeature(DynamicRange.SDR)
+        assertThat(sdrFeature.featureType).isEqualTo(HDR_HLG10.featureType)
+
+        // Act 1: HDR_HLG10 is prioritized higher than DynamicRange.SDR feature
+        val result1 =
+            defaultResolver.resolveFeatureGroup(
+                SessionConfig(
+                    listOf(preview),
+                    preferredFeatureGroup = listOf(HDR_HLG10, sdrFeature),
+                )
+            )
+
+        // Assert 1: Returns Supported with HDR_HLG10 as resolved feature.
+        assertThat(result1).isInstanceOf(Supported::class.java)
+        val resolvedFeatureCombination1 = (result1 as Supported).resolvedFeatureGroup
+        assertThat(resolvedFeatureCombination1.features).containsExactly(HDR_HLG10)
+
+        // Act 2: HDR_HLG10 is prioritized lower than DynamicRange.SDR feature
+        val result2 =
+            defaultResolver.resolveFeatureGroup(
+                SessionConfig(
+                    listOf(preview),
+                    preferredFeatureGroup = listOf(sdrFeature, HDR_HLG10),
+                )
+            )
+
+        // Assert 2: Returns Supported with SDR as resolved feature.
+        assertThat(result2).isInstanceOf(Supported::class.java)
+        val resolvedFeatureCombination2 = (result2 as Supported).resolvedFeatureGroup
+        assertThat(resolvedFeatureCombination2.features).containsExactly(sdrFeature)
+    }
+
+    @Test
     fun resolve_highestPriorityPreferredIsUnsupportedWithRequired_returnsSupportedCorrectly() {
         // Arrange: Support HDR + UltraHDR + Stabilization and 60FPS + UltraHDR + Stabilization
         fakeStreamSpecsCalculator.addSupportedStreamSpecs(
@@ -703,7 +752,7 @@ class DefaultFeatureGroupResolverTest {
                             sessionType: Int,
                             targetFrameRate: Range<Int>,
                             isFeatureComboInvocation: Boolean,
-                            findMaxSupportedFrameRate: Boolean,
+                            findSupportedFrameRateRanges: Boolean,
                         ): StreamSpecQueryResult {
                             assertThat(isFeatureComboInvocation).isEqualTo(true)
                             return StreamSpecQueryResult()
@@ -732,7 +781,7 @@ class DefaultFeatureGroupResolverTest {
                             sessionType: Int,
                             targetFrameRate: Range<Int>,
                             isFeatureComboInvocation: Boolean,
-                            findMaxSupportedFrameRate: Boolean,
+                            findSupportedFrameRateRanges: Boolean,
                         ): StreamSpecQueryResult {
                             assertThat(isFeatureComboInvocation).isEqualTo(true)
                             return StreamSpecQueryResult()
@@ -746,11 +795,17 @@ class DefaultFeatureGroupResolverTest {
         )
     }
 
-    private fun VideoStabilizationFeature.StabilizationMode.toPreviewStabilizationMode(): Int {
+    private fun VideoStabilization.toPreviewStabilizationMode(): Int {
         return when (this) {
-            VideoStabilizationFeature.StabilizationMode.OFF -> OFF
-            VideoStabilizationFeature.StabilizationMode.ON -> OFF
-            VideoStabilizationFeature.StabilizationMode.PREVIEW -> ON
+            VideoStabilization.UNSPECIFIED,
+            VideoStabilization.OFF,
+            VideoStabilization.ON -> OFF
+            VideoStabilization.PREVIEW -> ON
         }
+    }
+
+    data class FakeDynamicRangeFeature(private val dynamicRange: DynamicRange) :
+        GroupableFeature() {
+        override val featureTypeInternal: FeatureTypeInternal = FeatureTypeInternal.DYNAMIC_RANGE
     }
 }

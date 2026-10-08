@@ -32,7 +32,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -249,6 +249,8 @@ class ScrollIndicatorScreenshotTest {
 
                             override val sizeFraction: Float
                                 get() = size
+
+                            override var jiggleAmount: Float = 0f
                         },
                     indicatorHeight = 50.dp,
                     indicatorWidth = 4.dp,

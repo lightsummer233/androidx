@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.camera2.adapter
 
@@ -21,6 +22,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_OFF
 import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_ON
 import android.hardware.camera2.CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION
+import android.hardware.camera2.CameraExtensionCharacteristics
 import android.hardware.camera2.CameraMetadata.CONTROL_AE_MODE_OFF
 import android.hardware.camera2.CameraMetadata.CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY
 import android.os.Build
@@ -40,7 +42,9 @@ import androidx.camera.camera2.pipe.CameraBackendId
 import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.camera2.pipe.testing.FakeCameraDevices
+import androidx.camera.camera2.pipe.testing.FakeCameraExtensionMetadata
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.testing.FakeCameraInfoAdapterCreator.createCameraInfoAdapter
 import androidx.camera.camera2.testing.FakeCameraProperties
 import androidx.camera.camera2.testing.FakeUseCaseCameraRequestControl
@@ -75,6 +79,7 @@ import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class CameraInfoAdapterTest {
     private val zoomControl = ZoomControl(FakeZoomCompat())
     private val cameraInfoAdapter = createCameraInfoAdapter(zoomControl = zoomControl)
@@ -83,7 +88,7 @@ class CameraInfoAdapterTest {
     val dispatcherRule = MainDispatcherRule(MoreExecutors.directExecutor().asCoroutineDispatcher())
 
     private val defaultCameraId = "0"
-    private val defaultCameraCharacteristics =
+    private val defaultCameraCharacteristics: Map<CameraCharacteristics.Key<*>, Any?> =
         mapOf(
             CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_BACK,
             CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS to floatArrayOf(1.0f),
@@ -93,18 +98,24 @@ class CameraInfoAdapterTest {
             CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE to SizeF(10f, 10f),
         )
     private val defaultCameraProperties =
-        FakeCameraProperties(FakeCameraMetadata(characteristics = defaultCameraCharacteristics))
+        FakeCameraProperties(
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                characteristicsOverrides = defaultCameraCharacteristics,
+            )
+        )
 
     private val telephotoCameraId = "2"
 
     // Only SENSOR_INFO_PHYSICAL_SIZE has been made less wider and everything else kept the same
     private val telephotoCameraProperties =
         FakeCameraProperties(
-            FakeCameraMetadata(
-                characteristics =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                characteristicsOverrides =
                     defaultCameraCharacteristics.toMutableMap().apply {
                         put(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(1f, 10f))
-                    }
+                    },
             )
         )
 
@@ -113,11 +124,12 @@ class CameraInfoAdapterTest {
     // Only SENSOR_INFO_PHYSICAL_SIZE has been made wider and everything else kept the same
     private val ultraWideCameraProperties =
         FakeCameraProperties(
-            FakeCameraMetadata(
-                characteristics =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                characteristicsOverrides =
                     defaultCameraCharacteristics.toMutableMap().apply {
                         put(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(100f, 10f))
-                    }
+                    },
             )
         )
 
@@ -202,12 +214,13 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
                                         CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY
-                                )
+                                ),
                         )
                     )
             )
@@ -221,13 +234,7 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to
-                                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL
-                                )
-                        )
+                        FakeCameraMetadata.fromTemplate(template = HighEndDeviceTemplate)
                     )
             )
         assertThat(cameraInfo.implementationType).isEqualTo(CameraInfo.IMPLEMENTATION_TYPE_CAMERA2)
@@ -239,8 +246,9 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics
                                         .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
@@ -249,7 +257,7 @@ class CameraInfoAdapterTest {
                                             CONTROL_VIDEO_STABILIZATION_MODE_ON,
                                             CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION,
                                         )
-                                )
+                                ),
                         )
                     )
             )
@@ -269,8 +277,9 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics
                                         .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
@@ -278,7 +287,7 @@ class CameraInfoAdapterTest {
                                             CONTROL_VIDEO_STABILIZATION_MODE_OFF,
                                             CONTROL_VIDEO_STABILIZATION_MODE_ON,
                                         )
-                                )
+                                ),
                         )
                     )
             )
@@ -292,8 +301,9 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics
                                         .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
@@ -301,7 +311,7 @@ class CameraInfoAdapterTest {
                                             CONTROL_VIDEO_STABILIZATION_MODE_OFF,
                                             CONTROL_VIDEO_STABILIZATION_MODE_ON,
                                         )
-                                )
+                                ),
                         )
                     )
             )
@@ -315,13 +325,14 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics
                                         .CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES to
                                         intArrayOf(CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-                                )
+                                ),
                         )
                     )
             )
@@ -337,13 +348,15 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
+                                TEN_BIT_CAPABILITIES +
+                                    mapOf(
+                                        CameraCharacteristics
+                                            .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                            HLG10_UNCONSTRAINED
+                                    ),
                         )
                     )
             )
@@ -374,13 +387,15 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        DOLBY_VISION_10B_UNCONSTRAINED
-                                )
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
+                                TEN_BIT_CAPABILITIES +
+                                    mapOf(
+                                        CameraCharacteristics
+                                            .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                            DOLBY_VISION_10B_UNCONSTRAINED
+                                    ),
                         )
                     )
             )
@@ -401,13 +416,15 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
+                                TEN_BIT_CAPABILITIES +
+                                    mapOf(
+                                        CameraCharacteristics
+                                            .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                            HLG10_UNCONSTRAINED
+                                    ),
                         )
                     )
             )
@@ -425,19 +442,52 @@ class CameraInfoAdapterTest {
             createCameraInfoAdapter(
                 cameraProperties =
                     FakeCameraProperties(
-                        FakeCameraMetadata(
-                            characteristics =
-                                mapOf(
-                                    CameraCharacteristics
-                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
-                                        HLG10_UNCONSTRAINED
-                                )
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
+                                TEN_BIT_CAPABILITIES +
+                                    mapOf(
+                                        CameraCharacteristics
+                                            .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                            HLG10_UNCONSTRAINED
+                                    ),
                         )
                     )
             )
 
         assertThat(cameraInfo.querySupportedDynamicRanges(setOf(DynamicRange.SDR, HLG_10_BIT)))
             .containsExactly(DynamicRange.SDR, HLG_10_BIT)
+    }
+
+    // b/570642640: Devices may list 10-bit dynamic range profiles without advertising the
+    // DYNAMIC_RANGE_TEN_BIT capability. Such devices can't configure 10-bit outputs.
+    @Config(minSdk = Build.VERSION_CODES.TIRAMISU)
+    @Test
+    fun cameraInfo_onlySdrSupported_whenProfilesListedWithoutTenBitCapability() {
+        val cameraInfo: CameraInfo =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    FakeCameraProperties(
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
+                                mapOf(
+                                    CameraCharacteristics
+                                        .REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                                        HLG10_UNCONSTRAINED
+                                ),
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.querySupportedDynamicRanges(setOf(DynamicRange.UNSPECIFIED)))
+            .containsExactly(DynamicRange.SDR)
+        assertThat(
+                cameraInfo.querySupportedDynamicRanges(
+                    setOf(HLG_10_BIT, DynamicRange.HDR_UNSPECIFIED_10_BIT)
+                )
+            )
+            .isEmpty()
     }
 
     // Analog to Camera2CameraInfoImplTest#apiVersionNotMet_canReturnSupportedDynamicRanges()
@@ -550,11 +600,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoLensFacingInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.LENS_FACING)
-                        }
+                            put(CameraCharacteristics.LENS_FACING, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -580,11 +631,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoLensFocalLengthInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        }
+                            put(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -610,11 +662,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoSensorOrientationInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_ORIENTATION)
-                        }
+                            put(CameraCharacteristics.SENSOR_ORIENTATION, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -640,11 +693,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoSensorPixelArraySizeInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                        }
+                            put(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -670,11 +724,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoSensorActiveArraySizeInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                        }
+                            put(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -700,11 +755,12 @@ class CameraInfoAdapterTest {
     fun intrinsicZoomRatioIsUnknown_whenNoSensorPhysicalSizeInfo() {
         val cameraProperties =
             FakeCameraProperties(
-                FakeCameraMetadata(
-                    characteristics =
+                FakeCameraMetadata.fromTemplate(
+                    template = HighEndDeviceTemplate,
+                    characteristicsOverrides =
                         defaultCameraCharacteristics.toMutableMap().apply {
-                            remove(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                        }
+                            put(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, null)
+                        },
                 )
             )
         val cameraInfo: CameraInfoInternal =
@@ -727,11 +783,74 @@ class CameraInfoAdapterTest {
     }
 
     @Test
+    @Config(minSdk = 31)
+    fun getSupportedExtensions_returnsCorrectValue() {
+        val extensions =
+            setOf(
+                CameraExtensionCharacteristics.EXTENSION_BOKEH,
+                CameraExtensionCharacteristics.EXTENSION_HDR,
+            )
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    FakeCameraProperties(
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            extensionMetadata =
+                                extensions.associateWith {
+                                    FakeCameraExtensionMetadata(
+                                        camera = CameraId("0"),
+                                        cameraExtension = it,
+                                    )
+                                },
+                        )
+                    )
+            )
+
+        assertThat(cameraInfo.supportedExtensions).isEqualTo(extensions)
+    }
+
+    @Test
+    @Config(minSdk = 31)
+    fun getCameraExtensionCapabilities_returnsCorrectValue() {
+        val extensions = setOf(CameraExtensionCharacteristics.EXTENSION_BOKEH)
+        val cameraInfo: CameraInfoInternal =
+            createCameraInfoAdapter(
+                cameraProperties =
+                    FakeCameraProperties(
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            extensionMetadata =
+                                extensions.associateWith {
+                                    FakeCameraExtensionMetadata(
+                                        camera = CameraId("0"),
+                                        cameraExtension = it,
+                                    )
+                                },
+                        )
+                    )
+            )
+
+        assertThat(
+                cameraInfo.getCameraExtensionCapabilities(
+                    CameraExtensionCharacteristics.EXTENSION_BOKEH
+                )
+            )
+            .isNotNull()
+        assertThat(
+                cameraInfo.getCameraExtensionCapabilities(
+                    CameraExtensionCharacteristics.EXTENSION_HDR
+                )
+            )
+            .isNull()
+    }
+
+    @Test
     fun canUnwrapAdapterCameraInfoAsCameraMetadata() {
         val fakeCameraConfig = FakeCameraConfig()
         val adapterCameraInfo = AdapterCameraInfo(cameraInfoAdapter, fakeCameraConfig)
 
-        val cameraMetadata = adapterCameraInfo.unwrapAs(CameraMetadata::class)
+        val cameraMetadata = adapterCameraInfo.unwrapAs(CameraMetadata::class.java)
         assertThat(cameraMetadata).isNotNull()
     }
 
@@ -743,14 +862,15 @@ class CameraInfoAdapterTest {
                 cameraProperties =
                     CameraPipeCameraProperties(
                         CameraConfig(CameraId(defaultCameraId)),
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES to
                                         intArrayOf(
                                             CONTROL_AE_MODE_ON_LOW_LIGHT_BOOST_BRIGHTNESS_PRIORITY
                                         )
-                                )
+                                ),
                         ),
                     )
             )
@@ -766,16 +886,28 @@ class CameraInfoAdapterTest {
                 cameraProperties =
                     CameraPipeCameraProperties(
                         CameraConfig(CameraId(defaultCameraId)),
-                        FakeCameraMetadata(
-                            characteristics =
+                        FakeCameraMetadata.fromTemplate(
+                            template = HighEndDeviceTemplate,
+                            characteristicsOverrides =
                                 mapOf(
                                     CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES to
                                         intArrayOf(CONTROL_AE_MODE_OFF)
-                                )
+                                ),
                         ),
                     )
             )
 
         assertThat(cameraInfo.isLowLightBoostSupported).isFalse()
+    }
+
+    private companion object {
+        val TEN_BIT_CAPABILITIES: Map<CameraCharacteristics.Key<*>, Any?> =
+            mapOf(
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                    intArrayOf(
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE,
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT,
+                    )
+            )
     }
 }
