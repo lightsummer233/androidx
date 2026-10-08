@@ -29,9 +29,9 @@ import androidx.camera.camera2.impl.ComboRequestListener
 import androidx.camera.camera2.impl.UseCaseCameraRequestControl
 import androidx.camera.camera2.impl.UseCaseThreads
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.Request
 import androidx.camera.camera2.pipe.RequestMetadata
+import androidx.camera.common.CameraFrameNumber
 import androidx.camera.core.CameraControl
 import dagger.Binds
 import dagger.Module
@@ -73,19 +73,17 @@ constructor(
     private val threads: UseCaseThreads,
     private val comboRequestListener: ComboRequestListener,
 ) : EvCompCompat {
-    override val supported: Boolean
-        get() = range.upper != 0 && range.lower != 0
-
-    override val range: Range<Int> by lazy {
+    override val range: Range<Int> =
         cameraProperties.metadata.getOrDefault(CONTROL_AE_COMPENSATION_RANGE, EMPTY_RANGE)
-    }
-    override val step: Rational
-        get() =
-            if (!supported) {
-                Rational.ZERO
-            } else {
-                cameraProperties.metadata[CONTROL_AE_COMPENSATION_STEP]!!
-            }
+
+    override val supported: Boolean = range.upper != 0 && range.lower != 0
+
+    override val step: Rational =
+        if (!supported) {
+            Rational.ZERO
+        } else {
+            cameraProperties.metadata[CONTROL_AE_COMPENSATION_STEP]!!
+        }
 
     private var updateSignal: CompletableDeferred<Int>? = null
     private var updateListener: Request.Listener? = null
@@ -129,7 +127,7 @@ constructor(
             object : Request.Listener {
                     override fun onComplete(
                         requestMetadata: RequestMetadata,
-                        frameNumber: FrameNumber,
+                        frameNumber: CameraFrameNumber,
                         result: FrameInfo,
                     ) {
                         val state = result.metadata[CaptureResult.CONTROL_AE_STATE]

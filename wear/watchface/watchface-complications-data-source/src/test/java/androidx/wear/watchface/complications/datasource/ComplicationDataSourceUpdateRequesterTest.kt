@@ -37,6 +37,7 @@ import org.robolectric.shadows.ShadowLooper
 
 /** Tests for [ComplicationDataSourceUpdateRequesterImpl]. */
 @RunWith(ComplicationsTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [org.robolectric.annotation.Config.TARGET_SDK])
 class ComplicationDataSourceUpdateRequesterImplTest {
     private val context: Context = getApplicationContext()
 
@@ -121,7 +122,7 @@ class ComplicationDataSourceUpdateRequesterImplTest {
         assertThat(broadcastReceiver?.latestIntent).isNotNull()
         assertThat(broadcastReceiver?.latestIntent?.action)
             .isEqualTo(ComplicationDataSourceUpdateRequester.ACTION_REQUEST_UPDATE)
-        var componentName =
+        val componentName =
             broadcastReceiver
                 ?.latestIntent
                 ?.getParcelableExtra(

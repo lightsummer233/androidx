@@ -21,57 +21,127 @@ package androidx.navigation3.ui
 
 import androidx.collection.mutableObjectFloatMapOf
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.DeferredAnimatedContent
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.SeekableTransitionState
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.DeferredTransitionState
+import androidx.compose.animation.core.rememberDeferredTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.computedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
+import androidx.compose.ui.util.fastMap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.rememberLifecycleOwner
+import androidx.navigation3.runtime.MetadataScope
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
+import androidx.navigation3.runtime.NavMetadataKey
+import androidx.navigation3.runtime.get
+import androidx.navigation3.runtime.metadata
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.LocalCurrentScene
 import androidx.navigation3.scene.LocalEntriesToExcludeFromCurrentScene
+import androidx.navigation3.scene.NavigationBackHandler
+import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SceneDecoratorStrategy
 import androidx.navigation3.scene.SceneInfo
 import androidx.navigation3.scene.SceneState
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberNavigationEventState
 import androidx.navigation3.scene.rememberSceneState
-import androidx.navigation3.ui.NavDisplay.POP_TRANSITION_SPEC
-import androidx.navigation3.ui.NavDisplay.PREDICTIVE_POP_TRANSITION_SPEC
-import androidx.navigation3.ui.NavDisplay.TRANSITION_SPEC
 import androidx.navigation3.ui.NavDisplay.popTransitionSpec
 import androidx.navigation3.ui.NavDisplay.predictivePopTransitionSpec
 import androidx.navigation3.ui.NavDisplay.transitionSpec
 import androidx.navigationevent.NavigationEvent
-import androidx.navigationevent.NavigationEventTransitionState.Idle
 import androidx.navigationevent.NavigationEventTransitionState.InProgress
-import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
-import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlin.jvm.JvmMultifileClass
 import kotlin.jvm.JvmName
 import kotlin.reflect.KClass
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.launch
 
 /** Object that indicates the features that can be handled by the [NavDisplay] */
 public object NavDisplay {
+    /**
+     * The key for [NavEntry.metadata] or [Scene.metadata] to notify the [NavDisplay] of how the
+     * content should be animated when adding to the backstack.
+     *
+     * **IMPORTANT** [NavDisplay] only looks at the [Scene.metadata] to determine the final
+     * [ContentTransform]. It is the responsibility of the [Scene.metadata] to decide which
+     * [ContentTransform] to return, whether that be from the [NavEntry.metadata] or something
+     * custom.
+     *
+     * **HOW TO USE** Within the [metadata] DSL, invoke [MetadataScope.put] and pass [TransitionKey]
+     * as the key. The `value: AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform?`
+     * should be the [ContentTransform] to be used when adding to the backstack.
+     *
+     * @sample androidx.navigation3.ui.samples.SceneOverrideEntryTransitionsSample
+     */
+    public object TransitionKey :
+        NavMetadataKey<AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform>
+
+    /**
+     * The key for [NavEntry.metadata] or [Scene.metadata] to notify the [NavDisplay] of how the
+     * content should be animated when popping from backstack.
+     *
+     * **IMPORTANT** [NavDisplay] only looks at the [Scene.metadata] to determine the final
+     * [ContentTransform]. It is the responsibility of the [Scene.metadata] to decide which
+     * [ContentTransform] to return, whether that be from the [NavEntry.metadata] or something
+     * custom.
+     *
+     * **HOW TO USE** Within the [metadata] DSL, invoke [MetadataScope.put] and pass
+     * [PopTransitionKey] as the key. The `value: AnimatedContentTransitionScope<Scene<*>>.() ->
+     * ContentTransform?` should be the [ContentTransform] to be used when popping from the
+     * backstack.
+     *
+     * @sample androidx.navigation3.ui.samples.SceneOverrideEntryTransitionsSample
+     */
+    public object PopTransitionKey :
+        NavMetadataKey<AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform>
+
+    /**
+     * The key for [NavEntry.metadata] or [Scene.metadata] to notify the [NavDisplay] of how the
+     * content should be animated when popping from backstack using a Predictive back gesture.
+     *
+     * **IMPORTANT** [NavDisplay] only looks at the [Scene.metadata] to determine the final
+     * [ContentTransform]. It is the responsibility of the [Scene.metadata] to decide which
+     * [ContentTransform] to return, whether that be from the [NavEntry.metadata] or something
+     * custom.
+     *
+     * **HOW TO USE** Within the [metadata] DSL, invoke [MetadataScope.put] and pass
+     * [PredictivePopTransitionKey] as the key. The `value:
+     * AnimatedContentTransitionScope<Scene<*>>.(Int) -> ContentTransform?` should be the
+     * [ContentTransform] to be used when popping from backstack using a Predictive back gesture.
+     *
+     * @sample androidx.navigation3.ui.samples.SceneOverrideEntryTransitionsSample
+     */
+    public object PredictivePopTransitionKey :
+        NavMetadataKey<
+            AnimatedContentTransitionScope<Scene<*>>.(
+                @NavigationEvent.SwipeEdge Int
+            ) -> ContentTransform?
+        >
+
     /**
      * Function to be called on the [NavEntry.metadata] or [Scene.metadata] to notify the
      * [NavDisplay] of how the content should be animated using the provided [ContentTransform].
@@ -85,7 +155,7 @@ public object NavDisplay {
      */
     public fun transitionSpec(
         transitionSpec: AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform?
-    ): Map<String, Any> = mapOf(TRANSITION_SPEC to transitionSpec)
+    ): Map<String, Any> = mapOf(TRANSITION_SPEC.toString() to transitionSpec)
 
     /**
      * Function to be called on the [NavEntry.metadata] or [Scene.metadata] to notify the
@@ -102,7 +172,7 @@ public object NavDisplay {
      */
     public fun popTransitionSpec(
         popTransitionSpec: AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform?
-    ): Map<String, Any> = mapOf(POP_TRANSITION_SPEC to popTransitionSpec)
+    ): Map<String, Any> = mapOf(POP_TRANSITION_SPEC.toString() to popTransitionSpec)
 
     /**
      * Function to be called on the [NavEntry.metadata] or [Scene.metadata] to notify the
@@ -123,11 +193,12 @@ public object NavDisplay {
             AnimatedContentTransitionScope<Scene<*>>.(
                 @NavigationEvent.SwipeEdge Int
             ) -> ContentTransform?
-    ): Map<String, Any> = mapOf(PREDICTIVE_POP_TRANSITION_SPEC to predictivePopTransitionSpec)
+    ): Map<String, Any> =
+        mapOf(PREDICTIVE_POP_TRANSITION_SPEC.toString() to predictivePopTransitionSpec)
 
-    internal const val TRANSITION_SPEC = "transitionSpec"
-    internal const val POP_TRANSITION_SPEC = "popTransitionSpec"
-    internal const val PREDICTIVE_POP_TRANSITION_SPEC = "predictivePopTransitionSpec"
+    internal val TRANSITION_SPEC = TransitionKey
+    internal val POP_TRANSITION_SPEC = PopTransitionKey
+    internal val PREDICTIVE_POP_TRANSITION_SPEC = PredictivePopTransitionKey
 }
 
 /**
@@ -168,9 +239,14 @@ public object NavDisplay {
  *   [NavEntry]s.
  * @param entryProvider lambda used to construct each possible [NavEntry]
  * @sample androidx.navigation3.ui.samples.SceneNav
- * @sample androidx.navigation3.ui.samples.SceneNavSharedEntrySample
  * @sample androidx.navigation3.ui.samples.SceneNavSharedElementSample
  */
+@Deprecated(
+    message =
+        "Deprecated in favor of NavDisplay that supports sharedTransitionScope and takes " +
+            "a List<SceneStrategy>",
+    level = DeprecationLevel.HIDDEN,
+)
 @Composable
 public fun <T : Any> NavDisplay(
     backStack: List<T>,
@@ -196,6 +272,92 @@ public fun <T : Any> NavDisplay(
         defaultPredictivePopTransitionSpec(),
     entryProvider: (key: T) -> NavEntry<T>,
 ) {
+    NavDisplay(
+        backStack = backStack,
+        modifier = modifier,
+        contentAlignment = contentAlignment,
+        onBack = onBack,
+        entryDecorators = entryDecorators,
+        sceneStrategies = listOf(sceneStrategy),
+        sharedTransitionScope = null,
+        sizeTransform = sizeTransform,
+        transitionSpec = transitionSpec,
+        popTransitionSpec = popTransitionSpec,
+        predictivePopTransitionSpec = predictivePopTransitionSpec,
+        entryProvider = entryProvider,
+    )
+}
+
+/**
+ * A nav display that renders and animates between different [Scene]s, each of which can render one
+ * or more [NavEntry]s.
+ *
+ * The [Scene]s are calculated with the given list of [SceneStrategy] in the order of the list. If
+ * no [Scene] is calculated, the fallback will be to a [SinglePaneSceneStrategy].
+ *
+ * It is allowable for different [Scene]s to render the same [NavEntry]s, perhaps on some conditions
+ * as determined by the [sceneStrategies] based on window size, form factor, other arbitrary logic.
+ *
+ * If this happens, and these [Scene]s are rendered at the same time due to animation or predictive
+ * back, then the content for the [NavEntry] will only be rendered in the most recent [Scene] that
+ * is the target for being the current scene as determined by [sceneStrategies]. This enforces a
+ * unique invocation of each [NavEntry], even if it is displayable by two different [Scene]s.
+ *
+ * By default, AnimatedContent transitions are prioritized in this order:
+ * ```
+ * transitioning [NavEntry.metadata] > current [Scene.metadata] > NavDisplay defaults
+ * ```
+ *
+ * However, a [Scene.metadata] does have the ability to override [NavEntry.metadata]. Nevertheless,
+ * the final fallback will always be the NavDisplay's default transitions.
+ *
+ * @param backStack the collection of keys that represents the state that needs to be handled
+ * @param modifier the modifier to be applied to the layout.
+ * @param contentAlignment The [Alignment] of the [AnimatedContent]
+ * @param onBack a callback for handling system back press. By default, this pops a single item off
+ *   of the given back stack if it is a [MutableList], otherwise you should provide this parameter.
+ * @param entryDecorators list of [NavEntryDecorator] to add information to the entry content
+ * @param sceneStrategies the list of [SceneStrategy] to determine which scene to render a list of
+ *   entries.
+ * @param sceneDecoratorStrategies list of [SceneDecoratorStrategy] to add content to the scene.
+ * @param sharedTransitionScope the [SharedTransitionScope] to allow transitions between scenes.
+ * @param sizeTransform the [SizeTransform] for the [AnimatedContent].
+ * @param transitionSpec Default [ContentTransform] when navigating to [NavEntry]s.
+ * @param popTransitionSpec Default [ContentTransform] when popping [NavEntry]s.
+ * @param predictivePopTransitionSpec Default [ContentTransform] when popping with predictive back
+ *   [NavEntry]s.
+ * @param entryProvider lambda used to construct each possible [NavEntry]
+ * @sample androidx.navigation3.ui.samples.SceneNav
+ * @sample androidx.navigation3.ui.samples.SceneNavSharedEntrySample
+ * @sample androidx.navigation3.ui.samples.SceneNavSharedElementSample
+ */
+@Composable
+public fun <T : Any> NavDisplay(
+    backStack: List<T>,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    onBack: () -> Unit = {
+        if (backStack is MutableList<T>) {
+            backStack.removeLastOrNull()
+        }
+    },
+    entryDecorators: List<NavEntryDecorator<T>> =
+        listOf(rememberSaveableStateHolderNavEntryDecorator()),
+    sceneStrategies: List<SceneStrategy<T>> = listOf(SinglePaneSceneStrategy()),
+    sceneDecoratorStrategies: List<SceneDecoratorStrategy<T>> = emptyList(),
+    sharedTransitionScope: SharedTransitionScope? = null,
+    sizeTransform: SizeTransform? = null,
+    transitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultTransitionSpec(),
+    popTransitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultPopTransitionSpec(),
+    predictivePopTransitionSpec:
+        AnimatedContentTransitionScope<Scene<T>>.(
+            @NavigationEvent.SwipeEdge Int
+        ) -> ContentTransform =
+        defaultPredictivePopTransitionSpec(),
+    entryProvider: (key: T) -> NavEntry<T>,
+) {
     require(backStack.isNotEmpty()) { "NavDisplay backstack cannot be empty" }
 
     val entries =
@@ -207,7 +369,9 @@ public fun <T : Any> NavDisplay(
 
     NavDisplay(
         entries = entries,
-        sceneStrategy = sceneStrategy,
+        sceneStrategies = sceneStrategies,
+        sceneDecoratorStrategies = sceneDecoratorStrategies,
+        sharedTransitionScope = sharedTransitionScope,
         modifier = modifier,
         contentAlignment = contentAlignment,
         sizeTransform = sizeTransform,
@@ -264,6 +428,12 @@ public fun <T : Any> NavDisplay(
  * @sample androidx.navigation3.ui.samples.ConcatenatedBackStackSample
  * @see [rememberDecoratedNavEntries]
  */
+@Deprecated(
+    message =
+        "Deprecated in favor of NavDisplay that supports sharedTransitionScope and takes " +
+            "a List<SceneStrategy>",
+    level = DeprecationLevel.HIDDEN,
+)
 @Composable
 public fun <T : Any> NavDisplay(
     entries: List<NavEntry<T>>,
@@ -282,32 +452,107 @@ public fun <T : Any> NavDisplay(
         defaultPredictivePopTransitionSpec(),
     onBack: () -> Unit,
 ) {
+    NavDisplay(
+        entries = entries,
+        sceneStrategies = listOf(sceneStrategy),
+        sharedTransitionScope = null,
+        modifier = modifier,
+        contentAlignment = contentAlignment,
+        sizeTransform = sizeTransform,
+        transitionSpec = transitionSpec,
+        popTransitionSpec = popTransitionSpec,
+        predictivePopTransitionSpec = predictivePopTransitionSpec,
+        onBack = onBack,
+    )
+}
+
+/**
+ * A nav display that renders and animates between different [Scene]s, each of which can render one
+ * or more [NavEntry]s.
+ *
+ * The [Scene]s are calculated with the given list of [SceneStrategy] in the order of the list. If
+ * no [Scene] is calculated, the fallback will be to a [SinglePaneSceneStrategy].
+ *
+ * It is allowable for different [Scene]s to render the same [NavEntry]s, perhaps on some conditions
+ * as determined by the [sceneStrategies] based on window size, form factor, other arbitrary logic.
+ *
+ * If this happens, and these [Scene]s are rendered at the same time due to animation or predictive
+ * back, then the content for the [NavEntry] will only be rendered in the most recent [Scene] that
+ * is the target for being the current scene as determined by [sceneStrategies]. This enforces a
+ * unique invocation of each [NavEntry], even if it is displayable by two different [Scene]s.
+ *
+ * By default, AnimatedContent transitions are prioritized in this order:
+ * ```
+ * transitioning [NavEntry.metadata] > current [Scene.metadata] > NavDisplay defaults
+ * ```
+ *
+ * However, a [Scene.metadata] does have the ability to override [NavEntry.metadata]. Nevertheless,
+ * the final fallback will always be the NavDisplay's default transitions.
+ *
+ * **WHEN TO USE** This overload can be used when you need to switch between different backStacks
+ * and each with their own separate decorator states, or when you want to concatenate backStacks and
+ * their states to form a larger backstack.
+ *
+ * **HOW TO USE** The [entries] can first be created via [rememberDecoratedNavEntries] in order to
+ * associate a backStack with a particular set of states.
+ *
+ * @param entries the list of [NavEntry] built from a backStack. The entries can be created from a
+ *   backStack decorated with [NavEntryDecorator] via [rememberDecoratedNavEntries].
+ * @param modifier the modifier to be applied to the layout.
+ * @param contentAlignment The [Alignment] of the [AnimatedContent]
+ * @param sceneStrategies the list of [SceneStrategy] to determine which scene to render a list of
+ *   entries.
+ * @param sceneDecoratorStrategies list of [SceneDecoratorStrategy] to add content to the scene.
+ * @param sharedTransitionScope the [SharedTransitionScope] to allow transitions between scenes.
+ * @param sizeTransform the [SizeTransform] for the [AnimatedContent].
+ * @param transitionSpec Default [ContentTransform] when navigating to [NavEntry]s.
+ * @param popTransitionSpec Default [ContentTransform] when popping [NavEntry]s.
+ * @param predictivePopTransitionSpec Default [ContentTransform] when popping with predictive back
+ *   [NavEntry]s.
+ * @param onBack a callback for handling system back press.
+ * @sample androidx.navigation3.ui.samples.MultipleBackStackSample
+ * @sample androidx.navigation3.ui.samples.ConcatenatedBackStackSample
+ * @sample androidx.navigation3.ui.samples.SceneNavSharedEntrySample
+ * @see [rememberDecoratedNavEntries]
+ */
+@Composable
+public fun <T : Any> NavDisplay(
+    entries: List<NavEntry<T>>,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    sceneStrategies: List<SceneStrategy<T>> = listOf(SinglePaneSceneStrategy()),
+    sceneDecoratorStrategies: List<SceneDecoratorStrategy<T>> = emptyList(),
+    sharedTransitionScope: SharedTransitionScope? = null,
+    sizeTransform: SizeTransform? = null,
+    transitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultTransitionSpec(),
+    popTransitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultPopTransitionSpec(),
+    predictivePopTransitionSpec:
+        AnimatedContentTransitionScope<Scene<T>>.(
+            @NavigationEvent.SwipeEdge Int
+        ) -> ContentTransform =
+        defaultPredictivePopTransitionSpec(),
+    onBack: () -> Unit,
+) {
     require(entries.isNotEmpty()) { "NavDisplay entries cannot be empty" }
 
-    val sceneState = rememberSceneState(entries, sceneStrategy, onBack)
-    val scene = sceneState.currentScene
+    val sceneState =
+        rememberSceneState(
+            entries,
+            sceneStrategies,
+            sceneDecoratorStrategies,
+            sharedTransitionScope,
+            onBack,
+        )
 
     // Predictive Back Handling
-    val currentInfo = SceneInfo(scene)
-    val previousSceneInfos = sceneState.previousScenes.map { SceneInfo(it) }
-    val gestureState =
-        rememberNavigationEventState(currentInfo = currentInfo, backInfo = previousSceneInfos)
-
-    NavigationBackHandler(
-        state = gestureState,
-        isBackEnabled = scene.previousEntries.isNotEmpty(),
-        onBackCompleted = {
-            // If `enabled` becomes stale (e.g., it was set to false but a gesture was
-            // dispatched in the same frame), this may result in no entries being popped
-            // due to entries.size being smaller than scene.previousEntries.size
-            // but that's preferable to crashing with an IndexOutOfBoundsException
-            repeat(entries.size - scene.previousEntries.size) { onBack() }
-        },
-    )
+    val navigationEventState = rememberNavigationEventState(sceneState)
+    NavigationBackHandler(sceneState, navigationEventState, onBackCompleted = onBack)
 
     NavDisplay(
         sceneState,
-        gestureState,
+        navigationEventState,
         modifier,
         contentAlignment,
         sizeTransform,
@@ -364,63 +609,101 @@ public fun <T : Any> NavDisplay(
         // The state returned here cannot be nullable cause it produces the input of the
         // transitionSpec passed into the AnimatedContent and that must match the non-nullable
         // scope exposed by the transitions on the NavHost and composable APIs.
-        SeekableTransitionState(scene)
+        DeferredTransitionState(scene)
     }
 
-    val transition = rememberTransition(transitionState, label = "scene")
-
     // Transition Handling
-    /** Keep track of the previous entries for the transition's current scene. */
-    val transitionCurrentStateEntries =
-        remember(transition.currentState) { sceneState.entries.toList() }
 
     // Set up Gesture Back tracking
     val previousScene = sceneState.previousScenes.lastOrNull()
-    val gestureTransition = navigationEventState.transitionState
 
-    val inPredictiveBack = gestureTransition is InProgress && previousScene != null
-    val progress =
-        when (gestureTransition) {
-            is Idle -> 0f
-            is InProgress -> gestureTransition.latestEvent.progress
+    val inPredictiveBackGesturePhase by
+        remember(previousScene, navigationEventState) {
+            computedStateOf {
+                navigationEventState.transitionState is InProgress && previousScene != null
+            }
         }
-    val swipeEdge =
-        when (gestureTransition) {
-            is Idle -> NavigationEvent.EDGE_NONE
-            is InProgress -> gestureTransition.latestEvent.swipeEdge
+    val swipeEdge by
+        remember(navigationEventState) {
+            computedStateOf {
+                val state = navigationEventState.transitionState
+                if (state is InProgress) state.latestEvent.swipeEdge else NavigationEvent.EDGE_NONE
+            }
         }
+
+    // Determine target scene based on gesture
+    val targetScene = if (inPredictiveBackGesturePhase) previousScene!! else sceneState.currentScene
+
+    if (inPredictiveBackGesturePhase) {
+        transitionState.defer(targetScene)
+    } else {
+        transitionState.animateTo(targetScene)
+    }
+
+    val transition = rememberDeferredTransition(transitionState, label = "scene")
+
+    // Determine if this should be a pop or not.
+    // Keep track of the previous entries for the current scene.
+    val previousEntries = remember { mutableStateOf(sceneState.entries.map { it.contentKey }) }
 
     val isPop =
-        isPop(
-            // Consider this a pop if the current entries match the previous entries we have
-            // recorded
-            // from the current state of the transition
-            transitionCurrentStateEntries.map { it.contentKey },
-            sceneState.entries.map { it.contentKey },
-        )
+        remember(sceneState.entries) {
+            val oldBackStack = previousEntries.value
+            val newBackStack = sceneState.entries.map { it.contentKey }
+            val result = isPop(oldBackStack, newBackStack)
+            previousEntries.value = newBackStack
+            result
+        }
 
     // Track currently rendered Scenes and their ZIndices
-    val sceneMap = remember { mutableStateMapOf<Pair<KClass<*>, Any>, Scene<T>>() }
-    val zIndices = remember { mutableObjectFloatMapOf<Pair<KClass<*>, Any>>() }
-    val initialKey = transition.currentState::class to transition.currentState.key
-    val targetKey = transition.targetState::class to transition.targetState.key
+    val sceneMap = remember { mutableStateMapOf<AnimatedSceneKey, Scene<T>>() }
+    val zIndices = remember { mutableObjectFloatMapOf<AnimatedSceneKey>() }
+    val initialKey = AnimatedSceneKey(transition.currentState)
+    val targetKey = AnimatedSceneKey(targetScene)
+
     val initialZIndex = zIndices.getOrPut(initialKey) { 0f }
     val targetZIndex =
         when {
+            // AnimatedContent does not change the zIndex of content that is already on the
+            // screen, regardless of what you pass as the targetZIndex. So we need to check
+            // if the target is mid-transition and if it is, re-use the previously calculated
+            // zIndex. This ensures that `zIndices` is tracking the correct zIndex and that
+            // it matches the actual zIndex running in AnimatedContent.
+            !inPredictiveBackGesturePhase &&
+                transition.targetState != scene &&
+                zIndices.contains(targetKey) -> zIndices[targetKey]
             initialKey == targetKey -> initialZIndex
-            isPop || inPredictiveBack -> initialZIndex - 1f
+            isPop || inPredictiveBackGesturePhase -> initialZIndex - 1f
             else -> initialZIndex + 1f
         }
-    sceneMap[targetKey] = transition.targetState
+
+    sceneMap[targetKey] = targetScene
     zIndices[targetKey] = targetZIndex
 
+    // overlay scenes that are still on the backStack
     val overlayScenes = sceneState.overlayScenes
+    // includes overlay scenes that are already popped off backStack but still animating out
+    val currentOverlayScenes = remember { SnapshotStateList<OverlayScene<T>>() }
+
+    LaunchedEffect(overlayScenes) {
+        // we want a unique set of overlay scenes, but it needs to be ordered to preserve z-order
+        overlayScenes.fastForEach {
+            if (
+                !currentOverlayScenes
+                    .toList()
+                    .fastMap { currScene -> currScene.key }
+                    .contains(it.key)
+            ) {
+                currentOverlayScenes.add(it)
+            }
+        }
+    }
 
     // Determine which entries should be rendered within each currently rendered scene,
     // using the z-index of each screen to always show the entry on the topmost screen
-    // The map is Pair<KCLass<Scene<T>, Scene.key> to a Set of NavEntry.key values
+    // The map is AnimatedSceneKey to a Set of NavEntry.key values
     val sceneToExcludedEntryMap =
-        remember(sceneMap.entries.toList(), overlayScenes.toList(), zIndices.toString()) {
+        remember(sceneMap.entries.toList(), currentOverlayScenes.toList(), zIndices.toString()) {
             buildMap {
                 val scenes = mutableListOf<Scene<T>>()
                 // First sort the non-overlay scenes by z-order in descending order.
@@ -429,6 +712,8 @@ public fun <T : Any> NavDisplay(
                     .map { it.value }
                     .forEach { if (!scenes.contains(it)) scenes.add(it) }
 
+                val isPop = transition.targetState != scenes.first()
+
                 // At this point we have a list in this order
                 // [zIndex larger --> zIndex smaller]
 
@@ -436,116 +721,86 @@ public fun <T : Any> NavDisplay(
                 // z-order
                 // overlayScenes is already in order of [top most overlay ---> lowest overlay],
                 // so we put overlayScenes in front, and then add the scenes after.
-                val scenesInZOrder = overlayScenes + scenes
+                // During pops, we reverse the scene order so the incoming destination scene
+                // (lowest z-index) claims its entry keys first, allowing shared elements to
+                // render in the target scene and excluding them from outgoing higher z-index
+                // scenes.
+                val scenesInZOrder =
+                    (currentOverlayScenes + scenes).let { if (isPop) it.reversed() else it }
                 // At this point we have a list of all scenes in this order
                 // [top most overlay ---> lowest overlay, other scenes zIndex larger --> zIndex
-                // smaller]
+                // smaller], or vice versa if we are popping.
 
                 // Then we track which entries are already covered
                 val coveredEntryKeys = mutableSetOf<Any>()
 
-                // In scenesInZOrder's natural order, go through each scene, marking
-                // all of the entries not already covered as associated
-                // with that scene. This ensures that each unique contentKey will only be
-                // rendered by one scene.
+                // In scenesInZOrder, go through each scene, marking all of the entries not
+                // already covered as associated with that scene. This ensures that each unique
+                // contentKey will only be rendered by one scene.
                 scenesInZOrder.fastForEach { scene ->
-                    val newlyCoveredEntryKeys =
-                        scene.entries
-                            .map { it.contentKey }
-                            .filterNot(coveredEntryKeys::contains)
-                            .toSet()
-                    put(scene::class to scene.key, coveredEntryKeys.toMutableSet())
-                    coveredEntryKeys.addAll(newlyCoveredEntryKeys)
+                    put(AnimatedSceneKey(scene), coveredEntryKeys.toMutableSet())
+                    coveredEntryKeys.addAll(scene.entries.fastMap { it.contentKey })
                 }
             }
         }
-
-    // Determine which NavEntry's transition to use(if any), prioritizing the one with highest
-    // zIndex
-    val transitionScene =
-        if (initialZIndex >= targetZIndex) {
-            transition.currentState
-        } else {
-            transition.targetState
-        }
-
-    // check if in gesture back
-    if (inPredictiveBack) {
-        if (transition.currentState != previousScene) {
-            LaunchedEffect(previousScene, progress) {
-                // Retarget on key change; seek on progress updates.
-                transitionState.seekTo(progress, previousScene)
-            }
-        }
-    } else {
-        LaunchedEffect(scene) {
-            if (transitionState.currentState != scene) {
-                // We are animating to the final state for regular navigate forward and regular pop
-                transitionState.animateTo(scene)
-            } else {
-                // Predictive Back has either been completed or cancelled
-                // so now we need to seekTo+snapTo the final state
-
-                // convert from nanoseconds to milliseconds
-                val totalDuration = transition.totalDurationNanos / 1000000
-                // Which way we have to seek depends on whether the
-                // Predictive Back was completed or cancelled
-                val predictiveBackCompleted = transition.targetState == scene
-                val (finalFraction, remainingDuration) =
-                    if (predictiveBackCompleted) {
-                        // If it completed, animate to the state we were
-                        // already seeking to with the remaining duration
-                        1f to ((1f - transitionState.fraction) * totalDuration).toInt()
-                    } else {
-                        // It it got cancelled, animate back to the
-                        // initial state, reversing what we seeked to
-                        0f to (transitionState.fraction * totalDuration).toInt()
-                    }
-                animate(
-                    transitionState.fraction,
-                    finalFraction,
-                    animationSpec = tween(remainingDuration),
-                ) { value, _ ->
-                    this@LaunchedEffect.launch {
-                        if (value != finalFraction) {
-                            // Seek the transition towards the finalFraction
-                            transitionState.seekTo(value)
-                        }
-                        if (value == finalFraction) {
-                            // Once the animation finishes, we need to snap to the right state.
-                            transitionState.snapTo(scene)
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     val contentTransform: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform = {
+        val initialZIndexLocal = zIndices[AnimatedSceneKey(initialState)]
+        val targetZIndexLocal = zIndices[AnimatedSceneKey(targetState)]
+        val isPopLocal = targetZIndexLocal < initialZIndexLocal
+        val transitionSceneLocal =
+            if (initialZIndexLocal >= targetZIndexLocal) initialState else targetState
+
         when {
-            inPredictiveBack -> {
-                transitionScene.predictivePopSpec()?.invoke(this, swipeEdge)
-                    ?: predictivePopTransitionSpec(swipeEdge)
-            }
-            isPop -> {
-                transitionScene.contentTransform(POP_TRANSITION_SPEC)?.invoke(this)
+            isPopLocal -> {
+                transitionSceneLocal.contentTransform(NavDisplay.PopTransitionKey)?.invoke(this)
                     ?: popTransitionSpec(this)
             }
             else -> {
-                transitionScene.contentTransform(TRANSITION_SPEC)?.invoke(this)
+                transitionSceneLocal.contentTransform(NavDisplay.TransitionKey)?.invoke(this)
                     ?: transitionSpec(this)
             }
         }
     }
 
-    transition.AnimatedContent(
-        contentKey = { scene -> scene::class to scene.key },
+    // allows OverlayScenes to access animatedContentScope even if it's no-op so that
+    // LocalNavAnimatedContentScope doesn't need to be nullable
+    lateinit var animatedContentScope: AnimatedContentScope
+
+    val progressState =
+        remember(navigationEventState) {
+            object : State<Float> {
+                private var lastProgress = 0f
+                override val value: Float
+                    get() {
+                        val currentState = navigationEventState.transitionState
+                        if (currentState is InProgress) {
+                            lastProgress = currentState.latestEvent.progress
+                        }
+                        return lastProgress
+                    }
+            }
+        }
+
+    transition.DeferredAnimatedContent(
+        contentKey = { scene -> AnimatedSceneKey(scene) },
         contentAlignment = contentAlignment,
         modifier = modifier,
+        mutableTransformSpec = {
+            if (inPredictiveBackGesturePhase) {
+                val spec =
+                    initialState.predictivePopSpec()?.invoke(this, swipeEdge)
+                        ?: predictivePopTransitionSpec(swipeEdge)
+                spec.toMutableTransform(progressState)
+            } else {
+                null
+            }
+        },
         transitionSpec = {
+            val transform = contentTransform(this)
             ContentTransform(
-                targetContentEnter = contentTransform(this).targetContentEnter,
-                initialContentExit = contentTransform(this).initialContentExit,
+                targetContentEnter = transform.targetContentEnter,
+                initialContentExit = transform.initialContentExit,
                 // z-index increases during navigate and decreases during pop.
                 targetContentZIndex = targetZIndex,
                 sizeTransform = sizeTransform,
@@ -555,16 +810,21 @@ public fun <T : Any> NavDisplay(
         // If there is a transition in progress, set the maximum state of the scene (and every
         // entry within the scene) to STARTED - only allow the RESUMED state when the
         // AnimatedContent has settled into its final state
-        val isSettled = transition.currentState == transition.targetState
+        val isSettled =
+            transition.currentState == transition.targetState && !inPredictiveBackGesturePhase
         val sceneLifecycleOwner =
             rememberLifecycleOwner(
-                maxLifecycle = if (isSettled) Lifecycle.State.RESUMED else Lifecycle.State.STARTED
+                maxLifecycle =
+                    if (isSettled && currentOverlayScenes.isEmpty()) Lifecycle.State.RESUMED
+                    else Lifecycle.State.STARTED
             )
+        animatedContentScope = remember { this }
         CompositionLocalProvider(
             LocalLifecycleOwner provides sceneLifecycleOwner,
-            LocalNavAnimatedContentScope provides this,
+            LocalNavAnimatedContentScope provides animatedContentScope,
+            LocalCurrentScene provides targetScene,
             LocalEntriesToExcludeFromCurrentScene provides
-                sceneToExcludedEntryMap.getValue(targetScene::class to targetScene.key),
+                sceneToExcludedEntryMap.getValue(AnimatedSceneKey(targetScene)),
         ) {
             targetScene.content()
         }
@@ -572,10 +832,13 @@ public fun <T : Any> NavDisplay(
 
     // Clean-up scene book-keeping once the transition is finished
     LaunchedEffect(transition) {
-        snapshotFlow { transition.isRunning }
-            .filter { !it }
+        snapshotFlow {
+            transition.currentState == transition.targetState &&
+                transition.pendingTargetState == null
+        }
+            .filter { it }
             .collect {
-                val targetKey = transition.targetState::class to transition.targetState.key
+                val targetKey = AnimatedSceneKey(transition.targetState)
                 // Creating a copy to avoid ConcurrentModificationException
                 @Suppress("ListIterator")
                 sceneMap.keys.toList().forEach { key ->
@@ -589,12 +852,32 @@ public fun <T : Any> NavDisplay(
     }
 
     // Show all OverlayScene instances above the AnimatedContent
-    overlayScenes.fastForEachReversed { overlayScene ->
-        CompositionLocalProvider(
-            LocalEntriesToExcludeFromCurrentScene provides
-                sceneToExcludedEntryMap.getValue(overlayScene::class to overlayScene.key)
-        ) {
-            overlayScene.content.invoke()
+    currentOverlayScenes.toList().fastForEachReversed { overlayScene ->
+        key(overlayScene) {
+            val overlaySceneLifecycleOwner =
+                rememberLifecycleOwner(
+                    maxLifecycle =
+                        if (overlayScenes.firstOrNull() == overlayScene) Lifecycle.State.RESUMED
+                        else Lifecycle.State.STARTED
+                )
+
+            CompositionLocalProvider(
+                LocalLifecycleOwner provides overlaySceneLifecycleOwner,
+                LocalEntriesToExcludeFromCurrentScene provides
+                    sceneToExcludedEntryMap.getValue(AnimatedSceneKey(overlayScene)),
+                LocalCurrentScene provides overlayScene,
+                LocalNavAnimatedContentScope provides animatedContentScope,
+            ) {
+                overlayScene.content()
+            }
+        }
+        // if the overlay scene is popped, let onRemoved finish before
+        // removing from composition to ensure animations can complete
+        if (overlayScene.key !in overlayScenes.fastMap { it.key }) {
+            LaunchedEffect(overlayScene.key) {
+                overlayScene.onRemove()
+                currentOverlayScenes.remove(overlayScene)
+            }
         }
     }
 }
@@ -614,7 +897,7 @@ private fun <T : Any> isPop(oldBackStack: List<T>, newBackStack: List<T>): Boole
 
 @Suppress("UNCHECKED_CAST")
 private fun <T : Any> Scene<T>.contentTransform(
-    key: String
+    key: NavMetadataKey<AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform>
 ): (AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform)? {
     return metadata[key] as? AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform
 }
@@ -624,7 +907,7 @@ private fun <T : Any> Scene<T>.predictivePopSpec():
     (AnimatedContentTransitionScope<Scene<T>>.(
         @NavigationEvent.SwipeEdge Int
     ) -> ContentTransform)? {
-    return metadata[PREDICTIVE_POP_TRANSITION_SPEC]
+    return metadata[NavDisplay.PredictivePopTransitionKey]
         as?
         AnimatedContentTransitionScope<Scene<T>>.(
             @NavigationEvent.SwipeEdge Int
@@ -642,3 +925,7 @@ public expect fun <T : Any> defaultPopTransitionSpec():
 /** Default [transitionSpec] for predictive pop navigation to be used by [NavDisplay]. */
 public expect fun <T : Any> defaultPredictivePopTransitionSpec():
     AnimatedContentTransitionScope<Scene<T>>.(@NavigationEvent.SwipeEdge Int) -> ContentTransform
+
+internal data class AnimatedSceneKey(val clazz: KClass<*>, val key: Any) {
+    constructor(scene: Scene<*>) : this(scene::class, scene.key)
+}

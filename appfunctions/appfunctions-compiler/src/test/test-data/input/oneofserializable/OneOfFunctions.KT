@@ -18,30 +18,39 @@ package com.testdata.oneofserializable
 
 import androidx.appfunctions.AppFunctionContext
 import androidx.appfunctions.AppFunctionSerializable
-import androidx.appfunctions.service.AppFunction
+import androidx.appfunctions.AppFunctionDeclaration
 
 class OneOfFunctions {
 
-    @AppFunction
+    @AppFunctionDeclaration
     fun oneOfSealedParam(
         appFunctionContext: AppFunctionContext,
         oneOfSealedInterface: OneOfSealedInterface,
+        oneOfSealedInterfaceNullable: OneOfSealedInterface?,
         oneOfSealedInterfaceList: List<OneOfSealedInterface>,
     ) {}
 
-    @AppFunction
+    @AppFunctionDeclaration
     fun oneOfSealedReturn(appFunctionContext: AppFunctionContext): OneOfSealedClass =
         OneOfSealedClass.ASubclass("", "")
 
-    @AppFunction
+    @AppFunctionDeclaration
     fun oneOfSealedListReturn(appFunctionContext: AppFunctionContext): List<OneOfSealedClass> =
         emptyList()
 
-    @AppFunction
+    @AppFunctionDeclaration
     fun oneOfSealedNestedSerializable(
         appFunctionContext: AppFunctionContext,
         oneOfSealedNestedSerializable: OneOfSealedNestedSerializable,
     ) = OneOfSealedNestedSerializable(BSubclass("", 0))
+
+    @AppFunctionDeclaration
+    fun oneOfNonSealedOneOfSerializableParam(
+        appFunctionContext: AppFunctionContext,
+        nonSealedOneOfSerializable: NonSealedOneOfSerializable,
+        nonSealedOneOfSerializableNullable: NonSealedOneOfSerializable?,
+        nonSealedOneOfSerializableList: List<NonSealedOneOfSerializable>,
+    ) {}
 }
 
 @AppFunctionSerializable

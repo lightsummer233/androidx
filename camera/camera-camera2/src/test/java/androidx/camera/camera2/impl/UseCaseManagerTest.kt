@@ -13,6 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
 
 package androidx.camera.camera2.impl
 
@@ -28,25 +29,28 @@ import android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE
 import android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT
 import android.hardware.camera2.params.DynamicRangeProfiles
 import android.hardware.camera2.params.SessionConfiguration.SESSION_HIGH_SPEED
+import android.media.MediaCodec
 import android.util.Range
 import android.util.Size
 import androidx.camera.camera2.adapter.CameraCoordinatorAdapter
+import androidx.camera.camera2.adapter.CameraSessionLifecycleAdapter
 import androidx.camera.camera2.adapter.CameraStateAdapter
 import androidx.camera.camera2.adapter.CameraUseCaseAdapter
-import androidx.camera.camera2.adapter.GraphStateToCameraStateAdapter
 import androidx.camera.camera2.adapter.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.adapter.SessionConfigAdapter
+import androidx.camera.camera2.adapter.SupportedSurfaceCombination
 import androidx.camera.camera2.adapter.TestDeferrableSurface
 import androidx.camera.camera2.adapter.ZslControlNoOpImpl
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
 import androidx.camera.camera2.compat.quirk.CameraQuirks
 import androidx.camera.camera2.compat.quirk.CaptureIntentPreviewQuirk
+import androidx.camera.camera2.compat.workaround.ExtraSupportedSurfaceCombinationsContainer
 import androidx.camera.camera2.compat.workaround.NoOpAutoFlashAEModeDisabler
 import androidx.camera.camera2.compat.workaround.NoOpTemplateParamsOverride
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.compat.workaround.TemplateParamsOverride
 import androidx.camera.camera2.compat.workaround.TemplateParamsQuirkOverride
 import androidx.camera.camera2.config.CameraConfig
+import androidx.camera.camera2.config.UseCaseCameraComponent
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.setCamera2CaptureRequestConfigurator
@@ -56,6 +60,7 @@ import androidx.camera.camera2.pipe.CameraPipe
 import androidx.camera.camera2.pipe.OutputStream.DynamicRangeProfile
 import androidx.camera.camera2.pipe.RequestTemplate
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.testing.FakeCamera2CameraControlCompat
 import androidx.camera.camera2.testing.FakeUseCaseCameraComponentBuilder
 import androidx.camera.core.CameraXConfig
@@ -64,17 +69,21 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
+import androidx.camera.core.featuregroup.impl.FeatureCombinationQuery
 import androidx.camera.core.impl.Quirks
 import androidx.camera.core.impl.SessionConfig
 import androidx.camera.core.impl.StreamSpec
 import androidx.camera.core.impl.utils.executor.CameraXExecutors
 import androidx.camera.testing.fakes.FakeCamera
+import androidx.camera.testing.impl.GarbageCollectionUtil
 import androidx.camera.testing.impl.SurfaceTextureProvider
 import androidx.camera.testing.impl.fakes.FakeEncoderProfilesProvider
 import androidx.camera.testing.impl.fakes.FakeUseCase
 import androidx.test.core.app.ApplicationProvider
 import androidx.testutils.assertThrows
 import com.google.common.truth.Truth.assertThat
+import java.lang.ref.WeakReference
+import javax.inject.Provider
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.runBlocking
@@ -93,6 +102,7 @@ import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 class UseCaseManagerTest {
     private val supportedSizes = arrayOf(Size(640, 480))
     private val streamConfigurationMap =
@@ -288,7 +298,10 @@ class UseCaseManagerTest {
         initializeUseCaseThreads(this)
         val useCaseCameraBuilder = FakeUseCaseCameraComponentBuilder()
         val useCaseManager =
-            createUseCaseManager(useCaseCameraComponentBuilder = useCaseCameraBuilder)
+            createUseCaseManager(
+                useCaseCameraComponentBuilderProvider =
+                    Provider<UseCaseCameraComponent.Builder> { useCaseCameraBuilder }
+            )
 
         val preview = createPreview()
         val imageCapture = createImageCapture()
@@ -327,7 +340,10 @@ class UseCaseManagerTest {
         initializeUseCaseThreads(this)
         val useCaseCameraBuilder = FakeUseCaseCameraComponentBuilder()
         val useCaseManager =
-            createUseCaseManager(useCaseCameraComponentBuilder = useCaseCameraBuilder)
+            createUseCaseManager(
+                useCaseCameraComponentBuilderProvider =
+                    Provider<UseCaseCameraComponent.Builder> { useCaseCameraBuilder }
+            )
 
         val imageCapture = createImageCapture()
         useCaseManager.attach(listOf(imageCapture))
@@ -434,18 +450,65 @@ class UseCaseManagerTest {
 
         // Act
         val graphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(graphConfig.sessionMode).isEqualTo(HIGH_SPEED)
         assertThat(graphConfig.sessionTemplate).isEqualTo(RequestTemplate(TEMPLATE_RECORD))
         assertThat(graphConfig.sessionParameters)
             .isEqualTo(mapOf(CONTROL_CAPTURE_INTENT to CONTROL_CAPTURE_INTENT_PREVIEW))
+    }
+
+    @Test
+    fun createCameraGraphConfig_propagatesSessionConfigInteropToGraphConfig() = runTest {
+        // Arrange
+        initializeUseCaseThreads(this)
+        val useCaseManager = createUseCaseManager()
+        val fakeUseCase = FakeUseCase()
+
+        val testSurface = TestDeferrableSurface()
+        val sessionConfigBuilder = SessionConfig.Builder()
+        sessionConfigBuilder.addSurface(testSurface)
+        sessionConfigBuilder.setTemplateType(TEMPLATE_PREVIEW)
+        sessionConfigBuilder.setSessionType(SESSION_HIGH_SPEED)
+
+        val mutableConfig = androidx.camera.core.impl.MutableOptionsBundle.create()
+        val opt =
+            androidx.camera.core.impl.Config.Option.create<Any>(
+                "camera2.sessionParameter.option." +
+                    android.hardware.camera2.CaptureRequest.CONTROL_EFFECT_MODE.name,
+                Any::class.java,
+                android.hardware.camera2.CaptureRequest.CONTROL_EFFECT_MODE,
+            )
+        mutableConfig.insertOption(
+            opt,
+            androidx.camera.core.impl.Config.OptionPriority.ALWAYS_OVERRIDE,
+            android.hardware.camera2.CaptureRequest.CONTROL_EFFECT_MODE_MONO,
+        )
+        mutableConfig.insertOption(Camera2ImplConfig.SESSION_COLOR_SPACE_OPTION, 0)
+        sessionConfigBuilder.addImplementationOptions(mutableConfig)
+
+        val sessionConfig = sessionConfigBuilder.build()
+        fakeUseCase.updateSessionConfigForTesting(sessionConfig)
+        val sessionConfigAdapter = SessionConfigAdapter(setOf(fakeUseCase))
+
+        // Act
+        val graphConfig =
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
+
+        // Assert
+        assertThat(graphConfig.sessionMode)
+            .isEqualTo(androidx.camera.camera2.pipe.CameraGraph.OperatingMode.HIGH_SPEED)
+        assertThat(
+                graphConfig.sessionParameters[
+                        android.hardware.camera2.CaptureRequest.CONTROL_EFFECT_MODE]
+            )
+            .isEqualTo(android.hardware.camera2.CaptureRequest.CONTROL_EFFECT_MODE_MONO)
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            assertThat(graphConfig.sessionColorSpace)
+                .isEqualTo(androidx.camera.camera2.pipe.CameraColorSpace.SRGB)
+        }
+        testSurface.close()
     }
 
     @Config(maxSdk = 32)
@@ -472,12 +535,7 @@ class UseCaseManagerTest {
 
         // Act
         val graphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(graphConfig.streams.size).isEqualTo(1)
@@ -511,12 +569,7 @@ class UseCaseManagerTest {
 
         // Act
         val graphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(graphConfig.streams.size).isEqualTo(1)
@@ -567,12 +620,7 @@ class UseCaseManagerTest {
 
         // Act
         val graphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(graphConfig.streams.size).isEqualTo(1)
@@ -580,6 +628,158 @@ class UseCaseManagerTest {
         assertThat(streamConfig.outputs.size).isEqualTo(1)
         val dynamicRangeProfile = streamConfig.outputs[0].dynamicRangeProfile
         assertThat(dynamicRangeProfile).isEqualTo(DynamicRangeProfile.HLG10)
+    }
+
+    @Config(minSdk = 33)
+    @Test
+    fun meteringRepeatingEnabled_withHlg10VideoOnly_resolvesMeteringRepeatingToHlg10() = runTest {
+        // Arrange: Configure HLG10 constrained to HLG10 only (matching Pixel 7+ behavior)
+        initializeUseCaseThreads(this)
+        val useCaseManager =
+            createUseCaseManager(
+                characteristicsMap =
+                    mapOf(
+                        CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to
+                            streamConfigurationMap,
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                            intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
+                        REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                            DynamicRangeProfiles(
+                                longArrayOf(
+                                    DynamicRangeProfiles.HLG10,
+                                    DynamicRangeProfiles.HLG10,
+                                    0L,
+                                )
+                            ),
+                    )
+            )
+        val videoSurface = createTestDeferrableSurface(MediaCodec::class.java)
+        val fakeVideoUseCase =
+            FakeUseCase().apply {
+                bindToCamera(
+                    FakeCamera("0"),
+                    null,
+                    null,
+                    getDefaultConfig(
+                        true,
+                        CameraUseCaseAdapter(ApplicationProvider.getApplicationContext()),
+                    ),
+                )
+                updateSuggestedStreamSpec(
+                    StreamSpec.builder(supportedSizes[0])
+                        .setDynamicRange(DynamicRange.HLG_10_BIT)
+                        .build(),
+                    null,
+                )
+                updateSessionConfigForTesting(
+                    SessionConfig.Builder()
+                        .setTemplateType(TEMPLATE_RECORD)
+                        .addSurface(videoSurface, DynamicRange.HLG_10_BIT)
+                        .build()
+                )
+                useCaseList.add(this)
+            }
+
+        // Act
+        useCaseManager.attach(listOf(fakeVideoUseCase))
+        useCaseManager.activate(fakeVideoUseCase)
+
+        // Assert
+        val runningUseCases = useCaseManager.getRunningUseCasesForTest()
+        val meteringRepeating = runningUseCases.filterIsInstance<MeteringRepeating>().single()
+        assertThat(meteringRepeating.attachedStreamSpec?.dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+        assertThat(meteringRepeating.sessionConfig.outputConfigs.single().dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+
+        val graphConfig =
+            useCaseManager
+                .createUseCaseCameraConfig(SessionConfigAdapter(runningUseCases), null)
+                .cameraGraphConfig
+        assertThat(graphConfig.streams).hasSize(2)
+        for (stream in graphConfig.streams) {
+            assertThat(stream.outputs.single().dynamicRangeProfile)
+                .isEqualTo(DynamicRangeProfile.HLG10)
+        }
+        videoSurface.close()
+    }
+
+    @Config(minSdk = 33)
+    @Test
+    fun meteringRepeatingDynamicRangeUpdates_whenHlg10AttachedWhileMeteringAttached() = runTest {
+        // Arrange: Configure HLG10 unconstrained (supports STANDARD | HLG10)
+        initializeUseCaseThreads(this)
+        val useCaseManager =
+            createUseCaseManager(
+                characteristicsMap =
+                    mapOf(
+                        CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to
+                            streamConfigurationMap,
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                            intArrayOf(REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT),
+                        REQUEST_AVAILABLE_DYNAMIC_RANGE_PROFILES to
+                            DynamicRangeProfiles(
+                                longArrayOf(
+                                    DynamicRangeProfiles.HLG10,
+                                    DynamicRangeProfiles.STANDARD or DynamicRangeProfiles.HLG10,
+                                    0L,
+                                )
+                            ),
+                    )
+            )
+        val imageCapture = createImageCapture()
+        useCaseManager.attach(listOf(imageCapture))
+        useCaseManager.activate(imageCapture)
+
+        val initialMetering =
+            useCaseManager
+                .getRunningUseCasesForTest()
+                .filterIsInstance<MeteringRepeating>()
+                .single()
+        assertThat(initialMetering.attachedStreamSpec?.dynamicRange).isEqualTo(DynamicRange.SDR)
+
+        val videoSurface = createTestDeferrableSurface(MediaCodec::class.java)
+        val fakeVideoUseCase =
+            FakeUseCase().apply {
+                bindToCamera(
+                    FakeCamera("0"),
+                    null,
+                    null,
+                    getDefaultConfig(
+                        true,
+                        CameraUseCaseAdapter(ApplicationProvider.getApplicationContext()),
+                    ),
+                )
+                updateSuggestedStreamSpec(
+                    StreamSpec.builder(supportedSizes[0])
+                        .setDynamicRange(DynamicRange.HLG_10_BIT)
+                        .build(),
+                    null,
+                )
+                updateSessionConfigForTesting(
+                    SessionConfig.Builder()
+                        .setTemplateType(TEMPLATE_RECORD)
+                        .addNonRepeatingSurface(videoSurface, DynamicRange.HLG_10_BIT)
+                        .build()
+                )
+                useCaseList.add(this)
+            }
+
+        // Act: Attach HLG10 non-repeating use case while MeteringRepeating is already attached
+        useCaseManager.attach(listOf(fakeVideoUseCase))
+        useCaseManager.activate(fakeVideoUseCase)
+
+        // Assert: MeteringRepeating updates its dynamic range to HLG_10_BIT
+        val updatedMetering =
+            useCaseManager
+                .getRunningUseCasesForTest()
+                .filterIsInstance<MeteringRepeating>()
+                .single()
+        assertThat(updatedMetering.attachedStreamSpec?.dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+        assertThat(updatedMetering.sessionConfig.outputConfigs.single().dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+        videoSurface.close()
     }
 
     @Test
@@ -600,12 +800,7 @@ class UseCaseManagerTest {
 
         // Act
         val graphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(graphConfig.sessionTemplate).isEqualTo(RequestTemplate(TEMPLATE_PREVIEW))
@@ -638,12 +833,7 @@ class UseCaseManagerTest {
 
         // Act.
         val cameraGraphConfig =
-            useCaseManager
-                .createCameraGraphConfig(
-                    sessionConfigAdapter,
-                    GraphStateToCameraStateAdapter(CameraStateAdapter()),
-                )
-                .config
+            useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert
         assertThat(cameraGraphConfig.sessionParameters[CONTROL_CAPTURE_INTENT])
@@ -713,10 +903,7 @@ class UseCaseManagerTest {
         val sessionConfigAdapter = SessionConfigAdapter(setOf(fakeUseCase))
 
         // Act.
-        useCaseManager.createCameraGraphConfig(
-            sessionConfigAdapter,
-            GraphStateToCameraStateAdapter(CameraStateAdapter()),
-        )
+        useCaseManager.createUseCaseCameraConfig(sessionConfigAdapter, null).cameraGraphConfig
 
         // Assert.
         assertThat(resultFpsRange).isEqualTo(fpsRange)
@@ -726,8 +913,7 @@ class UseCaseManagerTest {
     @Suppress("UNCHECKED_CAST", "PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private fun createUseCaseManager(
         controls: Set<UseCaseCameraControl> = emptySet(),
-        useCaseCameraComponentBuilder: FakeUseCaseCameraComponentBuilder =
-            FakeUseCaseCameraComponentBuilder(),
+        useCaseCameraComponentBuilderProvider: Provider<UseCaseCameraComponent.Builder>? = null,
         templateParamsOverride: TemplateParamsOverride = NoOpTemplateParamsOverride,
         characteristicsMap: Map<CameraCharacteristics.Key<*>, Any?> =
             mapOf(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to streamConfigurationMap),
@@ -743,7 +929,11 @@ class UseCaseManagerTest {
             .addCamera("0", characteristics)
 
         val fakeCameraMetadata =
-            FakeCameraMetadata(cameraId = cameraId, characteristics = characteristicsMap)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = cameraId,
+                characteristicsOverrides = characteristicsMap,
+            )
         val fakeCamera = FakeCamera()
         val cameraPipe = CameraPipe(CameraPipe.Config(ApplicationProvider.getApplicationContext()))
         val cameraProperties =
@@ -751,15 +941,12 @@ class UseCaseManagerTest {
         lowLightBoostControl =
             LowLightBoostControl(
                 fakeCameraMetadata,
-                State3AControl(cameraProperties, NoOpAutoFlashAEModeDisabler),
+                State3AControl(cameraProperties, NoOpAutoFlashAEModeDisabler, useCaseThreads),
                 useCaseThreads,
                 ComboRequestListener(),
             )
         val cameraQuirks =
-            CameraQuirks(
-                fakeCameraMetadata,
-                StreamConfigurationMapCompat(null, OutputSizesCorrector(fakeCameraMetadata, null)),
-            )
+            CameraQuirks(fakeCameraMetadata, StreamConfigurationMapCompat(null, fakeCameraMetadata))
         val configProvider =
             CameraGraphConfigProvider(
                 callbackMap = CameraCallbackMap(),
@@ -769,11 +956,15 @@ class UseCaseManagerTest {
                 zslControl = ZslControlNoOpImpl(),
                 templateParamsOverride = templateParamsOverride,
                 cameraMetadata = fakeCameraMetadata,
+                cameraXConfig = cameraXConfig,
             )
+        val builderProvider: Provider<UseCaseCameraComponent.Builder> =
+            useCaseCameraComponentBuilderProvider
+                ?: Provider<UseCaseCameraComponent.Builder> { FakeUseCaseCameraComponentBuilder() }
         return UseCaseManager(
                 cameraPipe = cameraPipe,
                 cameraCoordinator = CameraCoordinatorAdapter(cameraPipe, cameraPipe.cameras()),
-                builder = useCaseCameraComponentBuilder,
+                builder = builderProvider,
                 zslControl = ZslControlNoOpImpl(),
                 lowLightBoostControl = lowLightBoostControl,
                 controls = controls as java.util.Set<UseCaseCameraControl>,
@@ -783,7 +974,7 @@ class UseCaseManagerTest {
                         checkNotNull(useCaseThreads),
                         ComboRequestListener(),
                     ),
-                cameraStateAdapter = CameraStateAdapter(),
+                cameraStateAdapter = CameraStateAdapter(CameraSessionLifecycleAdapter()),
                 cameraInternal = { fakeCamera },
                 useCaseThreads = { useCaseThreads },
                 cameraInfoInternal = { fakeCamera.cameraInfoInternal },
@@ -794,6 +985,14 @@ class UseCaseManagerTest {
                     DisplayInfoManager.getInstance(ApplicationProvider.getApplicationContext()),
                 cameraXConfig = cameraXConfig ?: CameraXConfig.Builder().build(),
                 cameraGraphConfigProvider = configProvider,
+                supportedSurfaceCombination =
+                    SupportedSurfaceCombination(
+                        ApplicationProvider.getApplicationContext(),
+                        cameraProperties.metadata,
+                        FakeEncoderProfilesProvider.Builder().build(),
+                        FeatureCombinationQuery.NO_OP_FEATURE_COMBINATION_QUERY,
+                        ExtraSupportedSurfaceCombinationsContainer(),
+                    ),
             )
             .also { useCaseManagerList.add(it) }
     }
@@ -849,5 +1048,77 @@ class UseCaseManagerTest {
             ),
         )
         updateSuggestedStreamSpec(StreamSpec.builder(supportedSizes[0]).build(), null)
+    }
+
+    @Test
+    fun useCase_isGarbageCollectedAfterDetach_normalMode() = runTest {
+        initializeUseCaseThreads(this)
+        val useCaseManager = createUseCaseManager()
+        var useCase: Preview? = createPreview()
+        val weakRef = WeakReference(useCase)
+
+        useCaseManager.attach(listOf(useCase!!))
+        useCaseManager.activate(useCase!!)
+
+        useCaseManager.deactivate(useCase!!)
+        useCaseManager.detach(listOf(useCase!!))
+
+        useCaseList.remove(useCase!!)
+        @Suppress("ASSIGNED_VALUE_IS_NEVER_READ")
+        useCase = null
+        ShadowLooper.idleMainLooper()
+        GarbageCollectionUtil.runFinalization()
+
+        assertThat(weakRef.get()).isNull()
+    }
+
+    @Test
+    fun useCase_isGarbageCollectedAfterDetach_deferredMode() = runTest {
+        initializeUseCaseThreads(this)
+        val useCaseManager = createUseCaseManager()
+        useCaseManager.setCameraGraphCreationMode(false)
+        var useCase: Preview? = createPreview()
+        val weakRef = WeakReference(useCase)
+
+        useCaseManager.attach(listOf(useCase!!))
+        useCaseManager.activate(useCase!!)
+
+        useCaseManager.deactivate(useCase!!)
+        useCaseManager.detach(listOf(useCase!!))
+
+        useCaseList.remove(useCase!!)
+        @Suppress("ASSIGNED_VALUE_IS_NEVER_READ")
+        useCase = null
+        ShadowLooper.idleMainLooper()
+        GarbageCollectionUtil.runFinalization()
+
+        assertThat(weakRef.get()).isNull()
+    }
+
+    @Test
+    fun useCase_isLeaked_whenBuilderIsReused() = runTest {
+        initializeUseCaseThreads(this)
+        val sharedBuilder = FakeUseCaseCameraComponentBuilder()
+        val useCaseManager =
+            createUseCaseManager(
+                useCaseCameraComponentBuilderProvider =
+                    Provider<UseCaseCameraComponent.Builder> { sharedBuilder }
+            )
+        var useCase: Preview? = createPreview()
+        val weakRef = WeakReference(useCase)
+
+        useCaseManager.attach(listOf(useCase!!))
+        useCaseManager.activate(useCase!!)
+
+        useCaseManager.deactivate(useCase!!)
+        useCaseManager.detach(listOf(useCase!!))
+
+        useCaseList.remove(useCase!!)
+        @Suppress("ASSIGNED_VALUE_IS_NEVER_READ")
+        useCase = null
+        ShadowLooper.idleMainLooper()
+        GarbageCollectionUtil.runFinalization()
+
+        assertThat(weakRef.get()).isNotNull()
     }
 }

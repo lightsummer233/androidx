@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:Suppress("DEPRECATION")
+
 package androidx.camera.integration.core.camera2
 
 import android.content.Context
@@ -31,11 +33,11 @@ import android.util.Rational
 import android.util.Size
 import android.view.Surface
 import androidx.camera.camera2.Camera2Config
+import androidx.camera.camera2.compat.quirk.AspectRatioLegacyApi21Quirk
+import androidx.camera.camera2.compat.quirk.DeviceQuirks
+import androidx.camera.camera2.compat.quirk.ExtraCroppingQuirk
 import androidx.camera.camera2.impl.DisplayInfoManager
 import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.pipe.integration.CameraPipeConfig
-import androidx.camera.camera2.pipe.integration.compat.quirk.DeviceQuirks
-import androidx.camera.camera2.pipe.integration.compat.quirk.ExtraCroppingQuirk
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
@@ -60,7 +62,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector.PREFER_HIGHER_
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.integration.core.util.CameraInfoUtil
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.testing.impl.CameraPipeConfigTestRule
+import androidx.camera.testing.impl.AndroidUtil
 import androidx.camera.testing.impl.CameraUtil
 import androidx.camera.testing.impl.CameraUtil.PreTestCameraIdList
 import androidx.camera.testing.impl.ExtensionsUtil
@@ -107,10 +109,6 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class PreviewTest(private val implName: String, private val cameraConfig: CameraXConfig) {
     @get:Rule
-    val cameraPipeConfigTestRule =
-        CameraPipeConfigTestRule(active = implName == CameraPipeConfig::class.simpleName)
-
-    @get:Rule
     val cameraRule =
         CameraUtil.grantCameraPermissionAndPreTestAndPostTest(PreTestCameraIdList(cameraConfig))
 
@@ -128,11 +126,7 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
-        fun data() =
-            listOf(
-                arrayOf(Camera2Config::class.simpleName, Camera2Config.defaultConfig()),
-                arrayOf(CameraPipeConfig::class.simpleName, CameraPipeConfig.defaultConfig()),
-            )
+        fun data() = listOf(arrayOf(Camera2Config::class.simpleName, Camera2Config.defaultConfig()))
     }
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -160,6 +154,7 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         if (::cameraProvider.isInitialized) {
             cameraProvider.shutdownAsync()[10000, TimeUnit.MILLISECONDS]
         }
+        createdExecutors.forEach { it.shutdown() }
     }
 
     // ======================================================
@@ -400,9 +395,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
                         // RESULT_WILL_NOT_PROVIDE_SURFACE will be notified.
                         request.provideSurface(surface, CameraXExecutors.directExecutor()) { result
                             ->
+                            surface.release()
                             resultDeferred.completeOnceOnly(result.resultCode)
                         }
-
                         withTimeoutOrNull(RESULT_TIMEOUT) { resultDeferred.await() }
                             ?: fail("Timed out while waiting for surface result.")
                     } ?: fail("Timed out while waiting for surface request.")
@@ -440,10 +435,10 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
 
                     // Invoking provideSurface twice is a no-op and the result will be
                     // RESULT_SURFACE_ALREADY_PROVIDED
-                    surfaceRequest.provideSurface(
-                        Surface(SurfaceTexture(1)),
-                        CameraXExecutors.directExecutor(),
-                    ) { result ->
+                    val surface2 = Surface(SurfaceTexture(1))
+                    surfaceRequest.provideSurface(surface2, CameraXExecutors.directExecutor()) {
+                        result ->
+                        surface2.release()
                         resultDeferred2.completeOnceOnly(result.resultCode)
                     }
                 }
@@ -483,10 +478,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
 
         val surfaceRequest = surfaceRequestDeferred.await()
         instrumentation.runOnMainSync {
-            surfaceRequest.provideSurface(
-                Surface(SurfaceTexture(0)),
-                CameraXExecutors.directExecutor(),
-            ) { result ->
+            val surface = Surface(SurfaceTexture(0))
+            surfaceRequest.provideSurface(surface, CameraXExecutors.directExecutor()) { result ->
+                surface.release()
                 resultDeferred.completeOnceOnly(result.resultCode)
             }
         }
@@ -508,6 +502,7 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
                     val surface = Surface(SurfaceTexture(0))
                     surfaceRequest.provideSurface(surface, CameraXExecutors.directExecutor()) {
                         result ->
+                        surface.release()
                         resultDeferred1.completeOnceOnly(result.resultCode)
                     }
 
@@ -789,28 +784,14 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
     }
 
     private fun hasExtraCroppingQuirk(): Boolean {
-        return (implName.contains(CameraPipeConfig::class.simpleName!!) &&
-            DeviceQuirks[ExtraCroppingQuirk::class.java] != null) ||
-            androidx.camera.camera2.compat.quirk.DeviceQuirks.get(
-                androidx.camera.camera2.compat.quirk.ExtraCroppingQuirk::class.java
-            ) != null
+        return DeviceQuirks.get(ExtraCroppingQuirk::class.java) != null
     }
 
     // Checks whether it is the device for AspectRatioLegacyApi21Quirk
     private fun hasAspectRatioLegacyApi21Quirk(): Boolean {
         val quirks =
             (cameraProvider.getCameraInfo(cameraSelector) as CameraInfoInternal).cameraQuirks
-        return if (implName == CameraPipeConfig::class.simpleName) {
-            quirks.contains(
-                androidx.camera.camera2.pipe.integration.compat.quirk
-                        .AspectRatioLegacyApi21Quirk::class
-                    .java
-            )
-        } else {
-            quirks.contains(
-                androidx.camera.camera2.compat.quirk.AspectRatioLegacyApi21Quirk::class.java
-            )
-        }
+        return quirks.contains(AspectRatioLegacyApi21Quirk::class.java)
     }
 
     @Suppress("DEPRECATION") // legacy resolution API
@@ -922,17 +903,16 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
             val surfaceProvidedDeferred = CompletableDeferred<SurfaceRequest>()
 
             val preview = Preview.Builder().setTargetRotation(Surface.ROTATION_0).build()
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { request ->
-                    request.setTransformationInfoListener(CameraXExecutors.directExecutor()) {
-                        transformationInfoDeferred.complete(it)
-                    }
-                    request.provideSurface(
-                        Surface(SurfaceTexture(0)),
-                        CameraXExecutors.directExecutor(),
-                    ) {}
-                    surfaceProvidedDeferred.complete(request)
+            preview.surfaceProvider = Preview.SurfaceProvider { request ->
+                request.setTransformationInfoListener(CameraXExecutors.directExecutor()) {
+                    transformationInfoDeferred.complete(it)
                 }
+                val surface = Surface(SurfaceTexture(0))
+                request.provideSurface(surface, CameraXExecutors.directExecutor()) {
+                    surface.release()
+                }
+                surfaceProvidedDeferred.complete(request)
+            }
 
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
             surfaceProvidedDeferred.await()
@@ -1680,6 +1660,12 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
                 .querySupportedDynamicRanges(setOf(DynamicRange.HLG_10_BIT))
                 .contains(DynamicRange.HLG_10_BIT)
         )
+        // Skip for b/569835725: The emulator camera HAL advertises HLG10 but stalls when
+        // streaming 10-bit output, which hangs the flush and triggers a cameraserver abort.
+        assumeFalse(
+            "Emulator camera HAL can not reliably stream HLG10 frames",
+            AndroidUtil.isEmulator(),
+        )
 
         val preview = Preview.Builder().setDynamicRange(DynamicRange.HLG_10_BIT).build()
         withContext(Dispatchers.Main) {
@@ -1704,10 +1690,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
         val preview = Preview.Builder().setDynamicRange(DynamicRange.HLG_10_BIT).build()
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
 
@@ -1720,10 +1705,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
         val preview = Preview.Builder().build()
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
 
@@ -1762,10 +1746,9 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         val surfaceRequestDeferred = CompletableDeferred<SurfaceRequest>()
 
         withContext(Dispatchers.Main) {
-            preview.surfaceProvider =
-                Preview.SurfaceProvider { surfaceRequest ->
-                    surfaceRequestDeferred.complete(surfaceRequest)
-                }
+            preview.surfaceProvider = Preview.SurfaceProvider { surfaceRequest ->
+                surfaceRequestDeferred.complete(surfaceRequest)
+            }
             cameraProvider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
         }
         assertThat(withTimeoutOrNull(3000) { surfaceRequestDeferred.await() }!!.expectedFrameRate)
@@ -1825,12 +1808,16 @@ class PreviewTest(private val implName: String, private val cameraConfig: Camera
         frameSemaphore!!.verifyFramesReceived(frameCount = FRAMES_TO_VERIFY, timeoutInSeconds = 10)
     }
 
+    private val createdExecutors = mutableListOf<java.util.concurrent.ExecutorService>()
+
     private val workExecutorWithNamedThread: Executor
         get() {
             val threadFactory = ThreadFactory { runnable: Runnable? ->
                 Thread(runnable, ANY_THREAD_NAME)
             }
-            return Executors.newSingleThreadExecutor(threadFactory)
+            return Executors.newSingleThreadExecutor(threadFactory).also {
+                createdExecutors.add(it)
+            }
         }
 
     private fun getSurfaceProvider(

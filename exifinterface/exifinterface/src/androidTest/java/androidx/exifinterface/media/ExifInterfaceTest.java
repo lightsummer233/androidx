@@ -339,6 +339,28 @@ public class ExifInterfaceTest {
 
     @Test
     @LargeTest
+    public void testJpegWithFill1Byte() throws Throwable {
+        // One fill bytes added before each marker
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_fill_1byte, "jpeg_with_fill_1byte.jpg");
+        readFromFilesWithExif(imageFile, ExpectedAttributes.JPEG_WITH_FILL_1BYTE);
+        testWritingExif(imageFile, ExpectedAttributes.JPEG_WITH_FILL_1BYTE);
+    }
+
+    @Test
+    @LargeTest
+    public void testJpegWithFill2Bytes() throws Throwable {
+        // Two fill bytes added before each marker
+        File imageFile =
+                copyFromResourceToFile(
+                        R.raw.jpeg_with_fill_2bytes, "jpeg_with_fill_2bytes.jpg");
+        readFromFilesWithExif(imageFile, ExpectedAttributes.JPEG_WITH_FILL_2BYTES);
+        testWritingExif(imageFile, ExpectedAttributes.JPEG_WITH_FILL_2BYTES);
+    }
+
+    @Test
+    @LargeTest
     public void testDngWithExifAndXmp() throws Throwable {
         File imageFile =
                 copyFromResourceToFile(R.raw.dng_with_exif_with_xmp, "dng_with_exif_with_xmp.dng");
@@ -525,7 +547,7 @@ public class ExifInterfaceTest {
     // https://issuetracker.google.com/342697059
     @Test
     @LargeTest
-    @SdkSuppress(minSdkVersion = 24) // Parsing the large image causes OOM on API 23 FTL emulators.
+    @SdkSuppress(minSdkVersion = 25) // Parsing the large image causes OOM on API 24 FTL emulators.
     public void testWebpWithoutExifHeight8192px() throws Throwable {
         File imageFile =
                 copyFromResourceToFile(
@@ -663,6 +685,32 @@ public class ExifInterfaceTest {
                     .isEqualTo(defaultTagValue);
             assertThat(exif.getAttribute(ExifInterface.TAG_IMAGE_WIDTH)).isEqualTo(defaultTagValue);
         }
+    }
+
+    @Test
+    @SmallTest
+    public void testIsSupportedMimeType() {
+        assertThrows(NullPointerException.class, () -> ExifInterface.isSupportedMimeType(null));
+        assertThat(ExifInterface.isSupportedMimeType("image/jpeg")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-adobe-dng")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-canon-cr2")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-nikon-nef")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-nikon-nrw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-sony-arw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-panasonic-rw2")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-olympus-orf")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-pentax-pef")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-samsung-srw")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/x-fuji-raf")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/heic"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 28);
+        assertThat(ExifInterface.isSupportedMimeType("image/heif"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 28);
+        assertThat(ExifInterface.isSupportedMimeType("image/avif"))
+                .isEqualTo(Build.VERSION.SDK_INT >= 31);
+        assertThat(ExifInterface.isSupportedMimeType("image/png")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/webp")).isTrue();
+        assertThat(ExifInterface.isSupportedMimeType("image/gif")).isFalse();
     }
 
     @Test

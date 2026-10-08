@@ -25,12 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -544,14 +546,86 @@ class TimePickerTest {
     }
 
     @Test
+    fun parsing_quotedLiterals_isCorrect() {
+        val pattern = "HH 'h' mm 'min' ss 's'" // fr-CA
+
+        val parsed = parsePattern(pattern)
+        val grouped = groupTimeParts(parsed)
+
+        assertThat(parsed)
+            .containsExactly(
+                TimePatternPart.ComponentPart(TimePickerSelection.Hour),
+                TimePatternPart.SeparatorPart(" "),
+                TimePatternPart.ComponentPart(TimePickerSelection.Minute),
+                TimePatternPart.SeparatorPart(" "),
+                TimePatternPart.ComponentPart(TimePickerSelection.Second),
+            )
+            .inOrder()
+
+        assertThat(grouped).containsExactly(TimeLayoutElement.TimeGroup(parsed)).inOrder()
+    }
+
+    @Test
+    fun parsing_quotedSuffix_isCorrect() {
+        val pattern = "H:mm 'hodź'." // hsb
+
+        val parsed = parsePattern(pattern)
+        val grouped = groupTimeParts(parsed)
+
+        assertThat(parsed)
+            .containsExactly(
+                TimePatternPart.ComponentPart(TimePickerSelection.Hour),
+                TimePatternPart.SeparatorPart(":"),
+                TimePatternPart.ComponentPart(TimePickerSelection.Minute),
+            )
+            .inOrder()
+
+        assertThat(grouped).containsExactly(TimeLayoutElement.TimeGroup(parsed)).inOrder()
+    }
+
+    @Test
+    fun parsing_unquotedLiteral_isCorrect() {
+        val pattern = "ཆུ་ཚོད་ h སྐར་མ་ mm a" // dz
+
+        val parsed = parsePattern(pattern)
+        val grouped = groupTimeParts(parsed)
+
+        assertThat(parsed)
+            .containsExactly(
+                TimePatternPart.ComponentPart(TimePickerSelection.Hour),
+                TimePatternPart.SeparatorPart(" "),
+                TimePatternPart.ComponentPart(TimePickerSelection.Minute),
+                TimePatternPart.SeparatorPart(" "),
+                TimePatternPart.ComponentPart(TimePickerSelection.Period),
+            )
+            .inOrder()
+
+        assertThat(grouped)
+            .containsExactly(
+                TimeLayoutElement.TimeGroup(
+                    listOf(
+                        TimePatternPart.ComponentPart(TimePickerSelection.Hour),
+                        TimePatternPart.SeparatorPart(" "),
+                        TimePatternPart.ComponentPart(TimePickerSelection.Minute),
+                    )
+                ),
+                TimeLayoutElement.Standalone(TimePatternPart.SeparatorPart(" ")),
+                TimeLayoutElement.Standalone(
+                    TimePatternPart.ComponentPart(TimePickerSelection.Period)
+                ),
+            )
+            .inOrder()
+    }
+
+    @Test
     fun unspecified_initial_selection_is_first_focusable_element(
         @TestParameter layoutDirection: LayoutDirection,
         @TestParameter isAmPmFirst: Boolean,
     ) {
         val initialTime = LocalTime.of(10, 20, 30)
         val newLocale =
-            if (isAmPmFirst) Locale("ko", "Kr") // "a h:mm"
-            else Locale("us", "US")
+            if (isAmPmFirst) Locale.forLanguageTag("ko-Kr") // "a h:mm"
+            else Locale.forLanguageTag("us-US")
         val timePickerType = TimePickerType.HoursMinutesAmPm12H
 
         rule.setContentWithTheme {
@@ -601,8 +675,8 @@ class TimePickerTest {
     ) {
         val initialTime = LocalTime.of(10, 20, 30)
         val newLocale =
-            if (isAmPmFirst) Locale("ko", "Kr") // "a h:mm"
-            else Locale("us", "US")
+            if (isAmPmFirst) Locale.forLanguageTag("ko-Kr") // "a h:mm"
+            else Locale.forLanguageTag("us-US")
         val timePickerType = TimePickerType.HoursMinutesAmPm12H
 
         rule.setContentWithTheme {
@@ -710,6 +784,37 @@ class TimePickerTest {
         }
 
         rule.confirmButton().assertIsFocused()
+    }
+
+    @Test
+    fun timePicker_period_selected_clears_semantics() {
+        val initialTime = LocalTime.of(10, 23) // AM
+        val locale = Locale.getDefault()
+        val amString = DateTimeFormatter.ofPattern("a", locale).format(LocalTime.of(0, 0))
+
+        rule.setContentWithTheme {
+            TimePicker(
+                onTimePicked = {},
+                initialTime = initialTime,
+                timePickerType = TimePickerType.HoursMinutesAmPm12H,
+            )
+        }
+
+        // Verify hour heading exists initially
+        val resources = InstrumentationRegistry.getInstrumentation().context.resources
+        val hourHeadingString = resources.getString(Strings.TimePickerHour.value)
+        rule.onNodeWithText(hourHeadingString).assertExists()
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+
+        // Click on AM/PM picker (which is AM) to select it
+        rule.onNodeWithContentDescription(amString).performClick()
+        rule.waitForIdle()
+
+        // Verify hour heading no longer exists
+        rule.onNodeWithText(hourHeadingString).assertDoesNotExist()
+
+        // Verify no heading exists
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertDoesNotExist()
     }
 
     private fun SemanticsNodeInteractionsProvider.onNodeWithContentDescription(

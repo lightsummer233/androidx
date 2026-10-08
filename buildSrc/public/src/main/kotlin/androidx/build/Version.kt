@@ -22,30 +22,29 @@ import java.util.regex.Pattern
 import org.gradle.api.Project
 
 /** Utility class which represents a version */
-data class Version(val major: Int, val minor: Int, val patch: Int, val extra: String? = null) :
-    Comparable<Version>, java.io.Serializable {
+data class Version(
+    val major: Int,
+    val minor: Int,
+    val patch: Int,
+    val preRelease: String? = null,
+    val preReleaseIteration: Int? = null,
+    val buildMetadata: String? = null, // Used in JetBrains fork
+) : Comparable<Version>, java.io.Serializable {
 
-    constructor(
-        versionString: String
-    ) : this(
-        Integer.parseInt(checkedMatcher(versionString).group(1)),
-        Integer.parseInt(checkedMatcher(versionString).group(2)),
-        Integer.parseInt(checkedMatcher(versionString).group(3)),
-        if (checkedMatcher(versionString).groupCount() == 4) checkedMatcher(versionString).group(4)
-        else null,
-    )
+    fun isSnapshot(): Boolean = "-SNAPSHOT" == preRelease
 
-    fun isSnapshot(): Boolean = "-SNAPSHOT" == extra
+    fun isPrereleasePrefix(prefix: String): Boolean =
+        preRelease?.lowercase(Locale.getDefault())?.startsWith(prefix) ?: false
 
-    fun isAlpha(): Boolean = extra?.lowercase(Locale.getDefault())?.startsWith("-alpha") ?: false
+    fun isAlpha(): Boolean = isPrereleasePrefix(ALPHA)
 
-    fun isBeta(): Boolean = extra?.lowercase(Locale.getDefault())?.startsWith("-beta") ?: false
+    fun isBeta(): Boolean = isPrereleasePrefix(BETA)
 
-    fun isDev(): Boolean = extra?.lowercase(Locale.getDefault())?.startsWith("-dev") ?: false
+    fun isDev(): Boolean = isPrereleasePrefix(DEV)
 
-    fun isRC(): Boolean = extra?.lowercase(Locale.getDefault())?.startsWith("-rc") ?: false
+    fun isRC(): Boolean = isPrereleasePrefix(RC)
 
-    fun isStable(): Boolean = (extra == null)
+    fun isStable(): Boolean = (preRelease == null)
 
     // Returns whether the API surface is allowed to change within the current revision (see
     // go/androidx/versioning for policy definition)
@@ -58,24 +57,66 @@ data class Version(val major: Int, val minor: Int, val patch: Int, val extra: St
             { it.major },
             { it.minor },
             { it.patch },
-            { it.extra == null }, // False (no extra) sorts above true (has extra)
-            { it.extra }, // gradle uses lexicographic ordering
+            { it.preRelease == null }, // False (no extra) sorts above true (has extra)
+            { it.preRelease }, // gradle uses lexicographic ordering
+            // Comparing shouldn'r involve [buildMetadata]
         )
 
-    override fun toString(): String {
-        return if (extra != null) {
-            "$major.$minor.$patch$extra"
-        } else "$major.$minor.$patch"
+    override fun toString(): String = buildString {
+        append("$major.$minor.$patch")
+        if (preRelease != null) {
+            append("-$preRelease")
+        }
+        if (buildMetadata != null) {
+            append("+$buildMetadata")
+        }
     }
 
     companion object {
+        fun parse(versionString: String): Version {
+            val matched = checkedMatcher(versionString)
+            val major = Integer.parseInt(matched.group(1))
+            val minor = Integer.parseInt(matched.group(2))
+            val patch = Integer.parseInt(matched.group(3))
+            // This includes both the alpha/beta/dev/rc prefix and number (e.g. "rc01" or "alpha02")
+            val preRelease = matched.group(4)?.ifEmpty { null }
+            val buildMetadata = matched.group(5)?.ifEmpty { null }
+            val preReleaseIteration =
+                when {
+                    preRelease == null -> null
+                    preRelease.startsWith(ALPHA) -> preRelease.substring(ALPHA.length).toIntOrNull()
+                    preRelease.startsWith(BETA) -> preRelease.substring(BETA.length).toIntOrNull()
+                    preRelease.startsWith(DEV) -> preRelease.substring(DEV.length).toIntOrNull()
+                    preRelease.startsWith(RC) -> preRelease.substring(RC.length).toIntOrNull()
+                    else -> null
+                }
+            return Version(
+                major = major,
+                minor = minor,
+                patch = patch,
+                preRelease = preRelease,
+                preReleaseIteration = preReleaseIteration,
+                buildMetadata = buildMetadata,
+            )
+        }
+
         private const val serialVersionUID = 345435634563L
 
+        private const val ALPHA = "alpha"
+        private const val BETA = "beta"
+        private const val DEV = "dev"
+        private const val RC = "rc"
+
         private val VERSION_FILE_REGEX = Pattern.compile("^(res-)?(.*).txt$")
-        private val VERSION_REGEX = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)(-.+)?$")
+        private val SEMVER_VERSION_REGEX =
+            Pattern.compile(
+                // This expressions is taken from
+                // https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
+                "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?\$"
+            )
 
         private fun checkedMatcher(versionString: String): Matcher {
-            val matcher = VERSION_REGEX.matcher(versionString)
+            val matcher = SEMVER_VERSION_REGEX.matcher(versionString)
             if (!matcher.matches()) {
                 throw IllegalArgumentException("Can not parse version: $versionString")
             }
@@ -90,8 +131,8 @@ data class Version(val major: Int, val minor: Int, val patch: Int, val extra: St
 
         /** @return Version or null, if the given string doesn't match */
         fun parseOrNull(versionString: String): Version? {
-            val matcher = VERSION_REGEX.matcher(versionString)
-            return if (matcher.matches()) Version(versionString) else null
+            val matcher = SEMVER_VERSION_REGEX.matcher(versionString)
+            return if (matcher.matches()) parse(versionString) else null
         }
 
         /** Tells whether a version string would refer to a dependency range */

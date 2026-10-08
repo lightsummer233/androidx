@@ -21,13 +21,15 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import androidx.camera.camera2.pipe.CameraId
 import androidx.camera.camera2.pipe.FrameInfo
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.MetadataTransform
 import androidx.camera.camera2.pipe.Request
+import androidx.camera.common.CameraFrameNumber
+import androidx.camera.common.Metadata
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import org.robolectric.annotation.Config
 
 @RunWith(JUnit4::class)
 class MetadataTest {
@@ -44,18 +46,21 @@ class MetadataTest {
 }
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 class CameraMetadataTest {
     @Test
     fun cameraMetadataIsNotEqual() {
         val metadata1 =
-            FakeCameraMetadata(
-                mapOf(CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_FRONT),
-                mapOf(FakeMetadata.TEST_KEY to 42),
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+                metadataOverrides = mapOf(FakeMetadata.TEST_KEY to 42),
             )
         val metadata2 =
-            FakeCameraMetadata(
-                mapOf(CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_FRONT),
-                mapOf(FakeMetadata.TEST_KEY to 42),
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+                metadataOverrides = mapOf(FakeMetadata.TEST_KEY to 42),
             )
 
         assertThat(metadata1).isNotEqualTo(metadata2)
@@ -64,20 +69,78 @@ class CameraMetadataTest {
     @Test
     fun canRetrieveCameraCharacteristicsOrCameraMetadataViaInterface() {
         val metadata =
-            FakeCameraMetadata(
-                mapOf(CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_FRONT),
-                mapOf(FakeMetadata.TEST_KEY to 42),
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+                metadataOverrides = mapOf(FakeMetadata.TEST_KEY to 42),
             )
 
         assertThat(metadata[FakeMetadata.TEST_KEY]).isNotNull()
         assertThat(metadata[FakeMetadata.TEST_KEY_ABSENT]).isNull()
 
         assertThat(metadata[CameraCharacteristics.LENS_FACING]).isNotNull()
-        assertThat(metadata[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]).isNull()
+        assertThat(metadata[CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES]).isNull()
+    }
+
+    @Test
+    fun verifyHighEndDeviceTemplate_simulatesAdvancedHardwareWithFlash() {
+        val metadata =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                cameraId = CameraId("0"),
+            )
+
+        assertThat(metadata[CameraCharacteristics.LENS_FACING])
+            .isEqualTo(CameraCharacteristics.LENS_FACING_BACK)
+        assertThat(metadata[CameraCharacteristics.FLASH_INFO_AVAILABLE]).isTrue()
+        assertThat(metadata[CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL])
+            .isEqualTo(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL)
+    }
+
+    @Test
+    fun verifyEmulatorDeviceTemplate_simulatesLimitedHardwareNoFlash() {
+        val metadata =
+            FakeCameraMetadata.fromTemplate(
+                template = EmulatorDeviceTemplate,
+                cameraId = CameraId("0"),
+            )
+
+        assertThat(metadata[CameraCharacteristics.LENS_FACING])
+            .isEqualTo(CameraCharacteristics.LENS_FACING_BACK)
+        assertThat(metadata[CameraCharacteristics.FLASH_INFO_AVAILABLE]).isFalse()
+        assertThat(metadata[CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL])
+            .isEqualTo(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED)
+    }
+
+    @Test
+    fun verifyFromTemplateCorrectlyAppliesOverrides() {
+        val metadata =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+            )
+
+        assertThat(metadata[CameraCharacteristics.LENS_FACING])
+            .isEqualTo(CameraCharacteristics.LENS_FACING_FRONT)
+        assertThat(metadata[CameraCharacteristics.FLASH_INFO_AVAILABLE]).isFalse()
+    }
+
+    @Test
+    fun verifyFromTemplateFrontFacing_defaultsSensorOrientationTo270() {
+        val metadata =
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+            )
+
+        assertThat(metadata[CameraCharacteristics.LENS_FACING])
+            .isEqualTo(CameraCharacteristics.LENS_FACING_FRONT)
+        assertThat(metadata[CameraCharacteristics.SENSOR_ORIENTATION]).isEqualTo(270)
     }
 }
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 class RequestMetadataTest {
 
     @Test
@@ -106,29 +169,63 @@ class RequestMetadataTest {
 }
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 class FrameMetadataTest {
     @Test
-    fun canRetrieveCaptureRequestOrCameraMetadataViaInterface() {
+    fun canRetrieveCaptureResultOrCameraMetadataViaInterface() {
         val metadata =
             FakeFrameMetadata(
                 resultMetadata = mapOf(CaptureResult.JPEG_QUALITY to 95),
                 extraResultMetadata = mapOf(FakeMetadata.TEST_KEY to 42),
             )
 
-        assertThat(metadata[FakeMetadata.TEST_KEY]).isNotNull()
+        assertThat(metadata[FakeMetadata.TEST_KEY]).isEqualTo(42)
         assertThat(metadata[FakeMetadata.TEST_KEY_ABSENT]).isNull()
 
-        assertThat(metadata[CaptureResult.JPEG_QUALITY]).isNotNull()
+        assertThat(metadata[CaptureResult.JPEG_QUALITY]).isEqualTo(95)
         assertThat(metadata[CaptureResult.COLOR_CORRECTION_MODE]).isNull()
+
+        assertThat(metadata.getOrDefault(CaptureResult.JPEG_QUALITY, 10)).isEqualTo(95)
+        assertThat(metadata.getOrDefault(CaptureResult.COLOR_CORRECTION_MODE, -1)).isEqualTo(-1)
+
+        assertThat(metadata.keys).containsExactly(CaptureResult.JPEG_QUALITY)
+        assertThat(metadata.metadataKeys).containsExactly(FakeMetadata.TEST_KEY)
+    }
+
+    @Test
+    fun fakeFrameMetadata_includesExtraMetadataInKeysAndMetadataKeys() {
+        val extraMetaKey = Metadata.Key<String>("extra.meta.key")
+        val metadata =
+            FakeFrameMetadata(
+                resultMetadata = mapOf(CaptureResult.JPEG_QUALITY to 95),
+                extraResultMetadata = mapOf(FakeMetadata.TEST_KEY to 42),
+                extraMetadata =
+                    mapOf(
+                        CaptureResult.LENS_STATE to CaptureResult.LENS_STATE_STATIONARY,
+                        extraMetaKey to "extra_value",
+                    ),
+            )
+
+        assertThat(metadata[CaptureResult.JPEG_QUALITY]).isEqualTo(95)
+        assertThat(metadata[CaptureResult.LENS_STATE])
+            .isEqualTo(CaptureResult.LENS_STATE_STATIONARY)
+        assertThat(metadata[FakeMetadata.TEST_KEY]).isEqualTo(42)
+        assertThat(metadata[extraMetaKey]).isEqualTo("extra_value")
+
+        assertThat(metadata.keys)
+            .containsExactly(CaptureResult.JPEG_QUALITY, CaptureResult.LENS_STATE)
+        assertThat(metadata.metadataKeys).containsExactly(FakeMetadata.TEST_KEY, extraMetaKey)
     }
 }
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
+@Config(sdk = [Config.ALL_SDKS])
 class MetadataTransformTest {
     private val metadata =
-        FakeCameraMetadata(
-            mapOf(CameraCharacteristics.LENS_FACING to CameraCharacteristics.LENS_FACING_FRONT),
-            mapOf(FakeMetadata.TEST_KEY to 42),
+        FakeCameraMetadata.fromTemplate(
+            template = HighEndDeviceTemplate,
+            lensFacing = CameraCharacteristics.LENS_FACING_FRONT,
+            metadataOverrides = mapOf(FakeMetadata.TEST_KEY to 42),
         )
 
     private val requestMetadata =
@@ -170,7 +267,7 @@ class MetadataTransformTest {
             )
         val overrides =
             transform.transformFn.computeOverridesFor(
-                FakeFrameInfo(metadata = FakeFrameMetadata(frameNumber = FrameNumber(128))),
+                FakeFrameInfo(metadata = FakeFrameMetadata(frameNumber = CameraFrameNumber(128))),
                 CameraId("Fake"),
                 listOf(),
             )

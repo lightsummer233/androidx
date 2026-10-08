@@ -16,8 +16,6 @@
 
 package androidx.camera.video;
 
-import static androidx.core.util.Preconditions.checkState;
-
 import android.view.Surface;
 
 import androidx.camera.core.Logger;
@@ -98,7 +96,6 @@ final class VideoEncoderSession {
     @ExecutedBy("mSequentialExecutor")
     @NonNull ListenableFuture<Encoder> configure(@NonNull SurfaceRequest surfaceRequest,
             @NonNull VideoEncoderConfig videoEncoderConfig) {
-        checkState(!surfaceRequest.isServiced());
         switch (mVideoEncoderState) {
             case NOT_INITIALIZED:
                 mVideoEncoderState = VideoEncoderState.INITIALIZING;
@@ -237,6 +234,15 @@ final class VideoEncoderSession {
     @ExecutedBy("mSequentialExecutor")
     @Nullable Encoder getVideoEncoder() {
         return mVideoEncoder;
+    }
+
+    /**
+     * Returns {@code true} if the surface of the VideoEncoder has been provided to the
+     * SurfaceRequest and the session is neither pending release nor released.
+     */
+    @ExecutedBy("mSequentialExecutor")
+    boolean isReady() {
+        return mVideoEncoderState == VideoEncoderState.READY;
     }
 
     @ExecutedBy("mSequentialExecutor")

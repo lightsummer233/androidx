@@ -21,8 +21,10 @@ import android.hardware.camera2.CameraDevice.CameraDeviceSetup
 import android.os.Build
 import android.util.Size
 import androidx.annotation.RequiresApi
+import androidx.camera.camera2.compat.quirk.LowLightBoostStreamUseCaseQuirk
 import androidx.camera.camera2.pipe.CameraMetadata
 import androidx.camera.core.impl.ImageFormatConstants
+import androidx.camera.core.impl.Quirks
 import androidx.camera.core.impl.StreamUseCase
 import androidx.camera.core.impl.SurfaceCombination
 import androidx.camera.core.impl.SurfaceConfig
@@ -32,6 +34,7 @@ import androidx.camera.core.impl.SurfaceConfig.ConfigType.JPEG
 import androidx.camera.core.impl.SurfaceConfig.ConfigType.JPEG_R
 import androidx.camera.core.impl.SurfaceConfig.ConfigType.PRIV
 import androidx.camera.core.impl.SurfaceSizeDefinition
+import androidx.camera.core.impl.stabilization.VideoStabilization
 
 public object GuaranteedConfigurationsUtil {
     /**
@@ -46,6 +49,8 @@ public object GuaranteedConfigurationsUtil {
      * Note that these stream combinations are not guaranteed to be always supported, but rather
      * guaranteed to provide a valid result via feature combination query (i.e.
      * [CameraDeviceSetup.isSessionConfigurationSupported] API).
+     *
+     * Note that these streams are not queryable with video stabilization.
      *
      * These combinations are generated based on the documentation of
      * [CameraCharacteristics.INFO_SESSION_CONFIGURATION_QUERY_VERSION].
@@ -657,7 +662,23 @@ public object GuaranteedConfigurationsUtil {
      * Returns the entire supported stream combinations for devices with Stream Use Case capability
      */
     @RequiresApi(api = Build.VERSION_CODES.TIRAMISU)
-    public fun getStreamUseCaseSupportedCombinationList(): List<SurfaceCombination> {
+    public fun getStreamUseCaseSupportedCombinationList(
+        quirks: Quirks? = null
+    ): List<SurfaceCombination> {
+        if (quirks?.contains(LowLightBoostStreamUseCaseQuirk::class.java) == true) {
+            return listOf(
+                // (PRIV, PREVIEW, PREVIEW)
+                SurfaceCombination().apply {
+                    addSurfaceConfig(
+                        SurfaceConfig.create(
+                            ConfigType.PRIV,
+                            ConfigSize.PREVIEW,
+                            StreamUseCase.PREVIEW,
+                        )
+                    )
+                }
+            ) + getStreamUseCaseSupportedCombinationList(quirks = null)
+        }
         return listOf<SurfaceCombination>(
             // (PRIV, s1440p, PREVIEW_VIDEO_STILL)
             SurfaceCombination().apply {
@@ -1085,7 +1106,7 @@ public object GuaranteedConfigurationsUtil {
 
     internal fun getQueryableFcqCombinations(
         cameraMetadata: CameraMetadata,
-        isPreviewStabilizationOn: Boolean,
+        videoStabilization: VideoStabilization,
     ): List<SurfaceCombination> {
         val combinations = mutableListOf<SurfaceCombination>()
 
@@ -1096,13 +1117,16 @@ public object GuaranteedConfigurationsUtil {
                     cameraMetadata[CameraCharacteristics.INFO_SESSION_CONFIGURATION_QUERY_VERSION]
                 )
 
-            if (sessionConfigQueryVersion >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            if (
+                sessionConfigQueryVersion >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                    videoStabilization != VideoStabilization.ON
+            ) {
                 combinations.addAll(QUERYABLE_VIC_FCQ_COMBINATIONS)
             }
 
             if (
                 sessionConfigQueryVersion >= Build.VERSION_CODES.BAKLAVA &&
-                    !isPreviewStabilizationOn
+                    videoStabilization != VideoStabilization.PREVIEW
             ) {
                 combinations.addAll(QUERYABLE_BAKLAVA_FCQ_COMBINATIONS)
             }

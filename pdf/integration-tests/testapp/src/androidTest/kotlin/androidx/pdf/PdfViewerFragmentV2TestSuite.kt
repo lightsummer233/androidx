@@ -40,6 +40,7 @@ import androidx.pdf.util.Preconditions
 import androidx.pdf.view.PdfView
 import androidx.pdf.view.fastscroll.FastScrollDrawer
 import androidx.pdf.view.fastscroll.FastScroller
+import androidx.pdf.viewer.fragment.PdfDocumentViewModel
 import androidx.pdf.viewer.fragment.R as PdfR
 import androidx.test.espresso.Espresso
 import androidx.test.espresso.Espresso.onView
@@ -70,6 +71,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -91,6 +93,7 @@ class PdfViewerFragmentV2TestSuite {
 
     @Before
     fun setup() {
+        PdfDocumentViewModel.searchDebounceDuration = Duration.ZERO
         Intents.init()
         scenario =
             launchFragmentInContainer<TestPdfViewerFragment>(
@@ -106,6 +109,8 @@ class PdfViewerFragmentV2TestSuite {
                 .register(fragment.pdfScrollIdlingResource.countingIdlingResource)
             IdlingRegistry.getInstance()
                 .register(fragment.pdfSearchViewVisibleIdlingResource.countingIdlingResource)
+            IdlingRegistry.getInstance()
+                .register(fragment.pdfFirstLoadIdlingResource.countingIdlingResource)
         }
     }
 
@@ -119,9 +124,13 @@ class PdfViewerFragmentV2TestSuite {
                 .unregister(fragment.pdfScrollIdlingResource.countingIdlingResource)
             IdlingRegistry.getInstance()
                 .unregister(fragment.pdfSearchViewVisibleIdlingResource.countingIdlingResource)
+            IdlingRegistry.getInstance()
+                .unregister(fragment.pdfFirstLoadIdlingResource.countingIdlingResource)
         }
         scenario.close()
         Intents.release()
+        PdfDocumentViewModel.searchDebounceDuration =
+            PdfDocumentViewModel.DEFAULT_SEARCH_DEBOUNCE_DURATION
     }
 
     @Test
@@ -147,7 +156,10 @@ class PdfViewerFragmentV2TestSuite {
 
         // Swipe actions
         onView(withId(PdfR.id.pdfContentLayout)).perform(swipeUp())
-        scenario.onFragment { it.pdfScrollIdlingResource.increment() }
+        scenario.onFragment {
+            it.pdfScrollIdlingResource.increment()
+            it.getPdfViewInstance().fastScrollVisibility = PdfView.FastScrollVisibility.AUTO_HIDE
+        }
 
         // Cause Espresso to wait for IdlingResources before performing the assertion below
         // which doesn't use Espresso APIs.
@@ -239,7 +251,7 @@ class PdfViewerFragmentV2TestSuite {
 
     @Test
     fun testPdfViewerFragment_isTextSearchActive_toggleMenu() {
-        val uiDevice = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         scenarioLoadDocument(
             scenario = scenario,
             filename = TEST_DOCUMENT_FILE,
@@ -343,6 +355,8 @@ class PdfViewerFragmentV2TestSuite {
         }
     }
 
+    @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
     @Test
     fun testPdfViewerFragment_whenFindInFileIsVisible_scrubberShouldBeInvisible() {
         scenarioLoadDocument(
@@ -503,6 +517,8 @@ class PdfViewerFragmentV2TestSuite {
         }
     }
 
+    @SdkSuppress(minSdkVersion = 35, maxSdkVersion = 35)
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
     @Test
     fun testPdfViewerFragment_whenSelectAllClicked_allContentShouldBeSelected() {
         // Load the document and assert loading view is displayed
@@ -771,6 +787,44 @@ class PdfViewerFragmentV2TestSuite {
                 assertEquals(expectedSelectionBoundsSize, selection?.bounds?.size)
             }
         }
+    }
+
+    @Test
+    fun testPdfView_firstContentLoadEvent_firstContentLoadOnlyOnce() {
+
+        var pdfView: PdfView?
+        val context = InstrumentationRegistry.getInstrumentation().context
+        val inputStream = context.assets.open(TEST_DOCUMENT_FILE)
+        scenario.moveToState(Lifecycle.State.STARTED)
+
+        var onFirstContentLoadCount = 0
+
+        scenario.onFragment { fragment ->
+            fragment.requireActivity().requestedOrientation =
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            pdfView = fragment.getPdfViewInstance()
+            pdfView.addOnFirstContentLoadListener { onFirstContentLoadCount += 1 }
+
+            // load document
+            fragment.pdfLoadingIdlingResource.increment()
+            fragment.pdfFirstLoadIdlingResource.increment()
+            fragment.documentUri = TestUtils.saveStream(inputStream, fragment.requireContext())
+        }
+
+        Espresso.onIdle()
+        assertEquals(1, onFirstContentLoadCount)
+
+        // swipe up to create more onDraw calls, check event was fired once
+        onView(withId(PdfR.id.pdfContentLayout)).perform(swipeUp())
+        scenario.onFragment { it.pdfScrollIdlingResource.increment() }
+        Espresso.onIdle()
+        assertEquals(1, onFirstContentLoadCount)
+
+        // recheck event should not fire
+        onView(withId(PdfR.id.pdfContentLayout)).perform(swipeDown())
+        scenario.onFragment { it.pdfScrollIdlingResource.increment() }
+        Espresso.onIdle()
+        assertEquals(1, onFirstContentLoadCount)
     }
 
     private fun longPressSelection(

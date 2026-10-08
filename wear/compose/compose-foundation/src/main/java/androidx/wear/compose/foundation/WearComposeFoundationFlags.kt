@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 The Android Open Source Project
+ * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -44,12 +44,11 @@ package androidx.wear.compose.foundation
  * paths being completely removed from the artifact, which can often have nontrivial positive
  * performance impact.
  *
- *      -assumevalues class androidx.wear.compose.runtime.WearComposeFoundationFlags {
+ *      -assumevalues class androidx.wear.compose.foundation.WearComposeFoundationFlags {
  *          public static boolean SomeFeatureEnabled return false
  *      }
  */
 @ExperimentalWearFoundationApi
 public object WearComposeFoundationFlags {
-    /** Whether to use warped curved text, true by default. */
-    @Suppress("MutableBareField") @JvmField public var isWarpingCurvedTextEnabled: Boolean = true
+    // Empty for now, kept for future flags.
 }

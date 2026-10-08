@@ -224,12 +224,11 @@ internal class ThrottledCallbacks {
         globalChangeEntries?.linkedForEach { entry ->
             val node = entry.node.requireLayoutNode()
             val offsetFromRoot = node.requireOwner().rectManager.getOffsetFromRectListFor(node)
-            val lastSize = node.lastSize
 
             // For global change callbacks, we'll still need to update the Entry bounds
             entry.topLeft = offsetFromRoot.packedValue
             entry.bottomRight =
-                packXY(offsetFromRoot.x + lastSize.width, offsetFromRoot.y + lastSize.height)
+                packXY(offsetFromRoot.x + node.width, offsetFromRoot.y + node.height)
 
             fire(
                 entry = entry,
@@ -437,8 +436,9 @@ internal class ThrottledCallbacks {
     private inline fun MutableIntObjectMap<Entry>.runFor(id: Int, block: (Entry) -> Unit) {
         var entry: Entry? = get(id)
         while (entry != null) {
+            val next = entry.next
             block(entry)
-            entry = entry.next
+            entry = next
         }
     }
 
@@ -461,6 +461,11 @@ internal class ThrottledCallbacks {
                 value.next = null
                 if (next != null) {
                     put(key, next)
+                } else {
+                    val layoutNode = value.node.node.requireLayoutNode()
+                    if (layoutNode.isAttached) {
+                        layoutNode.requireOwner().rectManager.unsetHasCallbacksFor(layoutNode)
+                    }
                 }
                 true
             }

@@ -14,32 +14,40 @@
  * limitations under the License.
  */
 
+@file:OptIn(
+    ExperimentalMetricApi::class,
+    ExperimentalBenchmarkConfigApi::class,
+    ExperimentalPerfettoCaptureApi::class,
+)
+
 package androidx.compose.integration.hero.pokedex.macrobenchmark
 
 import android.content.Intent
 import android.util.DisplayMetrics
+import androidx.benchmark.ExperimentalBenchmarkConfigApi
+import androidx.benchmark.ExperimentalConfig
+import androidx.benchmark.MemoryProfilingConfig
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingGfxInfoMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
-import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.benchmark.perfetto.ExperimentalPerfettoCaptureApi
 import androidx.compose.integration.hero.common.macrobenchmark.HeroMacrobenchmarkDefaults
-import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_ENABLE_SHARED_ELEMENT_TRANSITIONS
-import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.Compose.POKEDEX_ENABLE_SHARED_TRANSITION_SCOPE
 import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexConstants.POKEDEX_TARGET_PACKAGE_NAME
-import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.PokedexDatabaseCleanupRule
+import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.findObjectOrThrow
+import androidx.compose.integration.hero.pokedex.macrobenchmark.internal.waitOrThrow
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import androidx.testutils.CpuFrequencyChangeMetric
 import androidx.testutils.createCompilationParams
 import androidx.testutils.defaultComposeScrollingMetrics
+import androidx.testutils.defaultMemoryMetrics
 import androidx.tracing.Trace
 import kotlin.math.roundToInt
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
@@ -49,27 +57,19 @@ class PokedexScrollBenchmark(
     val compilationMode: CompilationMode,
     val enableSharedTransitionScope: Boolean,
     val enableSharedElementTransitions: Boolean,
-) {
-    private val benchmarkRule = MacrobenchmarkRule()
-    private val databaseCleanupRule = PokedexDatabaseCleanupRule()
-
-    @get:Rule
-    val pokedexBenchmarkRuleChain: RuleChain =
-        RuleChain.outerRule(databaseCleanupRule).around(benchmarkRule)
-
+) : PokedexBenchmarkBase() {
     @Test
     fun scrollHomeCompose() =
         benchmarkScroll(
             action = "$POKEDEX_TARGET_PACKAGE_NAME.POKEDEX_COMPOSE_ACTIVITY",
             setupBlock = {
                 device.waitForIdle()
-                val searchCondition = Until.hasObject(By.res("Pokemon"))
-                device.wait(searchCondition, 3_000)
-                val content = device.findObject(By.res("PokedexList"))
+                device.waitOrThrow(Until.hasObject(By.res("Ablazeon_card")), 3_000)
+                val content = device.findObjectOrThrow(By.res("PokedexList"))
                 // Set gesture margin to avoid triggering gesture navigation
                 content.setGestureMargin(device.displayWidth / 5)
             },
-            measureBlock = { scrollActions(device.findObject(By.res("PokedexList"))) },
+            measureBlock = { scrollActions(device.findObjectOrThrow(By.res("PokedexList"))) },
         )
 
     @Test
@@ -95,55 +95,74 @@ class PokedexScrollBenchmark(
             },
         )
 
-    @OptIn(ExperimentalMetricApi::class)
+    @OptIn(ExperimentalMetricApi::class, ExperimentalBenchmarkConfigApi::class)
     private fun benchmarkScroll(
         action: String,
+        enableScrollbar: Boolean = true,
         setupBlock: MacrobenchmarkScope.() -> Unit,
         measureBlock: MacrobenchmarkScope.() -> Unit,
-    ) =
+    ) {
+
         benchmarkRule.measureRepeated(
             packageName = POKEDEX_TARGET_PACKAGE_NAME,
-            metrics = defaultComposeScrollingMetrics() + FrameTimingGfxInfoMetric(),
+            metrics =
+                defaultComposeScrollingMetrics() +
+                    FrameTimingGfxInfoMetric() +
+                    CpuFrequencyChangeMetric() +
+                    defaultMemoryMetrics(),
             compilationMode = compilationMode,
             iterations = HeroMacrobenchmarkDefaults.ITERATIONS,
+            experimentalConfig =
+                ExperimentalConfig(
+                    memoryProfilingConfig =
+                        MemoryProfilingConfig(
+                            isSampleArtHeapEnabled = true,
+                            isSampleNativeHeapEnabled = true,
+                        )
+                ),
             setupBlock = {
                 // Start off by killing the existing process. After previous iterations, the
                 // activity might be running, and we wouldn't launch our setup activity as the
                 // process is already active.
                 killProcess()
-                setupPokedexBenchmarkTarget()
                 databaseCleanupRule.deleteDatabaseFiles()
-                // We kill the process after setup is complete to ensure startup happens cleanly
-                killProcess()
+                cacheCleanupRule.deleteCacheFiles()
 
                 val intent = Intent()
-                intent.action = action
-                intent.putExtra(POKEDEX_ENABLE_SHARED_TRANSITION_SCOPE, enableSharedTransitionScope)
-                intent.putExtra(
-                    POKEDEX_ENABLE_SHARED_ELEMENT_TRANSITIONS,
-                    enableSharedElementTransitions,
+                intent.configure(
+                    action = action,
+                    enableSharedTransitionScope = enableSharedTransitionScope,
+                    enableSharedElementTransitions = enableSharedElementTransitions,
+                    enableScrollbar = enableScrollbar,
                 )
                 startActivityAndWait(intent)
                 setupBlock()
             },
             measureBlock = measureBlock,
         )
+    }
 
     private fun MacrobenchmarkScope.scrollActions(content: UiObject2) {
-        // Important: We perform up flings with the default fling speed, and down flings with a
-        // slightly lower speed. Injected input event velocity can be slightly varied, so the up
-        // fling could result in a gesture that hits the bounds and shows overscroll. We
-        // specifically only want to measure scroll here.
-        val upSpeed = (FLING_SPEED_DP_PER_SECOND * targetDisplayDensity).roundToInt()
-        val downSpeed = (upSpeed * OPPOSING_DIRECTION_FLING_FACTOR).roundToInt()
-        content.fling(Direction.DOWN, upSpeed)
-        device.waitForIdle()
-        content.fling(Direction.UP, downSpeed)
-        device.waitForIdle()
-        content.fling(Direction.DOWN, upSpeed)
-        device.waitForIdle()
-        content.fling(Direction.UP, downSpeed)
-        device.waitForIdle()
+        // Perform down flings (scrolling toward the bottom of the list) with the default fling
+        // speed, and up flings (scrolling back toward the top) with a lower speed. Injected input
+        // event velocity varies across gestures, so a lower up-fling speed prevents the return
+        // fling from hitting the top bound of the list.
+        val downSpeed = (FLING_SPEED_DP_PER_SECOND * targetDisplayDensity).roundToInt()
+        val upSpeed = (downSpeed * OPPOSING_DIRECTION_FLING_FACTOR).roundToInt()
+        fun flingAndWaitForIdle(direction: Direction, speed: Int) {
+            trace("PokedexScrollBenchmark#fling($direction, speed=$speed)") {
+                val canStillScroll = content.fling(direction, speed)
+                Trace.setCounter(
+                    "pokedex:scroll:canStillScroll",
+                    if (canStillScroll) 1 else 0,
+                )
+                device.waitForIdle()
+            }
+        }
+        flingAndWaitForIdle(Direction.DOWN, downSpeed)
+        flingAndWaitForIdle(Direction.UP, upSpeed)
+        flingAndWaitForIdle(Direction.DOWN, downSpeed)
+        flingAndWaitForIdle(Direction.UP, upSpeed)
     }
 
     /** Density of the instrumentation's target context, in DP. */
@@ -159,13 +178,10 @@ class PokedexScrollBenchmark(
         private const val FLING_SPEED_DP_PER_SECOND = 7_500
 
         /**
-         * The factor to be applied to a [UiObject2.fling]s in an opposing direction. For example,
-         * after a DOWN fling with 7500f, we want to perform an UP fling with 7000f to work around
-         * UiAutomator/ADB issues with velocity from injected input events.
-         *
-         * The value of 0.92 has been found through rigorous estimation and tests on this benchmark.
+         * Slows [Direction.UP] flings so they do not scroll past the start of the list when
+         * injected [android.view.MotionEvent] timing varies.
          */
-        private const val OPPOSING_DIRECTION_FLING_FACTOR = 0.92f
+        private const val OPPOSING_DIRECTION_FLING_FACTOR = 0.85f
 
         /**
          * Parameters for the benchmark. Uses abbreviations because of file length limit for

@@ -13,65 +13,104 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 
 package androidx.compose.remote.creation.compose.modifier
 
-import androidx.annotation.RestrictTo
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.remote.core.operations.Utils
-import androidx.compose.remote.creation.compose.capture.LocalRemoteComposeCreationState
-import androidx.compose.remote.creation.compose.capture.NoRemoteCompose
+import androidx.compose.remote.creation.compose.state.MutableRemoteFloat
+import androidx.compose.remote.creation.compose.state.RemoteStateScope
 import androidx.compose.remote.creation.modifiers.RecordingModifier
 import androidx.compose.remote.creation.modifiers.ScrollModifier as CoreScrollModifier
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.annotation.RememberInComposition
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public class RemoteScrollState(public val position: Float, public val notches: Int) {
+/**
+ * State object for controlling and observing scroll position in Remote Compose layouts.
+ *
+ * Note: [RemoteScrollState] uses `@RememberInComposition` because it holds mutable scroll position
+ * state ([positionState]) that must be remembered across recompositions to avoid resetting scroll
+ * position.
+ *
+ * @property positionState Remote float state tracking scroll position.
+ * @property notches The number of equally spaced snap points (notches) along the scroll range. If
+ *   greater than 0, the scroll position will snap to the nearest notch when the scroll gesture
+ *   ends. If 0, scrolling is continuous.
+ */
+@Stable
+public class RemoteScrollState
+@RememberInComposition
+constructor(public val positionState: MutableRemoteFloat, public val notches: Int) {
+    @RememberInComposition
+    public constructor(position: Float, notches: Int) : this(MutableRemoteFloat(position), notches)
 
-    public fun toComposeUi(): ScrollState {
-        return ScrollState(0)
+    @RememberInComposition
+    public constructor(notches: Int = 0) : this(MutableRemoteFloat(), notches)
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RemoteScrollState) return false
+        if (positionState != other.positionState) return false
+        if (notches != other.notches) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = positionState.hashCode()
+        result = 31 * result + notches
+        return result
+    }
+
+    override fun toString(): String {
+        return "RemoteScrollState(positionState=$positionState, notches=$notches)"
     }
 }
 
+/**
+ * Creates and remembers a [RemoteScrollState].
+ *
+ * @param notches The number of equally spaced snap points (notches) along the scroll range. If
+ *   greater than 0, the scroll position will snap to the nearest notch when the scroll gesture
+ *   ends. If 0, scrolling is continuous.
+ * @return remembered [RemoteScrollState]
+ */
 @Composable
-public fun rememberRemoteScrollState(evenNotches: Int = 0): RemoteScrollState {
-    val state = LocalRemoteComposeCreationState.current
-    val scrollState = remember {
-        var positionId = 0f
-        if (state !is NoRemoteCompose) {
-            positionId = Utils.asNan(state.document.nextId())
-        }
-        RemoteScrollState(positionId, evenNotches)
-    }
-    return scrollState
+public fun rememberRemoteScrollState(notches: Int = 0): RemoteScrollState {
+    return remember(notches) { RemoteScrollState(notches) }
 }
 
-@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public data class ScrollModifier(val direction: Int, val state: RemoteScrollState) :
+internal data class ScrollModifier(val direction: Int, val state: RemoteScrollState) :
     RemoteModifier.Element {
-    override fun toRemoteComposeElement(): RecordingModifier.Element {
-        return CoreScrollModifier(direction, state.position, state.notches)
-    }
 
-    @Composable
-    override fun Modifier.toComposeUi(): Modifier {
-        if (direction == CoreScrollModifier.VERTICAL) {
-            return verticalScroll(state.toComposeUi())
-        } else {
-            return horizontalScroll(state.toComposeUi())
-        }
+    // Not used
+    override fun RemoteStateScope.toRecordingModifierElement(): RecordingModifier.Element {
+        return CoreScrollModifier(direction, state.positionState.floatId, state.notches)
     }
 }
 
-@Composable
+/**
+ * Modify element to allow it to scroll vertically when its content is larger than its constraints.
+ *
+ * @param state The [RemoteScrollState] that tracks and controls the scroll position. It can be
+ *   created and remembered using [rememberRemoteScrollState].
+ * @return The modified [RemoteModifier].
+ * @sample androidx.compose.remote.creation.compose.samples.VerticalScrollSample
+ * @see rememberRemoteScrollState
+ */
 public fun RemoteModifier.verticalScroll(state: RemoteScrollState): RemoteModifier {
-    return this.then(ScrollModifier(CoreScrollModifier.VERTICAL, state))
+    return this.then(ClipModifier()).then(ScrollModifier(CoreScrollModifier.VERTICAL, state))
 }
 
-public fun RemoteModifier.horizontalScroll(state: RemoteScrollState): RemoteModifier =
-    this.then(ScrollModifier(CoreScrollModifier.HORIZONTAL, state))
+/**
+ * Modify element to allow it to scroll horizontally when its content is larger than its
+ * constraints.
+ *
+ * @param state The [RemoteScrollState] that tracks and controls the scroll position. It can be
+ *   created and remembered using [rememberRemoteScrollState].
+ * @return The modified [RemoteModifier].
+ * @sample androidx.compose.remote.creation.compose.samples.HorizontalScrollSample
+ * @see rememberRemoteScrollState
+ */
+public fun RemoteModifier.horizontalScroll(state: RemoteScrollState): RemoteModifier {
+    return this.then(ClipModifier()).then(ScrollModifier(CoreScrollModifier.HORIZONTAL, state))
+}

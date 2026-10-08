@@ -150,6 +150,10 @@ public final class CameraUseCaseAdapter implements Camera {
     @GuardedBy("mLock")
     private Config mInteropConfig = null;
 
+    // This holds the session Interop config from public SessionConfig.
+    @GuardedBy("mLock")
+    private Config mSessionInteropConfig = null;
+
     // The placeholder UseCase created to meet combination criteria for Extensions. e.g. When
     // Extensions require both Preview and ImageCapture and app only provides one of them,
     // CameraX will create the other and track it with this variable.
@@ -159,8 +163,8 @@ public final class CameraUseCaseAdapter implements Camera {
     @GuardedBy("mLock")
     private @Nullable StreamSharing mStreamSharing;
 
-    private final @NonNull CompositionSettings mCompositionSettings;
-    private final @NonNull CompositionSettings mSecondaryCompositionSettings;
+    private @NonNull CompositionSettings mCompositionSettings;
+    private @NonNull CompositionSettings mSecondaryCompositionSettings;
     private final StreamSharingForceEnabler mStreamSharingForceEnabler =
             new StreamSharingForceEnabler();
     private final StreamSpecsCalculator mStreamSpecsCalculator;
@@ -241,10 +245,44 @@ public final class CameraUseCaseAdapter implements Camera {
     }
 
     /**
+     * Updates the composition settings.
+     *
+     * @throws IllegalStateException if the camera is not in concurrent camera composition mode.
+     * @throws IllegalArgumentException if the size of the composition settings list does not
+     *                                  match the number of cameras bound.
+     */
+    @Override
+    public void setCompositionSettings(
+            @NonNull List<CompositionSettings> compositionSettings) {
+        synchronized (mLock) {
+            if (mSecondaryCameraInternal == null || mStreamSharing == null) {
+                throw new IllegalStateException("The camera is not in concurrent camera "
+                        + "composition mode.");
+            }
+            Preconditions.checkArgument(compositionSettings.size() == 2,
+                    "CompositionSettings list size should be 2.");
+            mCompositionSettings = compositionSettings.get(0);
+            mSecondaryCompositionSettings = compositionSettings.get(1);
+            mStreamSharing.updateCompositionSettings(
+                    mCompositionSettings, mSecondaryCompositionSettings);
+        }
+    }
+
+    /**
      * Returns true if the {@link CameraUseCaseAdapter} is an equivalent camera.
      */
     public boolean isEquivalent(@NonNull CameraUseCaseAdapter cameraUseCaseAdapter) {
         return getAdapterIdentifier().equals(cameraUseCaseAdapter.getAdapterIdentifier());
+    }
+
+    /**
+     * Returns the {@link CompositionSettings}.
+     */
+    @VisibleForTesting
+    public @NonNull List<CompositionSettings> getCompositionSettings() {
+        synchronized (mLock) {
+            return Arrays.asList(mCompositionSettings, mSecondaryCompositionSettings);
+        }
     }
 
     /**
@@ -262,6 +300,15 @@ public final class CameraUseCaseAdapter implements Camera {
     public void setEffects(@NonNull List<CameraEffect> effects) {
         synchronized (mLock) {
             mEffects = effects;
+        }
+    }
+
+    /**
+     * Sets the session interop config that will be merged into the {@link UseCase} configs.
+     */
+    public void setSessionInteropConfig(@Nullable Config config) {
+        synchronized (mLock) {
+            mSessionInteropConfig = config;
         }
     }
 
@@ -400,13 +447,14 @@ public final class CameraUseCaseAdapter implements Camera {
      * @param featureGroup              A {@link ResolvedFeatureGroup} to use for all the use cases
      *                                  after adding these use cases. A null value represents
      *                                  that the feature combination API is not being used.
-     * @param findMaxSupportedFrameRate whether to find the maximum supported frame rates. If true,
-     *                                  the {@link StreamSpecQueryResult#maxSupportedFrameRate} in
-     *                                  returned {@link CalculatedUseCaseInfo} will contain the
-     *                                  maximum supported frame rate. However, the calculation of
-     *                                  {@link StreamSpecQueryResult} will ignore the target
-     *                                  frame rate settings in SessionConfig and UseCases. So the
-     *                                  flag shouldn't be set for normal flow of adding UseCases.
+     * @param findSupportedFrameRateRanges whether to find the supported frame rate ranges. If true,
+     *                                     the
+     *                                   {@link StreamSpecQueryResult#getSupportedFrameRateRanges()}
+     *                                     in returned {@link CalculatedUseCaseInfo} will contain
+     *                                     the supported frame rate ranges. However, the calculation
+     *                                     of {@link StreamSpecQueryResult} will ignore the target
+     *                                     frame rate settings in SessionConfig and UseCases. So the
+     *                                     flag shouldn't be set for normal flow of adding UseCases.
      * @return the CalculatedUseCaseInfo
      * @throws CameraException Thrown if the combination of newly added UseCases and the
      *                         currently added UseCases exceed the capability of the camera.
@@ -415,7 +463,7 @@ public final class CameraUseCaseAdapter implements Camera {
     public CalculatedUseCaseInfo simulateAddUseCases(
             @NonNull Collection<UseCase> appUseCasesToAdd,
             @Nullable ResolvedFeatureGroup featureGroup,
-            boolean findMaxSupportedFrameRate)
+            boolean findSupportedFrameRateRanges)
             throws CameraException {
         Logger.d(TAG, "simulateAddUseCases: appUseCasesToAdd = " + appUseCasesToAdd
                 + ", featureGroup = " + featureGroup);
@@ -432,7 +480,7 @@ public final class CameraUseCaseAdapter implements Camera {
                 return calculateAndValidateUseCases(
                         appUseCases,
                         mSecondaryCameraInternal != null,
-                        findMaxSupportedFrameRate
+                        findSupportedFrameRateRanges
                 );
             } catch (IllegalArgumentException e) {
                 throw new CameraException(e);
@@ -454,7 +502,7 @@ public final class CameraUseCaseAdapter implements Camera {
             applyCalculatedUseCaseChanges(calculateAndValidateUseCases(
                     appUseCases,
                     mSecondaryCameraInternal != null,
-                    /*findMaxSupportedFrameRate=*/false
+                    /*findSupportedFrameRateRanges=*/false
             ));
         }
     }
@@ -470,7 +518,7 @@ public final class CameraUseCaseAdapter implements Camera {
     private CalculatedUseCaseInfo calculateAndValidateUseCases(
             @NonNull Collection<UseCase> appUseCases,
             boolean applyStreamSharing,
-            boolean findMaxSupportedFrameRate)
+            boolean findSupportedFrameRateRanges)
             throws IllegalArgumentException {
         checkUnsupportedFeatureCombinationAndThrow(appUseCases);
 
@@ -479,7 +527,7 @@ public final class CameraUseCaseAdapter implements Camera {
         // VideoCapture and Extensions is enabled.
         if (!applyStreamSharing && shouldForceEnableStreamSharing(appUseCases)) {
             return calculateAndValidateUseCases(appUseCases, /*applyStreamSharing*/true,
-                    findMaxSupportedFrameRate);
+                    findSupportedFrameRateRanges);
         }
 
         // Calculate camera UseCases and keep the result in local variables in case they don't
@@ -503,7 +551,7 @@ public final class CameraUseCaseAdapter implements Camera {
         // fails the supported stream combination rules.
         Map<UseCase, ConfigPair> configs = getConfigs(cameraUseCasesToAttach,
                 mCameraConfig.getUseCaseConfigFactory(), mUseCaseConfigFactory,
-                mSessionType, mFrameRate);
+                mSessionType, mFrameRate, mSessionInteropConfig);
         StreamSpecQueryResult primaryStreamSpecResult;
         StreamSpecQueryResult secondaryStreamSpecResult = null;
 
@@ -520,7 +568,7 @@ public final class CameraUseCaseAdapter implements Camera {
                     mSessionType,
                     mFrameRate,
                     isFeatureComboInvocation,
-                    findMaxSupportedFrameRate);
+                    findSupportedFrameRateRanges);
             if (mSecondaryCameraInternal != null) {
                 secondaryStreamSpecResult = mStreamSpecsCalculator.calculateSuggestedStreamSpecs(
                         getCameraMode(),
@@ -531,7 +579,7 @@ public final class CameraUseCaseAdapter implements Camera {
                         mSessionType,
                         mFrameRate,
                         isFeatureComboInvocation,
-                        findMaxSupportedFrameRate);
+                        findSupportedFrameRateRanges);
             }
             // TODO(b/265704882): enable stream sharing for LEVEL_3 and high preview
             //  resolution. Throw exception here if (applyStreamSharing == false), both video
@@ -544,7 +592,7 @@ public final class CameraUseCaseAdapter implements Camera {
             if (!applyStreamSharing && isStreamSharingAllowed()) {
                 // Try again and see if StreamSharing resolves the issue.
                 return calculateAndValidateUseCases(appUseCases, /*applyStreamSharing*/true,
-                        findMaxSupportedFrameRate);
+                        findSupportedFrameRateRanges);
             } else {
                 // If StreamSharing already on or not enabled, throw exception.
                 throw exception;
@@ -788,7 +836,7 @@ public final class CameraUseCaseAdapter implements Camera {
     private @NonNull Set<UseCase> getStreamSharingChildren(@NonNull Collection<UseCase> appUseCases,
             boolean forceSharingToPreviewAndVideo) {
         Set<UseCase> children = new HashSet<>();
-        int sharingTargets = getSharingTargets(forceSharingToPreviewAndVideo);
+        int sharingTargets = getSharingTargets(forceSharingToPreviewAndVideo, appUseCases);
         for (UseCase useCase : appUseCases) {
             checkArgument(!isStreamSharing(useCase), "Only support one level of sharing for now.");
             if (useCase.isEffectTargetsSupported(sharingTargets)) {
@@ -799,12 +847,13 @@ public final class CameraUseCaseAdapter implements Camera {
     }
 
     @CameraEffect.Targets
-    private int getSharingTargets(boolean forceSharingToPreviewAndVideo) {
+    private int getSharingTargets(boolean forceSharingToPreviewAndVideo,
+            @NonNull Collection<UseCase> appUseCases) {
         synchronized (mLock) {
-            // Find the only effect that has more than one targets.
+            // Find the only effect that requires sharing across multiple targets/use cases.
             CameraEffect sharingEffect = null;
             for (CameraEffect effect : mEffects) {
-                if (getNumberOfTargets(effect.getTargets()) > 1) {
+                if (isSharingEffect(effect, appUseCases)) {
                     checkState(sharingEffect == null, "Can only have one sharing effect.");
                     sharingEffect = effect;
                 }
@@ -817,6 +866,20 @@ public final class CameraUseCaseAdapter implements Camera {
             }
             return sharingTargets;
         }
+    }
+
+    private static boolean isSharingEffect(@NonNull CameraEffect effect,
+            @NonNull Collection<UseCase> appUseCases) {
+        if (getNumberOfTargets(effect.getTargets()) > 1) {
+            return true;
+        }
+        int matchingUseCases = 0;
+        for (UseCase useCase : appUseCases) {
+            if (useCase.isEffectTargetsSupported(effect.getTargets())) {
+                matchingUseCases++;
+            }
+        }
+        return matchingUseCases > 1;
     }
 
     /**
@@ -870,8 +933,9 @@ public final class CameraUseCaseAdapter implements Camera {
         for (UseCase child : children) {
             for (int type : validChildrenTypes) {
                 if (child.isEffectTargetsSupported(type)) {
-                    if (childrenTypes.contains(type)) {
-                        // Return false if there are 2 use case supporting the same type.
+                    if (type != PREVIEW && childrenTypes.contains(type)) {
+                        // Return false if there are 2 use case supporting the same type except
+                        // Preview.
                         return false;
                     }
                     childrenTypes.add(type);
@@ -1115,7 +1179,22 @@ public final class CameraUseCaseAdapter implements Camera {
             @NonNull UseCaseConfigFactory cameraFactory,
             int sessionType,
             @NonNull Range<Integer> targetFrameRate) {
+        return getConfigs(useCases, extendedFactory, cameraFactory, sessionType, targetFrameRate,
+                null);
+    }
+
+    /**
+     * Gets a map of the configs for the use cases from the respective factories.
+     */
+    static Map<UseCase, ConfigPair> getConfigs(@NonNull Collection<UseCase> useCases,
+            @NonNull UseCaseConfigFactory extendedFactory,
+            @NonNull UseCaseConfigFactory cameraFactory,
+            int sessionType,
+            @NonNull Range<Integer> targetFrameRate,
+            @Nullable Config sessionInteropConfig) {
         Map<UseCase, ConfigPair> configs = new HashMap<>();
+        boolean isFirst = true;
+
         for (UseCase useCase : useCases) {
             UseCaseConfig<?> extendedConfig;
             if (isStreamSharing(useCase)) {
@@ -1125,8 +1204,14 @@ public final class CameraUseCaseAdapter implements Camera {
                 extendedConfig = useCase.getDefaultConfig(false, extendedFactory);
             }
             UseCaseConfig<?> cameraConfig = useCase.getDefaultConfig(true, cameraFactory);
+
+            // Ensure the public SessionConfig interop config is added only
+            // in the first of the UseCase's config to avoid duplicated settings.
+            Config interopConfigToAttach = isFirst ? sessionInteropConfig : null;
+            isFirst = false;
+
             cameraConfig = attachUseCaseSharedConfigs(useCase, cameraConfig, sessionType,
-                    targetFrameRate);
+                    targetFrameRate, interopConfigToAttach);
             configs.put(useCase, new ConfigPair(extendedConfig, cameraConfig));
         }
         return configs;
@@ -1137,7 +1222,8 @@ public final class CameraUseCaseAdapter implements Camera {
             @NonNull UseCase useCase,
             @Nullable UseCaseConfig<?> useCaseConfig,
             int sessionType,
-            @NonNull Range<Integer> targetFrameRate) {
+            @NonNull Range<Integer> targetFrameRate,
+            @Nullable Config sessionInteropConfig) {
         MutableOptionsBundle mutableConfig = useCaseConfig != null
                 ? MutableOptionsBundle.from(useCaseConfig) : MutableOptionsBundle.create();
 
@@ -1152,6 +1238,15 @@ public final class CameraUseCaseAdapter implements Camera {
 
             // If the frame rate is from SessionConfig, enable strict frame rate.
             mutableConfig.insertOption(OPTION_IS_STRICT_FRAME_RATE_REQUIRED, true);
+        }
+
+        if (sessionInteropConfig != null) {
+            for (Config.Option<?> option : sessionInteropConfig.listOptions()) {
+                @SuppressWarnings("unchecked")
+                Config.Option<Object> opt = (Config.Option<Object>) option;
+                mutableConfig.insertOption(opt, sessionInteropConfig.getOptionPriority(opt),
+                        sessionInteropConfig.retrieveOption(opt));
+            }
         }
 
         return useCase.getUseCaseConfigBuilder(mutableConfig).getUseCaseConfig();

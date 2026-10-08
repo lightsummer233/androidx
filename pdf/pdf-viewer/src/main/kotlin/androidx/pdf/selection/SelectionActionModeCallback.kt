@@ -20,6 +20,8 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import androidx.core.view.MenuItemCompat
+import androidx.pdf.R
 import androidx.pdf.view.PdfView
 import kotlin.math.roundToInt
 
@@ -60,7 +62,9 @@ internal class SelectionActionModeCallback(
                             /* order = */ Menu.NONE,
                             /* title = */ component.label,
                         )
-                    component.contentDescription?.let { menuItem?.contentDescription = it }
+                    if (component.contentDescription != null && menuItem != null) {
+                        MenuItemCompat.setContentDescription(menuItem, component.contentDescription)
+                    }
                     menuItem?.setOnMenuItemClickListener {
                         component.onClick(this, pdfView)
                         true
@@ -74,7 +78,9 @@ internal class SelectionActionModeCallback(
                             /* order = */ Menu.NONE,
                             /* title = */ component.label,
                         )
-                    component.contentDescription?.let { menuItem?.contentDescription = it }
+                    if (component.contentDescription != null && menuItem != null) {
+                        MenuItemCompat.setContentDescription(menuItem, component.contentDescription)
+                    }
                     menuItem?.setOnMenuItemClickListener {
                         component.onClick(this)
                         true
@@ -91,7 +97,9 @@ internal class SelectionActionModeCallback(
                             /* order = */ Menu.NONE,
                             /* title = */ component.label,
                         )
-                    component.contentDescription?.let { menuItem?.contentDescription = it }
+                    if (component.contentDescription != null && menuItem != null) {
+                        MenuItemCompat.setContentDescription(menuItem, component.contentDescription)
+                    }
                     component.leadingIcon?.let { menuItem?.icon = it }
                     menuItem?.setOnMenuItemClickListener {
                         component.onClick(this, pdfView)
@@ -112,29 +120,24 @@ internal class SelectionActionModeCallback(
         val localPageLayoutManager =
             pdfView.pageLayoutManager ?: return super.onGetContentRect(mode, view, outRect)
         val viewport = pdfView.getVisibleAreaInContentCoords()
-        val firstSelection = pdfView.currentSelection?.bounds?.firstOrNull()
-        val lastSelection = pdfView.currentSelection?.bounds?.lastOrNull()
-        // Try to position the context menu near the first selection if it's visible
-        if (firstSelection != null) {
+
+        // Iterate through all selection bounds to find the first one that is visible.
+        pdfView.currentSelection?.bounds?.forEach { selectionBound ->
             // Copy bounds to avoid mutating the real data
-            val boundsInView = localPageLayoutManager.getViewRect(firstSelection, viewport)
+            val boundsInContentView =
+                localPageLayoutManager.getContentViewRect(selectionBound, viewport)
             if (
-                boundsInView?.let { viewport.intersects(it.left, it.top, it.right, it.bottom) } ==
-                    true
+                boundsInContentView?.let {
+                    viewport.intersects(it.left, it.top, it.right, it.bottom)
+                } == true
             ) {
-                outRect?.set(pdfView.toViewRect(boundsInView))
-                return
-            }
-        }
-        // Else, try to position the context menu near the last selection if it's visible
-        if (lastSelection != null) {
-            // Copy bounds to avoid mutating the real data
-            val boundsInView = localPageLayoutManager.getViewRect(lastSelection, viewport)
-            if (
-                boundsInView?.let { viewport.intersects(it.left, it.top, it.right, it.bottom) } ==
-                    true
-            ) {
-                outRect?.set(pdfView.toViewRect(boundsInView))
+                // Found the first visible selection, position the context menu near it.
+                val viewRect = pdfView.toViewRect(boundsInContentView)
+                // Increase the bottom of the bounding box by the selection handle touch
+                // size to prevent the context menu from overlapping the selection handle.
+                viewRect.bottom +=
+                    pdfView.resources.getDimensionPixelSize(R.dimen.text_select_handle_touch_size)
+                outRect?.set(viewRect)
                 return
             }
         }

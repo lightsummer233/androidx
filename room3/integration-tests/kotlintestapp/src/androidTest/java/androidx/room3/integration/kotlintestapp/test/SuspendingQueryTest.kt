@@ -24,13 +24,16 @@ import androidx.arch.core.executor.TaskExecutor
 import androidx.kruth.assertThat
 import androidx.kruth.assertThrows
 import androidx.kruth.assertWithMessage
-import androidx.room3.ExperimentalRoomApi
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.integration.kotlintestapp.NewThreadDispatcher
 import androidx.room3.integration.kotlintestapp.TestDatabase
+import androidx.room3.integration.kotlintestapp.vo.Book
 import androidx.room3.integration.kotlintestapp.vo.Counter
 import androidx.room3.support.getSupportWrapper
+import androidx.room3.useReaderConnection
+import androidx.room3.useWriterConnection
+import androidx.room3.withReadTransaction
 import androidx.room3.withWriteTransaction
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.AndroidSQLiteDriver
@@ -52,6 +55,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,13 +150,12 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
         context.deleteDatabase("closed.db")
         val db =
             Room.databaseBuilder<TestDatabase>(context = context, name = "closed.db")
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
+                )
                 .build()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val currentPolicy = StrictMode.getThreadPolicy()
@@ -183,7 +186,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun runSuspendingTransaction() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -195,7 +197,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_newThreadDispatcher() {
         runBlocking(NewThreadDispatcher()) {
             database.withWriteTransaction {
@@ -212,7 +213,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_withContext_newThreadDispatcher() {
         runBlocking {
             withContext(NewThreadDispatcher()) {
@@ -231,7 +231,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_ioDispatcher() {
         runBlocking(Dispatchers.IO) {
             database.withWriteTransaction {
@@ -248,7 +247,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_contextSwitch() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -262,7 +260,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_contextSwitch_exception() = runTest {
         assertThrows<IOException> {
                 database.withWriteTransaction {
@@ -286,7 +283,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_exception() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -307,7 +303,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_nested() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -321,7 +316,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_nested_daoTransaction() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -335,7 +329,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_nested_exception() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -354,7 +347,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_nested_finally() = runTest {
         var finallyBlocksExecuted = 0
         try {
@@ -376,7 +368,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_nested_contextSwitch() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -392,7 +383,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_childCoroutine_defaultDispatcher() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -407,7 +397,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_childCoroutine_ioDispatcher() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -422,7 +411,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_cancelCoroutine() = runTest {
         booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
         booksDao.insertBookSuspend(TestUtil.BOOK_1)
@@ -451,19 +439,17 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_busyExecutor_cancelCoroutine() = runTest {
         val executorService = Executors.newSingleThreadExecutor()
         val localDatabase =
-            Room.inMemoryDatabaseBuilder<TestDatabase>(ApplicationProvider.getApplicationContext())
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+            Room.inMemoryDatabaseBuilder<TestDatabase>()
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
-                .setTransactionExecutor(executorService)
+                )
+                .setQueryCoroutineContext(executorService.asCoroutineDispatcher())
                 .build()
 
         // Simulate a busy executor, no thread to acquire for transaction.
@@ -493,7 +479,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_blockingDaoFunctions() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -506,7 +491,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_variousLaunch() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -524,7 +508,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_variousLaunch_ioDispatcher() = runTest {
         database.withWriteTransaction {
             booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
@@ -542,7 +525,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_multipleTransactions() = runTest {
         booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
 
@@ -557,11 +539,7 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(
-        ExperimentalRoomApi::class,
-        DelicateCoroutinesApi::class,
-        ExperimentalCoroutinesApi::class,
-    )
+    @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
     fun withWriteTransaction_multipleTransactions_multipleThreads() = runTest {
         booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
 
@@ -586,20 +564,18 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_databaseOpenError() = runTest {
         val localDatabase =
-            Room.inMemoryDatabaseBuilder<TestDatabase>(ApplicationProvider.getApplicationContext())
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+            Room.inMemoryDatabaseBuilder<TestDatabase>()
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
+                )
                 .addCallback(
                     object : RoomDatabase.Callback() {
-                        override fun onOpen(connection: SQLiteConnection) {
+                        override suspend fun onOpen(connection: SQLiteConnection) {
                             // this causes all transaction functions to throw, this can happen IRL
                             throw RuntimeException("Error opening Database.")
                         }
@@ -616,7 +592,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_setTransactionSuccessful_error() = runTest {
         assertThrows<IllegalStateException> {
                 database.withWriteTransaction {
@@ -630,7 +605,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_endTransaction_error() = runTest {
         assertThrows<IllegalStateException> {
                 database.withWriteTransaction {
@@ -669,7 +643,50 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
+    fun suspendTransaction_contextSwitch() = runTest {
+        val bookPublisher = TestUtil.PUBLISHER
+        val addedBook = TestUtil.BOOK_1.copy(bookPublisherId = bookPublisher.publisherId)
+        booksDao.addPublishers(bookPublisher)
+
+        booksDao.suspendFunctionWithSuspendFunctionalParam(addedBook) { book ->
+            withContext(Dispatchers.Default) { booksDao.insertBookSuspend(book) }
+            book
+        }
+
+        assertThat(booksDao.getBooksSuspend()).contains(addedBook)
+    }
+
+    // Validates b/543285472 and b/553140228
+    @Test
+    fun suspendTransactionFunction_withActiveFlow() = runTest {
+        val bookPublisher = TestUtil.PUBLISHER
+        val addedBook = TestUtil.BOOK_1.copy(bookPublisherId = bookPublisher.publisherId)
+        booksDao.addPublishers(bookPublisher)
+
+        val booksChannel = Channel<List<Book>>(Channel.UNLIMITED)
+        val flowJob =
+            launch(Dispatchers.IO) {
+                booksDao.getBooksFlow().collect { books -> booksChannel.send(books) }
+            }
+
+        // Wait for initial emission from flow
+        val initialBooks = booksChannel.receive()
+        assertThat(initialBooks).isEmpty()
+
+        // Execute a suspend transaction wrapper DAO function with a context switch inside,
+        // validating transaction wrapper is considered an external operation in terms of
+        // coroutines
+        booksDao.executeTransactionSuspending {
+            withContext(Dispatchers.Default) { booksDao.insertBookSuspend(addedBook) }
+        }
+
+        val updatedBooks = booksChannel.receive()
+        assertThat(updatedBooks).contains(addedBook)
+
+        flowJob.cancelAndJoin()
+    }
+
+    @Test
     fun withTransaction_instantTaskExecutorRule() = runTest {
         // Not the actual InstantTaskExecutorRule since this test class already uses
         // CountingTaskExecutorRule but same behaviour.
@@ -696,7 +713,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_singleExecutorDispatcher() = runTest {
         val executor = Executors.newSingleThreadExecutor()
         val localDatabase =
@@ -704,14 +720,13 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
                     ApplicationProvider.getApplicationContext(),
                     TestDatabase::class.java,
                 )
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
-                .setTransactionExecutor(executor)
+                )
+                .setQueryCoroutineContext(executor.asCoroutineDispatcher())
                 .build()
 
         withContext(executor.asCoroutineDispatcher()) {
@@ -730,19 +745,17 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withTransaction_reentrant_nested() = runTest {
         val executor = Executors.newSingleThreadExecutor()
         val localDatabase =
-            Room.inMemoryDatabaseBuilder<TestDatabase>(ApplicationProvider.getApplicationContext())
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+            Room.inMemoryDatabaseBuilder<TestDatabase>()
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
-                .setTransactionExecutor(executor)
+                )
+                .setQueryCoroutineContext(executor.asCoroutineDispatcher())
                 .build()
 
         withContext(executor.asCoroutineDispatcher()) {
@@ -765,19 +778,17 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_reentrant_nested_exception() = runTest {
         val executor = Executors.newSingleThreadExecutor()
         val localDatabase =
-            Room.inMemoryDatabaseBuilder<TestDatabase>(ApplicationProvider.getApplicationContext())
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+            Room.inMemoryDatabaseBuilder<TestDatabase>()
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
-                .setTransactionExecutor(executor)
+                )
+                .setQueryCoroutineContext(executor.asCoroutineDispatcher())
                 .build()
         withContext(executor.asCoroutineDispatcher()) {
             localDatabase.withWriteTransaction {
@@ -798,22 +809,22 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
 
         executor.shutdown()
         assertThat(executor.awaitTermination(1, TimeUnit.SECONDS)).isTrue()
+
+        localDatabase.close()
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_reentrant_nested_contextSwitch() = runTest {
         val executor = Executors.newSingleThreadExecutor()
         val localDatabase =
-            Room.inMemoryDatabaseBuilder<TestDatabase>(ApplicationProvider.getApplicationContext())
-                .apply {
-                    if (useDriver == UseDriver.ANDROID) {
-                        setDriver(AndroidSQLiteDriver())
-                    } else if (useDriver == UseDriver.BUNDLED) {
-                        setDriver(BundledSQLiteDriver())
+            Room.inMemoryDatabaseBuilder<TestDatabase>()
+                .setDriver(
+                    when (useDriver) {
+                        UseDriver.ANDROID -> AndroidSQLiteDriver()
+                        UseDriver.BUNDLED -> BundledSQLiteDriver()
                     }
-                }
-                .setTransactionExecutor(executor)
+                )
+                .setQueryCoroutineContext(executor.asCoroutineDispatcher())
                 .build()
 
         withContext(executor.asCoroutineDispatcher()) {
@@ -838,7 +849,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_runBlocking() {
         runBlocking {
             database.withWriteTransaction {
@@ -855,7 +865,6 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_stress_testMutation() = runTest {
         val output = mutableListOf<String>()
         repeat(5000) { count ->
@@ -876,11 +885,10 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
     }
 
     @Test
-    @OptIn(ExperimentalRoomApi::class)
     fun withWriteTransaction_stress_dbMutation() = runTest {
         val context: Context = ApplicationProvider.getApplicationContext()
         context.deleteDatabase("test_stress_dbMutation.db")
-        val db = Room.databaseBuilder(context, TestDatabase::class.java, "test.db").build()
+        val db = Room.databaseBuilder<TestDatabase>(context, "test_stress_dbMutation.db").build()
         db.counterDao().upsert(Counter(1, 0))
         coroutineScope {
             repeat(5000) {
@@ -896,6 +904,33 @@ class SuspendingQueryTest(driver: UseDriver) : TestDatabaseTest(driver) {
         val count = db.counterDao().getCounter(1)
         assertThat(count.value).isEqualTo(5000)
         db.close()
+    }
+
+    @Test
+    fun queryAfterCloseThrowsProperException() = runTest {
+        booksDao.insertPublisherSuspend(TestUtil.PUBLISHER.publisherId, TestUtil.PUBLISHER.name)
+
+        database.close()
+
+        assertThrows<IllegalStateException> { database.booksDao().getPublishersSuspend() }
+            .hasMessageThat()
+            .contains("Database is closed")
+
+        assertThrows<IllegalStateException> { database.useReaderConnection {} }
+            .hasMessageThat()
+            .contains("Database is closed")
+
+        assertThrows<IllegalStateException> { database.useWriterConnection {} }
+            .hasMessageThat()
+            .contains("Database is closed")
+
+        assertThrows<IllegalStateException> { database.withReadTransaction {} }
+            .hasMessageThat()
+            .contains("Database is closed")
+
+        assertThrows<IllegalStateException> { database.withWriteTransaction {} }
+            .hasMessageThat()
+            .contains("Database is closed")
     }
 
     // Utility function to _really_ suspend.

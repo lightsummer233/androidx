@@ -28,11 +28,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Config.TARGET_SDK])
 @DoNotInstrument // Needed for Robolectric to correctly instrument classes in the same module
 class CameraImplementationModeCompatTest {
 
     @Test
-    @Config(minSdk = Build.VERSION_CODES.M) // Run on any API level
     fun chooseCompatibleMode_returnsEmbedded_whenHardwareLevelIsLegacy() {
         val cameraInfo = fakeCameraInfo(CameraInfo.IMPLEMENTATION_TYPE_CAMERA2_LEGACY)
         val mode = CameraImplementationModeCompat.chooseCompatibleMode(cameraInfo)

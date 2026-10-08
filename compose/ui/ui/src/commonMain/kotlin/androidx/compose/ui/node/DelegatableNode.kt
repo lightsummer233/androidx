@@ -16,8 +16,13 @@
 
 package androidx.compose.ui.node
 
+import androidx.annotation.EmptySuper
+import androidx.collection.MutableScatterSet
+import androidx.collection.ScatterSet
+import androidx.collection.mutableScatterSetOf
 import androidx.compose.runtime.collection.MutableVector
 import androidx.compose.runtime.collection.mutableVectorOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.GraphicsContext
@@ -40,13 +45,13 @@ import androidx.compose.ui.unit.LayoutDirection
  * @see DelegatingNode.delegate
  */
 // TODO(lmr): this interface needs a better name
-interface DelegatableNode {
+public interface DelegatableNode {
     /**
      * A reference of the [Modifier.Node] that holds this node's position in the node hierarchy. If
      * the node is a delegate of another node, this will point to the root delegating node that is
      * actually part of the node tree. Otherwise, this will point to itself.
      */
-    val node: Modifier.Node
+    public val node: Modifier.Node
 
     /**
      * Invoked when the density changes for this node. This affects Dp to pixel conversions, and can
@@ -57,7 +62,7 @@ interface DelegatableNode {
      * state that depends on density, outside of these phases. Density can be retrieved inside a
      * node by using [androidx.compose.ui.node.requireDensity].
      */
-    fun onDensityChange() {}
+    @EmptySuper public fun onDensityChange(): Unit {}
 
     /**
      * Invoked when the layout direction changes for this node. This can affect the layout and
@@ -68,10 +73,10 @@ interface DelegatableNode {
      * other node state that depends on layout direction, outside of these phases. Layout direction
      * can be retrieved inside a node by using [androidx.compose.ui.node.requireLayoutDirection].
      */
-    fun onLayoutDirectionChange() {}
+    @EmptySuper public fun onLayoutDirectionChange(): Unit {}
 
-    fun interface RegistrationHandle {
-        fun unregister()
+    public fun interface RegistrationHandle {
+        public fun unregister(): Unit
     }
 }
 
@@ -84,6 +89,8 @@ internal val DelegatableNode.isDelegationRoot: Boolean
 // Some internal modifiers, such as Focus, PointerInput, etc. will all need to utilize this
 // a bit, but I think we want to avoid giving this power to public API just yet. We can
 // introduce this as valid cases arise
+@Suppress("BanInlineOptIn")
+@OptIn(ExperimentalComposeUiApi::class)
 internal inline fun DelegatableNode.visitAncestors(
     mask: Int,
     includeSelf: Boolean = false,
@@ -249,11 +256,23 @@ internal inline fun <reified T> DelegatableNode.visitLocalAncestors(
     block: (T) -> Unit,
 ) = visitLocalAncestors(type.mask) { it.dispatchForKind(type, block) }
 
+/**
+ * Visits ancestors Modifier.Nodes that implement the type in [type].
+ *
+ * @param type The [NodeKind] to visit.
+ * @param includeSelf If the current node should be included.
+ * @param includeDelegates If the delegates with the same [type] should be included. Normally, a
+ *   delegating node will re-route any callback to its delegates, so visiting only happens at the
+ *   surface level. If includeDelegates is true we will also visit delegates that have the same
+ *   [type].
+ * @param block The block to execute in each node.
+ */
 internal inline fun <reified T> DelegatableNode.visitAncestors(
     type: NodeKind<T>,
     includeSelf: Boolean = false,
+    includeDelegates: Boolean = false,
     block: (T) -> Unit,
-) = visitAncestors(type.mask, includeSelf) { it.dispatchForKind(type, block) }
+) = visitAncestors(type.mask, includeSelf) { it.dispatchForKind(type, includeDelegates, block) }
 
 internal inline fun <reified T> DelegatableNode.visitSelfAndAncestors(
     type: NodeKind<T>,
@@ -269,11 +288,26 @@ internal inline fun <reified T> DelegatableNode.visitSelfAndAncestors(
     }
 }
 
-internal inline fun <reified T> DelegatableNode.ancestors(type: NodeKind<T>): List<T>? {
+internal inline fun <reified T> DelegatableNode.ancestors(
+    type: NodeKind<T>,
+    includeSelf: Boolean = false,
+): List<T>? {
     var result: MutableList<T>? = null
-    visitAncestors(type) {
+    visitAncestors(type, includeSelf) {
         if (result == null) result = mutableListOf()
         result?.add(it)
+    }
+    return result
+}
+
+internal inline fun <reified T> DelegatableNode.setOfAncestors(
+    type: NodeKind<T>,
+    includeSelf: Boolean = false,
+): ScatterSet<T>? {
+    var result: MutableScatterSet<T>? = null
+    visitAncestors(type, includeSelf) {
+        if (result == null) result = mutableScatterSetOf()
+        result.add(it)
     }
     return result
 }
@@ -345,22 +379,24 @@ internal fun DelegatableNode.requireOwner(): Owner =
  * not have any autofill semantic properties set, then the request still may be sent to the Autofill
  * service, but no response is expected.
  */
-fun DelegatableNode.requestAutofill() = requireLayoutNode().requestAutofill()
+public fun DelegatableNode.requestAutofill(): Unit = requireLayoutNode().requestAutofill()
 
 /**
  * Returns the current [Density] of the LayoutNode that this [DelegatableNode] is attached to. If
  * the node is not attached, this function will throw an [IllegalStateException].
  */
-fun DelegatableNode.requireDensity(): Density = requireLayoutNode().density
+public fun DelegatableNode.requireDensity(): Density = requireLayoutNode().density
 
 /** Returns the current [GraphicsContext] of the [Owner] */
-fun DelegatableNode.requireGraphicsContext(): GraphicsContext = requireOwner().graphicsContext
+public fun DelegatableNode.requireGraphicsContext(): GraphicsContext =
+    requireOwner().graphicsContext
 
 /**
  * Returns the current [LayoutDirection] of the LayoutNode that this [DelegatableNode] is attached
  * to. If the node is not attached, this function will throw an [IllegalStateException].
  */
-fun DelegatableNode.requireLayoutDirection(): LayoutDirection = requireLayoutNode().layoutDirection
+public fun DelegatableNode.requireLayoutDirection(): LayoutDirection =
+    requireLayoutNode().layoutDirection
 
 /**
  * Returns the [LayoutCoordinates] of this node.
@@ -371,7 +407,7 @@ fun DelegatableNode.requireLayoutDirection(): LayoutDirection = requireLayoutNod
  * @throws IllegalStateException When either this node is not attached, or the [LayoutCoordinates]
  *   object is not attached.
  */
-fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
+public fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
     checkPrecondition(node.isAttached) {
         "Cannot get LayoutCoordinates, Modifier.Node is not attached."
     }
@@ -389,7 +425,7 @@ fun DelegatableNode.requireLayoutCoordinates(): LayoutCoordinates {
  * updating some data which you know descendant nodes use, but you are not relaying on automatic
  * snapshot observation through [androidx.compose.runtime.MutableState].
  */
-fun DelegatableNode.invalidateSubtree() {
+public fun DelegatableNode.invalidateSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateSubtree()
     }
@@ -410,7 +446,7 @@ fun DelegatableNode.invalidateSubtree() {
  * to relayout instead of just parts that are otherwise invalidated. [invalidateMeasurement] is
  * preferable in most cases, and this should only be used when absolutely necessary.
  */
-fun DelegatableNode.invalidateMeasurementForSubtree() {
+public fun DelegatableNode.invalidateMeasurementForSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateMeasurementForSubtree()
     }
@@ -430,7 +466,7 @@ fun DelegatableNode.invalidateMeasurementForSubtree() {
  * to redraw instead of just parts that are otherwise invalidated. [invalidateDraw] is preferable in
  * most cases, and this should only be used when absolutely necessary.
  */
-fun DelegatableNode.invalidateDrawForSubtree() {
+public fun DelegatableNode.invalidateDrawForSubtree() {
     if (node.isAttached) {
         requireLayoutNode().invalidateDrawForSubtree()
     }
@@ -445,12 +481,12 @@ fun DelegatableNode.invalidateDrawForSubtree() {
  *
  * @param delta The scroll delta that was consumed by this node.
  */
-fun DelegatableNode.dispatchOnScrollChanged(delta: Offset) =
+public fun DelegatableNode.dispatchOnScrollChanged(delta: Offset): Unit =
     requireOwner().dispatchOnScrollChanged(delta)
 
 /** Call this function to find the nearest [BeyondBoundsLayout] to the current node. */
 @Suppress("DEPRECATION")
-fun DelegatableNode.findNearestBeyondBoundsLayoutAncestor(): BeyondBoundsLayout? {
+public fun DelegatableNode.findNearestBeyondBoundsLayoutAncestor(): BeyondBoundsLayout? {
     visitAncestors(Nodes.BeyondBoundsLayout or Nodes.Locals) {
         if (it.isKind(Nodes.BeyondBoundsLayout)) {
             var beyondBoundsNode: BeyondBoundsLayoutProviderModifierNode? = null
@@ -537,13 +573,31 @@ internal fun Modifier.Node.asLayoutModifierNode(): LayoutModifierNode? {
 internal inline fun <reified T> Modifier.Node.dispatchForKind(
     kind: NodeKind<T>,
     block: (T) -> Unit,
+) = dispatchForKind(kind, false, block)
+
+/**
+ * This overload of [dispatchToDelegates] takes into consideration that the Node and it's delegates
+ * might be of the same type T. In this case, if [dispatchToDelegates] is true this will dispatch
+ * both to the node and its delegates. Otherwise it will behave as [dispatchForKind], where only the
+ * root node will receive the callback.
+ */
+internal inline fun <reified T> Modifier.Node.dispatchForKind(
+    kind: NodeKind<T>,
+    dispatchToDelegates: Boolean,
+    block: (T) -> Unit,
 ) {
     var stack: MutableVector<Modifier.Node>? = null
     var node: Modifier.Node? = this
     while (node != null) {
-        if (node is T) {
-            block(node)
-        } else if (node.isKind(kind) && node is DelegatingNode) {
+        val dispatchAgain =
+            if (node is T) {
+                block(node)
+                false
+            } else {
+                true
+            }
+
+        if ((dispatchAgain || dispatchToDelegates) && node.isKind(kind) && node is DelegatingNode) {
             // We jump through a few extra hoops here to avoid the vector allocation in the
             // case where there is only one delegate node that implements this particular kind.
             // It is very likely that a delegating node will have one or zero delegates of a

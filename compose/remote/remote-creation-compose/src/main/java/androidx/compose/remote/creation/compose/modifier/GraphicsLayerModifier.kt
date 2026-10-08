@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 
 package androidx.compose.remote.creation.compose.modifier
 
@@ -21,16 +20,15 @@ import androidx.annotation.RestrictTo
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.remote.core.operations.layout.modifiers.GraphicsLayerModifierOperation
 import androidx.compose.remote.creation.compose.state.RemoteFloat
+import androidx.compose.remote.creation.compose.state.RemoteStateScope
+import androidx.compose.remote.creation.compose.state.rf
 import androidx.compose.remote.creation.modifiers.CircleShape
+import androidx.compose.remote.creation.modifiers.GraphicsLayerModifier as CreationGraphicsLayerModifier
 import androidx.compose.remote.creation.modifiers.RecordingModifier
 import androidx.compose.remote.creation.modifiers.RectShape
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.CompositingStrategy.Companion.Auto
 import androidx.compose.ui.graphics.layer.CompositingStrategy.Companion.ModulateAlpha
@@ -38,69 +36,79 @@ import androidx.compose.ui.graphics.layer.CompositingStrategy.Companion.Offscree
 
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public class GraphicsLayerModifier(
-    public val scaleX: Float,
-    public val scaleY: Float,
-    public val rotationX: Float,
-    public val rotationY: Float,
-    public val rotationZ: Float,
-    public val shadowElevation: Float,
-    public val transformOriginX: Float,
-    public val transformOriginY: Float,
-    public val translationX: Float,
-    public val translationY: Float,
+    public val scaleX: RemoteFloat,
+    public val scaleY: RemoteFloat,
+    public val rotationX: RemoteFloat,
+    public val rotationY: RemoteFloat,
+    public val rotationZ: RemoteFloat,
+    public val shadowElevation: RemoteFloat,
+    public val transformOriginX: RemoteFloat,
+    public val transformOriginY: RemoteFloat,
+    public val translationX: RemoteFloat,
+    public val translationY: RemoteFloat,
     public val shape: Shape,
     public val compositingStrategy: Int,
-    public val alpha: Float,
-    public val cameraDistance: Float,
+    public val alpha: RemoteFloat,
+    public val cameraDistance: RemoteFloat,
     public val renderEffect: RenderEffect?,
-) : RemoteLayoutModifier {
+) : RemoteModifier.Element {
 
-    override fun toRemoteComposeElement(): RecordingModifier.Element {
-        val layer = androidx.compose.remote.creation.modifiers.GraphicsLayerModifier()
-        if (scaleX != 1f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.SCALE_X, scaleX)
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    override fun RemoteStateScope.toRecordingModifierElement(): RecordingModifier.Element {
+        val layer = CreationGraphicsLayerModifier()
+        if (scaleX.floatId != 1f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.SCALE_X, scaleX.floatId)
         }
-        if (scaleY != 1f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.SCALE_Y, scaleY)
+        if (scaleY.floatId != 1f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.SCALE_Y, scaleY.floatId)
         }
-        if (rotationX != 0f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_X, rotationX)
+        if (rotationX.floatId != 0f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_X, rotationX.floatId)
         }
-        if (rotationY != 0f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_Y, rotationY)
+        if (rotationY.floatId != 0f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_Y, rotationY.floatId)
         }
-        if (rotationZ != 0f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_Z, rotationZ)
+        if (rotationZ.floatId != 0f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.ROTATION_Z, rotationZ.floatId)
         }
-        if (shadowElevation != 0f) {
+        if (shadowElevation.floatId != 0f) {
             layer.setFloatAttribute(
                 GraphicsLayerModifierOperation.SHADOW_ELEVATION,
-                shadowElevation,
+                shadowElevation.floatId,
             )
         }
-        if (transformOriginX != 0.5f) {
+        if (transformOriginX.floatId != 0f) {
             layer.setFloatAttribute(
                 GraphicsLayerModifierOperation.TRANSFORM_ORIGIN_X,
-                transformOriginX,
+                transformOriginX.floatId,
             )
         }
-        if (transformOriginY != 0.5f) {
+        if (transformOriginY.floatId != 0f) {
             layer.setFloatAttribute(
                 GraphicsLayerModifierOperation.TRANSFORM_ORIGIN_Y,
-                transformOriginY,
+                transformOriginY.floatId,
             )
         }
-        if (translationX != 0f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.TRANSLATION_X, translationX)
+        if (translationX.floatId != 0f) {
+            layer.setFloatAttribute(
+                GraphicsLayerModifierOperation.TRANSLATION_X,
+                translationX.floatId,
+            )
         }
-        if (translationY != 0f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.TRANSLATION_Y, translationY)
+        if (translationY.floatId != 0f) {
+            layer.setFloatAttribute(
+                GraphicsLayerModifierOperation.TRANSLATION_Y,
+                translationY.floatId,
+            )
         }
-        if (alpha != 1f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.ALPHA, alpha)
+        if (alpha.floatId != 1f) {
+            layer.setFloatAttribute(GraphicsLayerModifierOperation.ALPHA, alpha.floatId)
         }
-        if (cameraDistance != 8f) {
-            layer.setFloatAttribute(GraphicsLayerModifierOperation.CAMERA_DISTANCE, cameraDistance)
+        if (cameraDistance.floatId != 8f) {
+            layer.setFloatAttribute(
+                GraphicsLayerModifierOperation.CAMERA_DISTANCE,
+                cameraDistance.floatId,
+            )
         }
         if (compositingStrategy != 0) {
             layer.setIntAttribute(
@@ -146,91 +154,50 @@ public class GraphicsLayerModifier(
         }
         return layer
     }
-
-    @Composable
-    override fun Modifier.toComposeUi(): Modifier {
-        return graphicsLayer(
-            scaleX = scaleX,
-            scaleY = scaleY,
-            rotationX = rotationX,
-            rotationY = rotationY,
-            rotationZ = rotationZ,
-            shadowElevation = shadowElevation,
-            transformOrigin = TransformOrigin(transformOriginX, transformOriginY),
-            alpha = alpha,
-            shape = shape,
-            cameraDistance = cameraDistance,
-            renderEffect = renderEffect?.toComposeRenderEffect(),
-        )
-    }
 }
 
+/**
+ * Applies a graphics layer modifier to the [RemoteModifier].
+ *
+ * A graphics layer modifier can be used to apply effects such as scaling, rotation, translation,
+ * shadow, clipping, alpha, and render effects (like blur) to the drawing content.
+ *
+ * This overload accepts [RemoteFloat] values, which allow binding properties to dynamic expressions
+ * or state.
+ *
+ * @param scaleX The horizontal scale factor.
+ * @param scaleY The vertical scale factor.
+ * @param rotationX The rotation of the layer around the X axis, in degrees.
+ * @param rotationY The rotation of the layer around the Y axis, in degrees.
+ * @param rotationZ The rotation of the layer around the Z axis, in degrees.
+ * @param shadowElevation The shadow elevation of the layer.
+ * @param transformOriginX The horizontal center of the transform, as a fraction of the layer width.
+ * @param transformOriginY The vertical center of the transform, as a fraction of the layer height.
+ * @param translationX The horizontal translation of the layer.
+ * @param translationY The vertical translation of the layer.
+ * @param alpha The alpha (opacity) of the layer.
+ * @param shape The shape of the layer.
+ * @param compositingStrategy The compositing strategy to use for the layer.
+ * @param cameraDistance The camera distance for 3D transforms.
+ * @param renderEffect The [RenderEffect] to apply, or null.
+ */
 public fun RemoteModifier.graphicsLayer(
-    scaleX: Number = 1f,
-    scaleY: Number = 1f,
-    rotationX: Number = 0f,
-    rotationY: Number = 0f,
-    rotationZ: Number = 0f,
-    shadowElevation: Number = 0f,
-    transformOriginX: Number = 0.5f,
-    transformOriginY: Number = 0.5f,
-    translationX: Number = 0f,
-    translationY: Number = 0f,
-    alpha: Number = 1f,
+    scaleX: RemoteFloat = 1f.rf,
+    scaleY: RemoteFloat = 1f.rf,
+    rotationX: RemoteFloat = 0f.rf,
+    rotationY: RemoteFloat = 0f.rf,
+    rotationZ: RemoteFloat = 0f.rf,
+    shadowElevation: RemoteFloat = 0f.rf,
+    transformOriginX: RemoteFloat = 0.5f.rf,
+    transformOriginY: RemoteFloat = 0.5f.rf,
+    translationX: RemoteFloat = 0f.rf,
+    translationY: RemoteFloat = 0f.rf,
+    alpha: RemoteFloat = 1f.rf,
     shape: Shape = RectangleShape,
     compositingStrategy: CompositingStrategy = Auto,
-    cameraDistance: Number = 8f, // Default Value for Camera Distance
+    cameraDistance: RemoteFloat = 8f.rf, // Default Value for Camera Distance
     renderEffect: RenderEffect? = null,
 ): RemoteModifier {
-
-    val sX =
-        if (scaleX is RemoteFloat) {
-            scaleX.internalAsFloat()
-        } else scaleX.toFloat()
-    val sY =
-        if (scaleY is RemoteFloat) {
-            scaleY.internalAsFloat()
-        } else scaleY.toFloat()
-    val rX =
-        if (rotationX is RemoteFloat) {
-            rotationX.internalAsFloat()
-        } else rotationX.toFloat()
-    val rY =
-        if (rotationY is RemoteFloat) {
-            rotationY.internalAsFloat()
-        } else rotationY.toFloat()
-    val rZ =
-        if (rotationZ is RemoteFloat) {
-            rotationZ.internalAsFloat()
-        } else rotationZ.toFloat()
-    val sE =
-        if (shadowElevation is RemoteFloat) {
-            shadowElevation.internalAsFloat()
-        } else shadowElevation.toFloat()
-    val tOX =
-        if (transformOriginX is RemoteFloat) {
-            transformOriginX.internalAsFloat()
-        } else transformOriginX.toFloat()
-    val tOY =
-        if (transformOriginY is RemoteFloat) {
-            transformOriginY.internalAsFloat()
-        } else transformOriginY.toFloat()
-    val tX =
-        if (translationX is RemoteFloat) {
-            translationX.internalAsFloat()
-        } else translationX.toFloat()
-    val tY =
-        if (translationY is RemoteFloat) {
-            translationY.internalAsFloat()
-        } else translationY.toFloat()
-    val tA =
-        if (alpha is RemoteFloat) {
-            alpha.internalAsFloat()
-        } else alpha.toFloat()
-    val tCD =
-        if (cameraDistance is RemoteFloat) {
-            cameraDistance.internalAsFloat()
-        } else cameraDistance.toFloat()
 
     val cS =
         when (compositingStrategy) {
@@ -241,21 +208,133 @@ public fun RemoteModifier.graphicsLayer(
         }
     return then(
         GraphicsLayerModifier(
-            sX,
-            sY,
-            rX,
-            rY,
-            rZ,
-            sE,
-            tOX,
-            tOY,
-            tX,
-            tY,
+            scaleX,
+            scaleY,
+            rotationX,
+            rotationY,
+            rotationZ,
+            shadowElevation,
+            transformOriginX,
+            transformOriginY,
+            translationX,
+            translationY,
             shape,
             cS,
-            tA,
-            tCD,
+            alpha,
+            cameraDistance,
             renderEffect,
+        )
+    )
+}
+
+/** Scope for configuring graphics layer properties in a type-safe builder lambda. */
+public interface GraphicsLayerScope {
+    /** The horizontal scale factor. */
+    public var scaleX: RemoteFloat
+
+    /** The vertical scale factor. */
+    public var scaleY: RemoteFloat
+
+    /** The rotation of the layer around the X axis, in degrees. */
+    public var rotationX: RemoteFloat
+
+    /** The rotation of the layer around the Y axis, in degrees. */
+    public var rotationY: RemoteFloat
+
+    /** The rotation of the layer around the Z axis, in degrees. */
+    public var rotationZ: RemoteFloat
+
+    /** The shadow elevation of the layer. */
+    public var shadowElevation: RemoteFloat
+
+    /** The horizontal center of the transform, as a fraction of the layer width. */
+    public var transformOriginX: RemoteFloat
+
+    /** The vertical center of the transform, as a fraction of the layer height. */
+    public var transformOriginY: RemoteFloat
+
+    /** The horizontal translation of the layer. */
+    public var translationX: RemoteFloat
+
+    /** The vertical translation of the layer. */
+    public var translationY: RemoteFloat
+
+    /** The alpha (opacity) of the layer, from 0f (transparent) to 1f (opaque). */
+    public var alpha: RemoteFloat
+
+    /** The camera distance for 3D transforms. */
+    public var cameraDistance: RemoteFloat
+
+    /** The shape of the layer. Used for clipping and outline shadows. */
+    public var shape: Shape
+
+    /** The compositing strategy to use for the layer. */
+    public var compositingStrategy: CompositingStrategy
+
+    /** The [RenderEffect] to apply to this layer, or null. */
+    public var renderEffect: RenderEffect?
+}
+
+internal class GraphicsLayerScopeImpl : GraphicsLayerScope {
+    override var scaleX: RemoteFloat = 1f.rf
+    override var scaleY: RemoteFloat = 1f.rf
+    override var rotationX: RemoteFloat = 0f.rf
+    override var rotationY: RemoteFloat = 0f.rf
+    override var rotationZ: RemoteFloat = 0f.rf
+    override var shadowElevation: RemoteFloat = 0f.rf
+    override var transformOriginX: RemoteFloat = 0.5f.rf
+    override var transformOriginY: RemoteFloat = 0.5f.rf
+    override var translationX: RemoteFloat = 0f.rf
+    override var translationY: RemoteFloat = 0f.rf
+    override var alpha: RemoteFloat = 1f.rf
+    override var cameraDistance: RemoteFloat = 8f.rf
+    override var shape: Shape = RectangleShape
+    override var compositingStrategy: CompositingStrategy = Auto
+    override var renderEffect: RenderEffect? = null
+}
+
+/**
+ * Applies a graphics layer modifier to the [RemoteModifier] using a type-safe builder lambda.
+ *
+ * This overload allows configuring layer properties within a [GraphicsLayerScope] block, which is
+ * similar to standard Compose's `graphicsLayer { ... }`.
+ *
+ * Example usage:
+ * ```
+ * modifier.graphicsLayer {
+ *     alpha = 0.5f.rf
+ *     rotationZ = 45f.rf
+ * }
+ * ```
+ *
+ * @param block The lambda block to configure the [GraphicsLayerScope].
+ */
+public fun RemoteModifier.graphicsLayer(block: GraphicsLayerScope.() -> Unit): RemoteModifier {
+    val scope = GraphicsLayerScopeImpl().apply(block)
+    val cS =
+        when (scope.compositingStrategy) {
+            Auto -> 0
+            Offscreen -> 1
+            ModulateAlpha -> 2
+            else -> 0
+        }
+    return then(
+        GraphicsLayerModifier(
+            scaleX = scope.scaleX,
+            scaleY = scope.scaleY,
+            rotationX = scope.rotationX,
+            rotationY = scope.rotationY,
+            rotationZ = scope.rotationZ,
+            shadowElevation = scope.shadowElevation,
+            transformOriginX = scope.transformOriginX,
+            transformOriginY = scope.transformOriginY,
+            translationX = scope.translationX,
+            translationY = scope.translationY,
+            shape = scope.shape,
+            compositingStrategy = cS,
+            alpha = scope.alpha,
+            cameraDistance = scope.cameraDistance,
+            renderEffect = scope.renderEffect,
         )
     )
 }

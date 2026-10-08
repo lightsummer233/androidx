@@ -23,7 +23,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.filters.MediumTest
 import androidx.test.filters.SdkSuppress
@@ -99,7 +99,7 @@ class OpenOnPhoneDialogScreenshotTest {
         setContentWithTheme {
             ScreenConfiguration(screenSize.size) {
                 val configuration = LocalConfiguration.current
-                language?.let { configuration.setLocale(Locale(language)) }
+                language?.let { configuration.setLocale(Locale.forLanguageTag(language)) }
                 val localizedContext =
                     LocalContext.current.createConfigurationContext(configuration)
                 CompositionLocalProvider(

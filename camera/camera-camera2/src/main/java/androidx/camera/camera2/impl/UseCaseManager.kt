@@ -14,65 +14,48 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION")
+
 package androidx.camera.camera2.impl
 
 import android.content.Context
 import android.graphics.ImageFormat
-import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.params.SessionConfiguration.SESSION_HIGH_SPEED
-import android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR
 import android.media.MediaCodec
-import android.os.Build
-import android.util.Pair
 import androidx.annotation.GuardedBy
 import androidx.annotation.OptIn
 import androidx.annotation.VisibleForTesting
 import androidx.camera.camera2.adapter.CameraStateAdapter
-import androidx.camera.camera2.adapter.GraphStateToCameraStateAdapter
 import androidx.camera.camera2.adapter.SessionConfigAdapter
 import androidx.camera.camera2.adapter.SupportedSurfaceCombination
 import androidx.camera.camera2.adapter.ZslControl
 import androidx.camera.camera2.config.CameraScope
 import androidx.camera.camera2.config.UseCaseCameraComponent
 import androidx.camera.camera2.config.UseCaseCameraConfig
-import androidx.camera.camera2.config.UseCaseGraphConfig
 import androidx.camera.camera2.internal.DynamicRangeResolver
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.pipe.CameraGraph
-import androidx.camera.camera2.pipe.CameraGraph.OperatingMode
-import androidx.camera.camera2.pipe.CameraMetadata.Companion.supportsLowLightBoost
 import androidx.camera.camera2.pipe.CameraPipe
-import androidx.camera.camera2.pipe.CameraStream
-import androidx.camera.camera2.pipe.OutputStream
-import androidx.camera.camera2.pipe.RequestTemplate
-import androidx.camera.camera2.pipe.StreamFormat
-import androidx.camera.camera2.pipe.StreamId
 import androidx.camera.core.CameraXConfig
 import androidx.camera.core.DynamicRange
 import androidx.camera.core.ImageCapture
-import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.core.concurrent.CameraCoordinator
-import androidx.camera.core.featuregroup.impl.FeatureCombinationQuery
 import androidx.camera.core.impl.AttachedSurfaceInfo
 import androidx.camera.core.impl.CameraInfoInternal
 import androidx.camera.core.impl.CameraInternal
 import androidx.camera.core.impl.CameraMode
-import androidx.camera.core.impl.DeferrableSurface
 import androidx.camera.core.impl.EncoderProfilesProvider
 import androidx.camera.core.impl.MutableOptionsBundle
-import androidx.camera.core.impl.SessionConfig
 import androidx.camera.core.impl.SessionConfig.ValidatingBuilder
 import androidx.camera.core.impl.SessionProcessor
 import androidx.camera.core.impl.SurfaceConfig
-import androidx.camera.core.impl.stabilization.StabilizationMode
 import androidx.camera.core.impl.utils.UseCaseUtil.containsVideoCapture
+import androidx.camera.core.impl.utils.UseCaseUtil.getVideoStabilization
 import androidx.camera.core.streamsharing.StreamSharing
 import androidx.camera.core.streamsharing.StreamSharingConfig
 import javax.inject.Inject
 import javax.inject.Provider
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import org.jetbrains.annotations.TestOnly
@@ -109,7 +92,7 @@ public class UseCaseManager
 constructor(
     private val cameraPipe: CameraPipe,
     @GuardedBy("lock") private val cameraCoordinator: CameraCoordinator,
-    private val builder: UseCaseCameraComponent.Builder,
+    private val builder: Provider<UseCaseCameraComponent.Builder>,
     private val zslControl: ZslControl,
     private val lowLightBoostControl: LowLightBoostControl,
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java version required for Dagger
@@ -123,6 +106,7 @@ constructor(
     private val cameraProperties: CameraProperties,
     private val cameraXConfig: CameraXConfig,
     private val cameraGraphConfigProvider: CameraGraphConfigProvider,
+    private val supportedSurfaceCombination: SupportedSurfaceCombination,
     context: Context,
     displayInfoManager: DisplayInfoManager,
 ) {
@@ -143,69 +127,41 @@ constructor(
 
     @GuardedBy("lock") private var shouldCreateCameraGraphImmediately = true
 
-    @GuardedBy("lock") private var deferredUseCaseManagerConfig: UseCaseManagerConfig? = null
+    @GuardedBy("lock") private var deferredUseCaseCameraConfig: UseCaseCameraConfig? = null
 
     @GuardedBy("lock") private var isPrimary = true
 
     @GuardedBy("lock")
     private val pendingUseCasesToNotifyCameraControlReady = mutableSetOf<UseCase>()
 
-    private val meteringRepeating by lazy {
+    private val meteringRepeating =
         MeteringRepeating.Builder(cameraProperties, displayInfoManager).build()
-    }
-
-    private val supportedSurfaceCombination =
-        SupportedSurfaceCombination(
-            context,
-            cameraProperties.metadata,
-            encoderProfilesProvider,
-            // TODO: b/406367951 - Create and use a proper impl. of FeatureCombinationQuery in
-            //   order to handle MeteringRepeating scenarios
-            FeatureCombinationQuery.NO_OP_FEATURE_COMBINATION_QUERY,
-        )
 
     private val dynamicRangeResolver = DynamicRangeResolver(cameraProperties.metadata)
+    private val defaultCameraGraphFactory: (CameraGraph.Config) -> CameraGraph = { config ->
+        cameraPipe.createCameraGraph(config)
+    }
 
     @Volatile private var _activeComponent: UseCaseCameraComponent? = null
     public val camera: UseCaseCamera?
         get() = _activeComponent?.getUseCaseCamera()
 
-    public val useCaseGraphConfig: UseCaseGraphConfig?
-        get() = _activeComponent?.getUseCaseGraphConfig()
-
     private val closingCameraJobs = mutableListOf<Job>()
 
     private val allControls = controls.toMutableSet().apply { add(camera2CameraControl) }
-
-    init {
-        val outputStream =
-            OutputStream.Config.create(
-                size = getProperPreviewSize(cameraProperties, displayInfoManager),
-                format = StreamFormat.PRIVATE,
-            )
-        val cameraStream = CameraStream.Config.create(outputStream)
-        val noOpCameraGraph =
-            cameraPipe.createCameraGraph(
-                CameraGraph.Config(
-                    camera = cameraProperties.cameraId,
-                    streams = listOf(cameraStream),
-                )
-            )
-        noOpCameraGraph.close()
-    }
 
     internal fun setCameraGraphCreationMode(createImmediately: Boolean) =
         synchronized(lock) {
             shouldCreateCameraGraphImmediately = createImmediately
             if (shouldCreateCameraGraphImmediately) {
-                // Clear the UseCaseManager configuration that haven't been "resumed" when we return
+                // Clear the UseCaseCameraConfig that haven't been "resumed" when we return
                 // to single camera operating mode early.
-                deferredUseCaseManagerConfig = null
+                deferredUseCaseCameraConfig = null
             }
         }
 
     internal fun getDeferredCameraGraphConfig() =
-        synchronized(lock) { deferredUseCaseManagerConfig?.cameraGraphConfig }
+        synchronized(lock) { deferredUseCaseCameraConfig?.cameraGraphConfig }
 
     /**
      * This attaches the specified [useCases] to the current set of attached use cases. When any
@@ -220,8 +176,9 @@ constructor(
             }
             Camera2Logger.debug { "Attaching $useCases from $this" }
 
-            val unattachedUseCases =
-                useCases.filter { useCase -> !attachedUseCases.contains(useCase) }
+            val unattachedUseCases = useCases.filter { useCase ->
+                !attachedUseCases.contains(useCase)
+            }
 
             // Notify session start to use cases
             for (useCase in unattachedUseCases) {
@@ -231,7 +188,7 @@ constructor(
             if (attachedUseCases.addAll(useCases)) {
                 if (!addOrRemoveRepeatingUseCase(getRunningUseCases())) {
                     updateZslDisabledByUseCaseConfigStatus()
-                    updateLowLightBoostDisabledByUseCaseSessionConfigStatus()
+                    lowLightBoostControl.onSessionConfigChanged(attachedUseCases.toList())
                     refreshAttachedUseCases(attachedUseCases)
                 }
             }
@@ -282,10 +239,10 @@ constructor(
 
                 if (attachedUseCases.isEmpty()) {
                     zslControl.setZslDisabledByUserCaseConfig(false)
-                    lowLightBoostControl.setLowLightBoostDisabledByUseCaseSessionConfig(false)
+                    lowLightBoostControl.onSessionConfigChanged(emptyList())
                 } else {
                     updateZslDisabledByUseCaseConfigStatus()
-                    updateLowLightBoostDisabledByUseCaseSessionConfigStatus()
+                    lowLightBoostControl.onSessionConfigChanged(attachedUseCases.toList())
                 }
                 refreshAttachedUseCases(attachedUseCases)
             }
@@ -356,61 +313,31 @@ constructor(
 
     @GuardedBy("lock")
     private fun refreshRunningUseCases() {
+        // If there are no attached UseCases, the camera is either closed or being closed
+        // by refreshAttachedUseCases(). There is no need to update the running state or
+        // repeating request.
+        if (attachedUseCases.isEmpty()) {
+            return
+        }
+
         val runningUseCases = getRunningUseCases()
         when {
             shouldAddRepeatingUseCase(runningUseCases) -> addRepeatingUseCase()
             shouldRemoveRepeatingUseCase(runningUseCases) -> removeRepeatingUseCase()
-            else -> {
-                camera?.let {
-                    it.updateRepeatingRequests(isPrimary, runningUseCases)
-                    for (control in allControls) {
-                        if (control is RunningUseCasesChangeListener) {
-                            control.onRunningUseCasesChanged(runningUseCases)
-                        }
-                    }
+            else -> updateRunningUseCases(runningUseCases)
+        }
+    }
+
+    private fun updateRunningUseCases(runningUseCases: Set<UseCase>) {
+        camera?.let {
+            it.updateRepeatingRequestAsync(isPrimary, runningUseCases)
+            for (control in allControls) {
+                if (control is RunningUseCasesChangeListener) {
+                    control.onRunningUseCasesChanged(runningUseCases)
                 }
             }
         }
     }
-
-    private fun UseCaseCamera.updateRepeatingRequests(
-        isPrimary: Boolean,
-        runningUseCases: Set<UseCase>,
-    ) {
-        // Note: This may be called with the same set of values that was previously set. This
-        // is used as a signal to indicate the properties of the UseCase may have changed.
-        SessionConfigAdapter(runningUseCases, isPrimary = isPrimary)
-            .getValidSessionConfigOrNull()
-            ?.let { requestControl.setSessionConfigAsync(it) }
-            ?: run {
-                Camera2Logger.debug { "Unable to reset the session due to invalid config" }
-                requestControl.setSessionConfigAsync(
-                    SessionConfig.Builder().apply { setTemplateType(defaultTemplate) }.build()
-                )
-            }
-    }
-
-    private fun UseCaseCameraRequestControl.setSessionConfigAsync(
-        sessionConfig: SessionConfig
-    ): Deferred<Unit> =
-        setConfigAsync(
-            type = UseCaseCameraRequestControl.Type.SESSION_CONFIG,
-            config = sessionConfig.implementationOptions,
-            tags = sessionConfig.repeatingCaptureConfig.tagBundle.toMap(),
-            listeners =
-                setOf(
-                    CameraCallbackMap.createFor(
-                        sessionConfig.repeatingCameraCaptureCallbacks,
-                        useCaseThreads.get().sequentialExecutor,
-                    )
-                ),
-            template = RequestTemplate(sessionConfig.repeatingCaptureConfig.templateType),
-            streams =
-                useCaseGraphConfig?.getStreamIdsFromSurfaces(
-                    sessionConfig.repeatingCaptureConfig.surfaces
-                ),
-            sessionConfig = sessionConfig,
-        )
 
     @GuardedBy("lock")
     private fun refreshAttachedUseCases(newUseCases: Set<UseCase>) {
@@ -437,53 +364,53 @@ constructor(
             }
         }
 
-        val graphStateToCameraStateAdapter = GraphStateToCameraStateAdapter(cameraStateAdapter)
-        val useCamera2Extension =
-            sessionProcessor?.implementationType?.first == SessionProcessor.TYPE_CAMERA2_EXTENSION
-        val sessionConfigAdapter = SessionConfigAdapter(useCases, isPrimary = isPrimary)
-
-        // Enables extensions with the Camera2 Extensions approach if extension mode is requested.
-        if (useCamera2Extension) {
-            Camera2Logger.debug { "Setting up UseCaseManager with OperatingMode.EXTENSION" }
-            val creationResult =
-                cameraGraphConfigProvider.create(
-                    operatingMode = OperatingMode.EXTENSION,
-                    sessionConfig = sessionConfigAdapter.getValidSessionConfigOrNull(),
-                    graphStateToCameraStateAdapter = graphStateToCameraStateAdapter,
-                    camera2ExtensionMode = sessionProcessor?.implementationType?.second,
-                    isExtensions = true,
-                    enableStreamUseCase = false,
-                    surfaceToStreamUseCaseMap = sessionConfigAdapter.surfaceToStreamUseCaseMap,
-                    surfaceToStreamUseHintMap = sessionConfigAdapter.surfaceToStreamUseHintMap,
-                    cameraXConfig = cameraXConfig,
-                )
-
-            sessionProcessor!!.initSession(cameraInfoInternal.get(), null)
-
-            val useCaseManagerConfig =
-                UseCaseManagerConfig(
-                    useCases,
-                    sessionConfigAdapter,
-                    creationResult.config,
-                    creationResult.streamConfigMap,
-                    graphStateToCameraStateAdapter,
-                )
-            tryResumeUseCaseManager(useCaseManagerConfig)
-            return
-        } else {
-            val creationResult =
-                createCameraGraphConfig(sessionConfigAdapter, graphStateToCameraStateAdapter)
-
-            val useCaseManagerConfig =
-                UseCaseManagerConfig(
-                    useCases,
-                    sessionConfigAdapter,
-                    creationResult.config,
-                    creationResult.streamConfigMap,
-                    graphStateToCameraStateAdapter,
-                )
-            tryResumeUseCaseManager(useCaseManagerConfig)
+        if (newUseCases.contains(meteringRepeating)) {
+            newUseCases
+                .filter { it != meteringRepeating }
+                .getMeteringRepeatingDynamicRange()
+                ?.let { meteringDynamicRange ->
+                    if (
+                        meteringRepeating.attachedStreamSpec?.dynamicRange != meteringDynamicRange
+                    ) {
+                        meteringRepeating.setupSession(meteringDynamicRange)
+                    }
+                }
         }
+
+        val extensionMode =
+            sessionProcessor?.implementationType?.let { implType ->
+                if (implType.first == SessionProcessor.TYPE_CAMERA2_EXTENSION) {
+                    implType.second
+                } else {
+                    null
+                }
+            }
+        // Enables extensions with the Camera2 Extensions approach if extension mode is requested.
+        if (extensionMode != null) {
+            Camera2Logger.debug { "Setting up UseCaseManager with OperatingMode.EXTENSION" }
+            sessionProcessor!!.initSession(cameraInfoInternal.get(), null)
+        }
+        tryResumeUseCaseManager(
+            createUseCaseCameraConfig(
+                sessionConfigAdapter = SessionConfigAdapter(useCases, isPrimary = isPrimary),
+                extensionMode = extensionMode,
+            )
+        )
+    }
+
+    @VisibleForTesting
+    internal fun createUseCaseCameraConfig(
+        sessionConfigAdapter: SessionConfigAdapter,
+        extensionMode: Int?,
+    ): UseCaseCameraConfig {
+        return UseCaseCameraConfig.create(
+            cameraGraphConfigProvider = cameraGraphConfigProvider,
+            sessionConfigAdapter = sessionConfigAdapter,
+            cameraGraphFactory = defaultCameraGraphFactory,
+            cameraStateAdapter = cameraStateAdapter,
+            sessionProcessor = sessionProcessor,
+            extensionMode = extensionMode,
+        )
     }
 
     @GuardedBy("lock")
@@ -499,61 +426,45 @@ constructor(
                 }
             }
         }
-        sessionProcessor?.apply {
-            setCaptureSessionRequestProcessor(null)
-            deInitSession()
-        }
+        sessionProcessor?.deInitSession()
+        deferredUseCaseCameraConfig = null
     }
 
-    @VisibleForTesting
     @GuardedBy("lock")
-    internal fun tryResumeUseCaseManager(useCaseManagerConfig: UseCaseManagerConfig) {
+    private fun tryResumeUseCaseManager(useCaseCameraConfig: UseCaseCameraConfig) {
         if (!shouldCreateCameraGraphImmediately) {
-            deferredUseCaseManagerConfig = useCaseManagerConfig
+            deferredUseCaseCameraConfig = useCaseCameraConfig
             cameraCoordinator.addPendingCameraInfo(cameraInfoInternal.get())
             return
         }
-        val cameraGraph = cameraPipe.createCameraGraph(useCaseManagerConfig.cameraGraphConfig)
-        beginComponentCreation(useCaseManagerConfig, cameraGraph)
+
+        beginComponentCreation(useCaseCameraConfig)
     }
 
     internal fun resumeDeferredComponentCreation(cameraGraph: CameraGraph) =
         synchronized(lock) {
-            beginComponentCreation(checkNotNull(deferredUseCaseManagerConfig), cameraGraph)
+            val originalConfig = checkNotNull(deferredUseCaseCameraConfig)
+
+            val resumedConfig = originalConfig.copy(cameraGraphFactory = { _ -> cameraGraph })
+
+            beginComponentCreation(resumedConfig)
         }
 
     @GuardedBy("lock")
-    private fun beginComponentCreation(
-        useCaseManagerConfig: UseCaseManagerConfig,
-        cameraGraph: CameraGraph,
-    ) {
-        with(useCaseManagerConfig) {
-            graphStateToCameraStateAdapter.cameraGraph = cameraGraph
-            cameraStateAdapter.onGraphUpdated(cameraGraph)
-            // Create and configure the new camera component.
-            _activeComponent =
-                builder
-                    .config(
-                        UseCaseCameraConfig(
-                            useCases,
-                            sessionConfigAdapter,
-                            cameraGraph,
-                            streamConfigMap,
-                        )
-                    )
-                    .build()
-                    .also { it.getUseCaseCamera().start() }
+    private fun beginComponentCreation(useCaseCameraConfig: UseCaseCameraConfig) {
+        // Create and configure the new camera component.
+        _activeComponent = builder.get().config(useCaseCameraConfig).build()
 
-            for (control in allControls) {
-                control.requestControl = camera?.requestControl
-            }
+        val newUseCaseCamera = checkNotNull(camera)
+        newUseCaseCamera.start()
 
-            setCaptureSessionRequestProcessor(sessionConfigAdapter, cameraGraph)
-
-            camera?.setActiveResumeMode(activeResumeEnabled)
-
-            refreshRunningUseCases()
+        for (control in allControls) {
+            control.requestControl = newUseCaseCamera.requestControl
         }
+
+        newUseCaseCamera.setActiveResumeMode(activeResumeEnabled)
+
+        updateRunningUseCases(getRunningUseCases())
 
         Camera2Logger.debug {
             "Notifying $pendingUseCasesToNotifyCameraControlReady camera control ready"
@@ -562,49 +473,6 @@ constructor(
             useCase.onCameraControlReady()
         }
         pendingUseCasesToNotifyCameraControlReady.clear()
-    }
-
-    private fun setCaptureSessionRequestProcessor(
-        sessionConfigAdapter: SessionConfigAdapter,
-        cameraGraph: CameraGraph,
-    ) {
-        val stillCaptureStreamId: StreamId? =
-            sessionConfigAdapter.getValidSessionConfigOrNull()?.let { sessionConfig ->
-                val repeatingSurfaces = sessionConfig.repeatingCaptureConfig.surfaces
-                sessionConfig.surfaces
-                    .find { surface ->
-                        surface !in repeatingSurfaces
-                    } // Find the first non-repeating surface (nullable)
-                    ?.let { surface -> // If found...
-                        useCaseGraphConfig?.getStreamIdsFromSurfaces(
-                            listOf(surface)
-                        ) // Get its StreamIds (nullable list)
-                    }
-                    ?.firstOrNull() // Get the first StreamId or null
-            }
-
-        sessionProcessor?.setCaptureSessionRequestProcessor(
-            object : SessionProcessor.CaptureSessionRequestProcessor {
-                override fun getRealtimeStillCaptureLatency(): Pair<Long, Long>? {
-                    val outputLatency =
-                        cameraGraph.streams.getOutputLatency(stillCaptureStreamId!!) ?: return null
-                    val captureLatencyMs = outputLatency.estimatedCaptureLatencyNs.div(1_000_000)
-                    val processingLatencyMs =
-                        outputLatency.estimatedProcessingLatencyNs.div(1_000_000)
-                    return Pair.create(captureLatencyMs, processingLatencyMs)
-                }
-
-                override fun setExtensionStrength(strength: Int) {
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        camera
-                            ?.requestControl
-                            ?.setParametersAsync(
-                                values = mutableMapOf(CaptureRequest.EXTENSION_STRENGTH to strength)
-                            )
-                    }
-                }
-            }
-        )
     }
 
     @GuardedBy("lock")
@@ -644,10 +512,9 @@ constructor(
             return false
         }
 
-        val hasActiveSurfaces =
-            runningUseCases.any {
-                it != meteringRepeating && it.sessionConfig.surfaces.isNotEmpty()
-            }
+        val hasActiveSurfaces = runningUseCases.any {
+            it != meteringRepeating && it.sessionConfig.surfaces.isNotEmpty()
+        }
         if (!hasActiveSurfaces) {
             return false
         }
@@ -686,6 +553,10 @@ constructor(
 
     @GuardedBy("lock")
     private fun shouldAddRepeatingUseCase(runningUseCases: Set<UseCase>): Boolean {
+        if (!cameraXConfig.isRepeatingStreamForced) {
+            return false
+        }
+
         val isMeteringEnabled = attachedUseCases.contains(meteringRepeating)
         return !isMeteringEnabled && isMeteringRepeatingRequired(runningUseCases)
     }
@@ -698,8 +569,11 @@ constructor(
 
     @GuardedBy("lock")
     private fun addRepeatingUseCase() {
+        val meteringDynamicRange =
+            attachedUseCases.filter { it != meteringRepeating }.getMeteringRepeatingDynamicRange()
+                ?: DynamicRange.SDR
         meteringRepeating.bindToCamera(cameraInternal.get(), null, null, null)
-        meteringRepeating.setupSession()
+        meteringRepeating.setupSession(meteringDynamicRange)
         attach(listOf(meteringRepeating))
         activate(meteringRepeating)
     }
@@ -711,43 +585,15 @@ constructor(
         meteringRepeating.unbindFromCamera(cameraInternal.get())
     }
 
-    internal fun createCameraGraphConfig(
-        sessionConfigAdapter: SessionConfigAdapter,
-        graphStateToCameraStateAdapter: GraphStateToCameraStateAdapter,
-        isExtensions: Boolean = false,
-    ): CameraGraphConfigProvider.CameraGraphCreationResult {
-        val sessionConfig = sessionConfigAdapter.getValidSessionConfigOrNull()
-        val operatingMode =
-            sessionConfig?.let {
-                when (it.sessionType) {
-                    SESSION_REGULAR -> OperatingMode.NORMAL
-                    SESSION_HIGH_SPEED -> OperatingMode.HIGH_SPEED
-                    else -> OperatingMode.custom(it.sessionType)
-                }
-            } ?: OperatingMode.NORMAL
-
-        return cameraGraphConfigProvider.create(
-            operatingMode = operatingMode,
-            sessionConfig = sessionConfig,
-            graphStateToCameraStateAdapter = graphStateToCameraStateAdapter,
-            camera2ExtensionMode = null,
-            isExtensions = isExtensions,
-            surfaceToStreamUseCaseMap = sessionConfigAdapter.surfaceToStreamUseCaseMap,
-            surfaceToStreamUseHintMap = sessionConfigAdapter.surfaceToStreamUseHintMap,
-            cameraXConfig = cameraXConfig,
-        )
-    }
-
     private fun Collection<UseCase>.isMeteringCombinationSupported(): Boolean {
-        if (meteringRepeating.attachedSurfaceResolution == null) {
-            meteringRepeating.setupSession()
-        }
-
         val attachedSurfaceInfoList = getAttachedSurfaceInfoList()
 
         if (attachedSurfaceInfoList.isEmpty()) {
             return false
         }
+
+        val meteringDynamicRange =
+            resolveMeteringRepeatingDynamicRange(attachedSurfaceInfoList) ?: return false
 
         val sessionSurfacesConfigs = getSessionSurfacesConfigs()
 
@@ -756,9 +602,9 @@ constructor(
             .checkSupported(
                 SupportedSurfaceCombination.FeatureSettings(
                     getCameraMode(),
-                    getRequiredMaxBitDepth(attachedSurfaceInfoList),
+                    getRequiredMaxBitDepth(attachedSurfaceInfoList, meteringDynamicRange),
                     hasVideoCapture = containsVideoCapture(),
-                    isPreviewStabilizationOn = isPreviewStabilizationOn(),
+                    videoStabilization = getVideoStabilization(),
                     isUltraHdrOn = isUltraHdrOn(),
                 ),
                 mutableListOf<SurfaceConfig>().apply {
@@ -786,23 +632,43 @@ constructor(
         return CameraMode.DEFAULT
     }
 
-    private fun getRequiredMaxBitDepth(attachedSurfaceInfoList: List<AttachedSurfaceInfo>): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+    private fun Collection<UseCase>.getMeteringRepeatingDynamicRange(): DynamicRange? {
+        val attachedSurfaceInfoList = getAttachedSurfaceInfoList()
+        if (attachedSurfaceInfoList.isEmpty()) {
+            return null
+        }
+        return resolveMeteringRepeatingDynamicRange(attachedSurfaceInfoList)
+    }
+
+    private fun resolveMeteringRepeatingDynamicRange(
+        attachedSurfaceInfoList: List<AttachedSurfaceInfo>
+    ): DynamicRange? =
+        try {
             dynamicRangeResolver
                 .resolveAndValidateDynamicRanges(
                     attachedSurfaceInfoList,
                     listOf(meteringRepeating.currentConfig),
                     listOf(0),
-                )
-                .forEach { (_, u) ->
-                    if (u.bitDepth == DynamicRange.BIT_DEPTH_10_BIT) {
-                        return DynamicRange.BIT_DEPTH_10_BIT
-                    }
-                }
+                )[meteringRepeating.currentConfig]
+        } catch (e: IllegalArgumentException) {
+            Camera2Logger.warn(e) { "Failed to resolve dynamic range for MeteringRepeating" }
+            null
         }
 
-        return DynamicRange.BIT_DEPTH_8_BIT
-    }
+    private fun getRequiredMaxBitDepth(
+        attachedSurfaceInfoList: List<AttachedSurfaceInfo>,
+        meteringDynamicRange: DynamicRange,
+    ): Int =
+        if (
+            meteringDynamicRange.bitDepth == DynamicRange.BIT_DEPTH_10_BIT ||
+                attachedSurfaceInfoList.any {
+                    it.dynamicRange.bitDepth == DynamicRange.BIT_DEPTH_10_BIT
+                }
+        ) {
+            DynamicRange.BIT_DEPTH_10_BIT
+        } else {
+            DynamicRange.BIT_DEPTH_8_BIT
+        }
 
     private fun Collection<UseCase>.getAttachedSurfaceInfoList(): List<AttachedSurfaceInfo> =
         mutableListOf<AttachedSurfaceInfo>().apply {
@@ -849,10 +715,6 @@ constructor(
             listOf(currentConfig.captureType)
         }
 
-    private fun Collection<UseCase>.isPreviewStabilizationOn() =
-        filterIsInstance<Preview>().firstOrNull()?.currentConfig?.previewStabilizationMode ==
-            StabilizationMode.ON
-
     private fun Collection<UseCase>.isUltraHdrOn() =
         filterIsInstance<ImageCapture>().firstOrNull()?.currentConfig?.inputFormat ==
             ImageFormat.JPEG_R
@@ -860,11 +722,13 @@ constructor(
     private fun Collection<UseCase>.getSessionSurfacesConfigs(): List<SurfaceConfig> =
         mutableListOf<SurfaceConfig>().apply {
             this@getSessionSurfacesConfigs.forEach { useCase ->
-                useCase.sessionConfig.surfaces.forEach { deferrableSurface ->
+                val inputFormats = useCase.inputFormats
+                useCase.sessionConfig.surfaces.forEachIndexed { index, deferrableSurface ->
+                    val format = inputFormats.getOrElse(index) { inputFormats.first() }
                     add(
                         supportedSurfaceCombination.transformSurfaceConfig(
                             getCameraMode(),
-                            useCase.currentConfig.inputFormat,
+                            format,
                             deferrableSurface.prescribedSize,
                             useCase.currentConfig.streamUseCase,
                         )
@@ -877,7 +741,7 @@ constructor(
         supportedSurfaceCombination.transformSurfaceConfig(
             getCameraMode(),
             meteringRepeating.imageFormat,
-            meteringRepeating.attachedSurfaceResolution!!,
+            meteringRepeating.meteringSurfaceSize,
             meteringRepeating.currentConfig.streamUseCase,
         )
 
@@ -885,23 +749,6 @@ constructor(
         val disableZsl = attachedUseCases.any { it.currentConfig.isZslDisabled(false) }
         zslControl.setZslDisabledByUserCaseConfig(disableZsl)
     }
-
-    private fun updateLowLightBoostDisabledByUseCaseSessionConfigStatus() {
-        if (!cameraProperties.metadata.supportsLowLightBoost) {
-            return
-        }
-
-        // Low-light boost should be disabled when expected frame rate range exceeds 30.
-        if (attachedUseCases.getSessionConfig().expectedFrameRateRange.upper > 30) {
-            lowLightBoostControl.setLowLightBoostDisabledByUseCaseSessionConfig(true)
-            return
-        }
-
-        lowLightBoostControl.setLowLightBoostDisabledByUseCaseSessionConfig(false)
-    }
-
-    private fun Collection<UseCase>.getSessionConfig(): SessionConfig =
-        ValidatingBuilder().apply { forEach { useCase -> add(useCase.sessionConfig) } }.build()
 
     /**
      * This interface defines a listener that is notified when the set of running UseCases changes.
@@ -920,15 +767,5 @@ constructor(
          * @param runningUseCases The updated set of UseCases that are currently running.
          */
         public fun onRunningUseCasesChanged(runningUseCases: Set<UseCase>)
-    }
-
-    public companion object {
-        internal data class UseCaseManagerConfig(
-            val useCases: List<UseCase>,
-            val sessionConfigAdapter: SessionConfigAdapter,
-            val cameraGraphConfig: CameraGraph.Config,
-            val streamConfigMap: Map<CameraStream.Config, DeferrableSurface>,
-            val graphStateToCameraStateAdapter: GraphStateToCameraStateAdapter,
-        )
     }
 }

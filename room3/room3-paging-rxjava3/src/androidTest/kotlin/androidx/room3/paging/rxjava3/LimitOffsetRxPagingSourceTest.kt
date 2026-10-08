@@ -16,6 +16,7 @@
 
 package androidx.room3.paging.rxjava3
 
+import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.testing.CountingTaskExecutorRule
 import androidx.kruth.assertThat
 import androidx.kruth.assertWithMessage
@@ -35,7 +36,6 @@ import androidx.room3.RoomRawQuery
 import androidx.room3.util.getColumnIndexOrThrow
 import androidx.room3.util.performSuspending
 import androidx.sqlite.driver.AndroidSQLiteDriver
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
 import androidx.testutils.TestExecutor
@@ -46,6 +46,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -353,11 +354,9 @@ class LimitOffsetRxPagingSourceTest {
     fun assert_usesQueryExecutor() {
         val queryExecutor = TestExecutor()
         val testDb =
-            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>(
-                    ApplicationProvider.getApplicationContext()
-                )
+            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>()
                 .setDriver(AndroidSQLiteDriver())
-                .setQueryExecutor(queryExecutor)
+                .setQueryCoroutineContext(queryExecutor.asCoroutineDispatcher())
                 .build()
 
         testDb.getDao().addAllItems(ITEMS_LIST)
@@ -392,9 +391,7 @@ class LimitOffsetRxPagingSourceTest {
     @Test
     fun cancelledCoroutine_disposesSingle() {
         val testDb =
-            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>(
-                    ApplicationProvider.getApplicationContext()
-                )
+            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>()
                 .setDriver(AndroidSQLiteDriver())
                 .build()
 
@@ -432,10 +429,11 @@ class LimitOffsetRxPagingSourceTest {
 
     private fun setupAndRun(test: suspend (LimitOffsetTestDb) -> Unit) {
         val db =
-            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>(
-                    ApplicationProvider.getApplicationContext()
-                )
+            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>()
                 .setDriver(AndroidSQLiteDriver())
+                .setQueryCoroutineContext(
+                    ArchTaskExecutor.getIOThreadExecutor().asCoroutineDispatcher()
+                )
                 .build()
 
         runTest { test(db) }

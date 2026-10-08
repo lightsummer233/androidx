@@ -23,7 +23,11 @@ import android.os.Build
 import android.util.Size
 import androidx.camera.camera2.adapter.RobolectricCameraPipeTestRunner
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.camera2.testing.FakeCameraProperties
+import androidx.camera.camera2.testing.TestShadowWindowManager
+import androidx.camera.core.DynamicRange
+import androidx.camera.core.impl.SessionConfig
 import androidx.camera.core.impl.StreamSpec
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
@@ -31,6 +35,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowDisplayManager.removeDisplay
@@ -39,6 +44,7 @@ import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricCameraPipeTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS], shadows = [TestShadowWindowManager::class])
 class MeteringRepeatingTest {
     companion object {
         val dummyZeroSizeStreamSpec = StreamSpec.builder(Size(0, 0)).build()
@@ -79,8 +85,10 @@ class MeteringRepeatingTest {
                 builder.addOutputSize(size)
             }
 
-            return FakeCameraMetadata(
-                mapOf(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to builder.build())
+            return FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                characteristicsOverrides =
+                    mapOf(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to builder.build()),
             )
         }
     }
@@ -119,6 +127,9 @@ class MeteringRepeatingTest {
 
     @After
     fun tearDown() {
+        if (::meteringRepeating.isInitialized) {
+            meteringRepeating.onUnbind()
+        }
         DisplayInfoManager.releaseInstance()
     }
 
@@ -191,5 +202,36 @@ class MeteringRepeatingTest {
         meteringRepeating.updateSuggestedStreamSpec(dummyZeroSizeStreamSpec, null)
 
         assertThat(meteringRepeating.attachedSurfaceResolution).isEqualTo(Size(240, 144))
+    }
+
+    @Test
+    fun setupSessionWithSdr_setsSdrInStreamSpecAndOutputConfig() {
+        meteringRepeating = getMeteringRepeatingAndInitDisplay(dummySizeListWith640x480)
+
+        meteringRepeating.setupSession(DynamicRange.SDR)
+
+        assertThat(meteringRepeating.attachedStreamSpec?.dynamicRange).isEqualTo(DynamicRange.SDR)
+        assertThat(meteringRepeating.sessionConfig.outputConfigs.single().dynamicRange)
+            .isEqualTo(DynamicRange.SDR)
+    }
+
+    @Test
+    fun setupSessionWithDynamicRange_setsDynamicRangeInStreamSpecAndOutputConfig() {
+        meteringRepeating = getMeteringRepeatingAndInitDisplay(dummySizeListWith640x480)
+
+        meteringRepeating.setupSession(DynamicRange.HLG_10_BIT)
+
+        assertThat(meteringRepeating.attachedStreamSpec?.dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+        assertThat(meteringRepeating.sessionConfig.outputConfigs.single().dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
+
+        // Verify error listener recreation preserves the dynamic range
+        meteringRepeating.sessionConfig.errorListener?.onError(
+            meteringRepeating.sessionConfig,
+            SessionConfig.SessionError.SESSION_ERROR_SURFACE_NEEDS_RESET,
+        )
+        assertThat(meteringRepeating.sessionConfig.outputConfigs.single().dynamicRange)
+            .isEqualTo(DynamicRange.HLG_10_BIT)
     }
 }

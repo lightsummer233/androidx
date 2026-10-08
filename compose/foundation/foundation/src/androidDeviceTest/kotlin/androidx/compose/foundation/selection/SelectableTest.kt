@@ -16,7 +16,6 @@
 
 package androidx.compose.foundation.selection
 
-import android.os.Build.VERSION.SDK_INT
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.TapIndicationDelay
 import androidx.compose.foundation.TestIndication
@@ -57,7 +56,6 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.isDebugInspectorInfoEnabled
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -65,7 +63,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -77,11 +75,9 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
-import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -92,7 +88,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SelectableTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule val rule = createComposeRule()
 
     @Before
     fun before() {
@@ -103,13 +99,6 @@ class SelectableTest {
     fun after() {
         isDebugInspectorInfoEnabled = false
     }
-
-    // TODO(b/267253920): Add a compose test API to set/reset InputMode.
-    @After
-    fun resetTouchMode() =
-        with(InstrumentationRegistry.getInstrumentation()) {
-            if (SDK_INT < 33) setInTouchMode(true) else resetInTouchMode()
-        }
 
     @Test
     fun selectable_defaultSemantics() {
@@ -596,7 +585,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_clickWithEnterKey() {
         var counter = 0
         val focusRequester = FocusRequester()
@@ -630,7 +618,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_clickWithNumPadEnterKey() {
         var counter = 0
         val focusRequester = FocusRequester()
@@ -664,7 +651,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_clickWithDPadCenter() {
         var counter = 0
         val focusRequester = FocusRequester()
@@ -698,7 +684,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_enterKey_emitsIndication() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -746,7 +731,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_numPadEnterKey_emitsIndication() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -794,7 +778,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_dpadCenter_emitsIndication() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -843,7 +826,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_otherKey_doesNotEmitIndication() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -879,7 +861,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_doubleEnterKey_emitsFurtherInteractions() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -941,7 +922,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_repeatKeyEvents_doNotEmitFurtherInteractions() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()
@@ -1003,7 +983,6 @@ class SelectableTest {
     }
 
     @Test
-    @OptIn(ExperimentalTestApi::class)
     fun selectableTest_interruptedClick_emitsCancelIndication() {
         val interactionSource = MutableInteractionSource()
         val focusRequester = FocusRequester()

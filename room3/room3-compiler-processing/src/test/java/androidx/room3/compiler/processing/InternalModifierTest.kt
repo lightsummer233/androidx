@@ -17,7 +17,6 @@
 package androidx.room3.compiler.processing
 
 import androidx.kruth.assertThat
-import androidx.room3.compiler.processing.util.CompilationTestCapabilities
 import androidx.room3.compiler.processing.util.Source
 import androidx.room3.compiler.processing.util.compileFiles
 import androidx.room3.compiler.processing.util.runKaptTest
@@ -61,7 +60,6 @@ class InternalModifierTest {
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun buildSignatures(config: XProcessingEnvConfig): Signatures {
-        CompilationTestCapabilities.assumeKspIsEnabled()
         /** parse same file w/ kapt and KSP and ensure results are the same. */
         fun buildSource(pkg: String) =
             Source.kotlin(
@@ -99,7 +97,7 @@ class InternalModifierTest {
         fun XMemberContainer.toSignature() = asClassName().java.toString()
 
         fun XFieldElement.toSignature() =
-            "${closestMemberContainer.toSignature()}.$name : ${type.toSignature()}"
+            "${owner.closestMemberContainer.toSignature()}.${owner.name} : ${owner.type.toSignature()}"
 
         fun XMethodElement.toSignature() = buildString {
             append(closestMemberContainer.toSignature())
@@ -112,17 +110,16 @@ class InternalModifierTest {
             append(returnType.toSignature())
         }
 
-        fun traverse(env: XProcessingEnv) =
-            buildList {
-                    listOf("main.Subject", "lib.Subject").flatMap {
-                        val subject = env.requireTypeElement(it)
-                        add(subject.name)
-                        add(subject.qualifiedName)
-                        subject.getDeclaredMethods().forEach { add(it.toSignature()) }
-                        subject.getAllFieldsIncludingPrivateSupers().map { add(it.toSignature()) }
-                    }
-                }
-                .sorted()
+        fun traverse(env: XProcessingEnv) = buildList {
+            listOf("main.Subject", "lib.Subject").flatMap {
+                val subject = env.requireTypeElement(it)
+                add(subject.name)
+                add(subject.qualifiedName)
+                subject.getDeclaredMethods().forEach { add(it.toSignature()) }
+                subject.getAllFieldsIncludingPrivateSupers().map { add(it.toSignature()) }
+            }
+        }
+            .sorted()
 
         var kaptResult: List<String>? = null
         var kspResult: List<String>? = null

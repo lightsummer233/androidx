@@ -55,6 +55,8 @@ private fun Project.createTestConfigurationGenerationTask(
     artifacts: Artifacts,
     minSdk: Int,
     testRunner: Provider<String>,
+    useOrchestrator: Provider<Boolean>,
+    maxShardCount: Int?,
     instrumentationRunnerArgs: Provider<Map<String, String>>,
     variant: Variant?,
     projectIsolationEnabled: Boolean,
@@ -68,6 +70,8 @@ private fun Project.createTestConfigurationGenerationTask(
         copyTestApksTask.flatMap { it.outputTestApk },
         minSdk,
         testRunner,
+        useOrchestrator,
+        maxShardCount,
         instrumentationRunnerArgs,
         variant,
         projectIsolationEnabled,
@@ -106,6 +110,8 @@ private fun Project.registerGenerateTestConfigurationTask(
     testApk: Provider<RegularFile>,
     minSdk: Int,
     testRunner: Provider<String>,
+    useOrchestrator: Provider<Boolean>,
+    maxShardCount: Int?,
     instrumentationRunnerArgs: Provider<Map<String, String>>,
     variant: Variant?,
     projectIsolationEnabled: Boolean,
@@ -121,6 +127,8 @@ private fun Project.registerGenerateTestConfigurationTask(
             task.outputXml.set(getFileInTestConfigDirectory(xmlName))
             jsonName?.let { task.outputJson.set(getFileInTestConfigDirectory(it)) }
             task.presubmit.set(project.providers.isPresubmitBuild())
+            task.useOrchestrator.set(useOrchestrator)
+            maxShardCount?.let { task.maxShardCount.set(it) }
             task.instrumentationArgs.putAll(instrumentationRunnerArgs)
             task.minSdk.set(minSdk)
             task.hasBenchmarkPlugin.set(hasBenchmarkPlugin())
@@ -240,7 +248,9 @@ fun Project.addAppApkToTestConfigGeneration(androidXExtension: AndroidXExtension
                         )
                         it.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
                     }
-                    config.dependencies.add(project.dependencyFactory.create(targetAppProject))
+                    config.dependencies.add(
+                        project.dependencyFactory.createProjectDependency(targetAppProject.path)
+                    )
                 }
 
             addAppApkFromArtifactsToTestConfigGeneration(
@@ -292,6 +302,8 @@ fun Project.configureTestConfigGeneration(
                             androidXExtension.deviceTests.minSdkForFtlOverride
                                 ?: deviceTest.minSdk.apiLevel,
                             deviceTest.instrumentationRunner,
+                            androidXExtension.deviceTests.useOrchestrator,
+                            androidXExtension.deviceTests.maxShardCount,
                             deviceTest.instrumentationRunnerArguments,
                             variant,
                             projectIsolationEnabled,
@@ -305,6 +317,8 @@ fun Project.configureTestConfigGeneration(
                         variant.artifacts,
                         variant.minSdk.apiLevel,
                         provider { testExtension.defaultConfig.testInstrumentationRunner!! },
+                        androidXExtension.deviceTests.useOrchestrator,
+                        androidXExtension.deviceTests.maxShardCount,
                         provider { testExtension.defaultConfig.testInstrumentationRunnerArguments },
                         variant,
                         projectIsolationEnabled,

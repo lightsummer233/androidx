@@ -17,18 +17,20 @@
 package androidx.camera.camera2.pipe.graph
 
 import androidx.camera.camera2.pipe.CameraGraphId
-import androidx.camera.camera2.pipe.FrameNumber
 import androidx.camera.camera2.pipe.testing.FakeFrameInfo
 import androidx.camera.camera2.pipe.testing.FakeRequestMetadata
+import androidx.camera.common.CameraFrameNumber
 import com.google.common.truth.Truth.assertThat
-import kotlin.test.Test
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
+import org.robolectric.annotation.Config
 
 @RunWith(JUnit4::class)
+@Config(sdk = [Config.ALL_SDKS])
 class CaptureLimiterTest {
     private val testScope = TestScope()
     private val testDispatcher = StandardTestDispatcher(testScope.testScheduler)
@@ -44,7 +46,7 @@ class CaptureLimiterTest {
             cameraGraphId = cameraGraphId,
             defaultParameters = emptyMap<Any, Any?>(),
             requiredParameters = emptyMap<Any, Any?>(),
-            graphListeners = listOf(),
+            requiredListeners = listOf(),
             listeners = listOf(captureLimiter),
             shutdownScope = testScope,
             dispatcher = testDispatcher,
@@ -81,21 +83,20 @@ class CaptureLimiterTest {
     }
 
     @Test
-    fun captureLimiterPermanentlyDisablesAfterClose() =
-        testScope.runTest {
-            simulateFrames(3)
-            assertThat(graphLoop.captureProcessingEnabled).isTrue()
+    fun captureLimiterPermanentlyDisablesAfterClose() = testScope.runTest {
+        simulateFrames(3)
+        assertThat(graphLoop.captureProcessingEnabled).isTrue()
 
-            // ACT
-            graphLoop.close()
-            assertThat(graphLoop.captureProcessingEnabled).isFalse()
-            simulateFrames(3)
-            assertThat(graphLoop.captureProcessingEnabled).isFalse()
-        }
+        // ACT
+        graphLoop.close()
+        assertThat(graphLoop.captureProcessingEnabled).isFalse()
+        simulateFrames(3)
+        assertThat(graphLoop.captureProcessingEnabled).isFalse()
+    }
 
     private fun simulateFrames(count: Long) {
         for (i in 1L..count) {
-            captureLimiter.onComplete(fakeRequestMetadata, FrameNumber(i), fakeFrameInfo)
+            captureLimiter.onComplete(fakeRequestMetadata, CameraFrameNumber(i), fakeFrameInfo)
         }
     }
 }

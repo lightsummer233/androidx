@@ -18,8 +18,8 @@ package androidx.camera.camera2.compat.quirk
 
 import android.hardware.camera2.CameraCharacteristics
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.core.impl.Quirks
 import com.google.common.truth.Truth
 import org.junit.Test
@@ -34,23 +34,23 @@ import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class AfRegionFlipHorizontallyQuirkTest(
     private val brand: String,
     private val lensFacing: Int,
     private val quirkEnablingExpected: Boolean,
 ) {
     companion object {
-        @Suppress("TYPE_INTERSECTION_AS_REIFIED_WARNING")
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "Brand: {0}, LensFacing = {1}")
         fun data() =
             listOf(
-                arrayOf("Samsung", CameraCharacteristics.LENS_FACING_BACK, false),
-                arrayOf("Samsung", CameraCharacteristics.LENS_FACING_FRONT, true),
-                arrayOf("SAMSUNG", CameraCharacteristics.LENS_FACING_FRONT, true),
-                arrayOf("Google", CameraCharacteristics.LENS_FACING_BACK, false),
-                arrayOf("Google", CameraCharacteristics.LENS_FACING_FRONT, false),
-                arrayOf("Moto", CameraCharacteristics.LENS_FACING_BACK, false),
+                arrayOf<Any>("Samsung", CameraCharacteristics.LENS_FACING_BACK, false),
+                arrayOf<Any>("Samsung", CameraCharacteristics.LENS_FACING_FRONT, true),
+                arrayOf<Any>("SAMSUNG", CameraCharacteristics.LENS_FACING_FRONT, true),
+                arrayOf<Any>("Google", CameraCharacteristics.LENS_FACING_BACK, false),
+                arrayOf<Any>("Google", CameraCharacteristics.LENS_FACING_FRONT, false),
+                arrayOf<Any>("Moto", CameraCharacteristics.LENS_FACING_BACK, false),
             )
     }
 
@@ -60,20 +60,13 @@ class AfRegionFlipHorizontallyQuirkTest(
         shadowCharacteristics.set(CameraCharacteristics.LENS_FACING, lensFacing)
 
         val cameraMetadata =
-            FakeCameraMetadata(
-                characteristics = mapOf(CameraCharacteristics.LENS_FACING to lensFacing)
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                lensFacing = lensFacing,
             )
 
-        return CameraQuirks(
-                cameraMetadata,
-                StreamConfigurationMapCompat(
-                    StreamConfigurationMapBuilder.newBuilder().build(),
-                    OutputSizesCorrector(
-                        cameraMetadata,
-                        StreamConfigurationMapBuilder.newBuilder().build(),
-                    ),
-                ),
-            )
+        val map = StreamConfigurationMapBuilder.newBuilder().build()
+        return CameraQuirks(cameraMetadata, StreamConfigurationMapCompat(map, cameraMetadata))
             .quirks
     }
 

@@ -16,11 +16,14 @@
 
 package androidx.compose.foundation.gestures
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ComposeFoundationFlags.isDraggableZeroDeltaConsumptionEnabled
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.GestureState
 import androidx.compose.foundation.gestures.DragEvent.DragCancelled
 import androidx.compose.foundation.gestures.DragEvent.DragDelta
 import androidx.compose.foundation.gestures.DragEvent.DragStarted
 import androidx.compose.foundation.gestures.DragEvent.DragStopped
-import androidx.compose.ui.ExperimentalIndirectPointerApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -31,6 +34,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.requireLayoutCoordinates
@@ -39,11 +43,29 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFirstOrNull
-import androidx.compose.ui.util.fastMap
 import kotlin.math.absoluteValue
 
-@OptIn(ExperimentalIndirectPointerApi::class)
-internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) {
+internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) :
+    DraggableGestureConnection {
+
+    override val orientation: Orientation?
+        get() = node.orientation
+
+    override var gestureState: GestureState = GestureState.Idle
+        private set
+        get() {
+            return when (val state = currentDragState) {
+                is DragDetectionState.AwaitDown ->
+                    if (state.hasSeenInitialEvent) GestureState.Waiting else GestureState.Idle
+                is DragDetectionState.AwaitTouchSlop -> GestureState.Waiting
+                is DragDetectionState.AwaitGesturePickup -> GestureState.Waiting
+                is DragDetectionState.Dragging -> GestureState.Recognized
+                else -> {
+                    GestureState.Idle
+                }
+            }
+        }
+
     /** Store non-initialized states for re-use */
     private var _awaitDownState: DragDetectionState.AwaitDown? = null
     private val awaitDownState: DragDetectionState.AwaitDown
@@ -66,11 +88,12 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
                 ?: DragDetectionState.AwaitGesturePickup().also { _awaitGesturePickupState = it }
 
     private var currentDragState: DragDetectionState? = null
+
     private var velocityTracker: VelocityTracker? = null
     private var previousPositionOnScreen = Offset.Unspecified
+    private var rootOffset = Offset.Zero
+    private var previousRootPositionOnScreen = Offset.Unspecified
     private var touchSlopDetector: TouchSlopDetector? = null
-    private val touchSmooth = IndirectPointerInputEventSmoother()
-    private val offsetSmoother = OffsetSmoother()
 
     /**
      * Accumulated position offset of this [Modifier.Node] that happened during a drag cycle. This
@@ -114,7 +137,6 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         moveToAwaitDownState()
         if (node.isListeningForEvents) sendDragCancelled()
         velocityTracker = null
-        offsetSmoother.reset()
     }
 
     private fun moveToAwaitTouchSlopState(
@@ -123,18 +145,17 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         initialTouchSlopPositionChange: Offset = Offset.Zero,
         verifyConsumptionInFinalPass: Boolean = false,
     ) {
-        currentDragState =
-            awaitTouchSlopState.apply {
-                this.initialDown = initialDown
-                this.pointerId = pointerId
-                if (touchSlopDetector == null) {
-                    touchSlopDetector = TouchSlopDetector(node.orientationLock)
-                } else {
-                    touchSlopDetector?.orientation = node.orientationLock
-                    touchSlopDetector?.reset(initialTouchSlopPositionChange)
-                }
-                this.verifyConsumptionInFinalPass = verifyConsumptionInFinalPass
+        currentDragState = awaitTouchSlopState.apply {
+            this.initialDown = initialDown
+            this.pointerId = pointerId
+            if (touchSlopDetector == null) {
+                touchSlopDetector = TouchSlopDetector(node.orientation)
+            } else {
+                touchSlopDetector?.orientation = node.orientation
+                touchSlopDetector?.reset(initialTouchSlopPositionChange)
             }
+            this.verifyConsumptionInFinalPass = verifyConsumptionInFinalPass
+        }
     }
 
     private fun moveToDraggingState(pointerId: PointerId) {
@@ -142,11 +163,11 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
     }
 
     private fun moveToAwaitDownState() {
-        currentDragState =
-            awaitDownState.apply {
-                awaitTouchSlop = DragDetectionState.AwaitDown.AwaitTouchSlop.NotInitialized
-                consumedOnInitial = false
-            }
+        currentDragState = awaitDownState.apply {
+            awaitTouchSlop = DragDetectionState.AwaitDown.AwaitTouchSlop.NotInitialized
+            consumedOnInitial = false
+            hasSeenInitialEvent = false
+        }
     }
 
     private fun moveToAwaitGesturePickupState(
@@ -154,12 +175,11 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         pointerId: PointerId,
         touchSlopDetector: TouchSlopDetector,
     ) {
-        currentDragState =
-            awaitGesturePickupState.apply {
-                this.initialDown = initialDown
-                this.pointerId = pointerId
-                this.touchSlopDetector = touchSlopDetector.also { it.reset() }
-            }
+        currentDragState = awaitGesturePickupState.apply {
+            this.initialDown = initialDown
+            this.pointerId = pointerId
+            this.touchSlopDetector = touchSlopDetector.also { it.reset() }
+        }
     }
 
     private fun processInitialDownState(
@@ -196,6 +216,10 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
                 // behavior where dispatching only happened during the main pass
                 state.consumedOnInitial = true
             }
+
+            // Draggable should start reporting that is waiting for touch slop as soon as it gets
+            // the first down event.
+            state.hasSeenInitialEvent = true
         }
 
         if (pass == PointerEventPass.Main) {
@@ -278,13 +302,9 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
                     // add data to the slop detector
                     val postSlopOffset =
                         requireTouchSlopDetector()
-                            .addPositions(
-                                dragEvent.primaryAxisPosition(
-                                    node.orientationLock,
-                                    indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                                ),
-                                dragEvent.primaryAxisPreviousPosition(
-                                    node.orientationLock,
+                            .getPostSlopOffset(
+                                dragEvent.positionChangeIgnoreConsumed(
+                                    node.orientation,
                                     indirectPointerInputEvent.primaryDirectionalMotionAxis,
                                 ),
                                 touchSlop,
@@ -372,11 +392,11 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
                 indirectPointerInputEvent.changes
                     .first()
                     .primaryAxisPosition(
-                        node.orientationLock,
+                        node.orientation,
                         indirectPointerInputEvent.primaryDirectionalMotionAxis,
                     ) -
                     state.initialDown!!.primaryAxisPosition(
-                        node.orientationLock,
+                        node.orientation,
                         indirectPointerInputEvent.primaryDirectionalMotionAxis,
                     )
 
@@ -393,6 +413,7 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     private fun processDraggingState(
         indirectPointerInputEvent: IndirectPointerEvent,
         pass: PointerEventPass,
@@ -423,21 +444,10 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
             if (dragEvent.isConsumed) {
                 sendDragCancelled()
             } else {
-                val positionChange =
-                    dragEvent.positionChangeIgnoreConsumed(
-                        node.orientationLock,
-                        indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                    )
-
-                /**
-                 * During the gesture pickup we can pickup events at any direction so disable the
-                 * orientation lock.
-                 */
-                val motionChange = positionChange.getDistance()
-                if (motionChange != 0.0f) {
+                if (isDraggableZeroDeltaConsumptionEnabled) {
                     val positionChange =
                         dragEvent.positionChange(
-                            node.orientationLock,
+                            node.orientation,
                             indirectPointerInputEvent.primaryDirectionalMotionAxis,
                         )
                     sendDragEvent(
@@ -446,11 +456,37 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
                         positionChange,
                     )
                     dragEvent.consume()
+                } else {
+                    val positionChange =
+                        dragEvent.positionChangeIgnoreConsumed(
+                            node.orientation,
+                            indirectPointerInputEvent.primaryDirectionalMotionAxis,
+                        )
+
+                    /**
+                     * During the gesture pickup we can pickup events at any direction so disable
+                     * the orientation lock.
+                     */
+                    val motionChange = positionChange.getDistance()
+                    if (motionChange != 0.0f) {
+                        val positionChange =
+                            dragEvent.positionChange(
+                                node.orientation,
+                                indirectPointerInputEvent.primaryDirectionalMotionAxis,
+                            )
+                        sendDragEvent(
+                            dragEvent,
+                            indirectPointerInputEvent.primaryDirectionalMotionAxis,
+                            positionChange,
+                        )
+                        dragEvent.consume()
+                    }
                 }
             }
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     private fun sendDragStart(
         down: IndirectPointerInputChange,
         slopTriggerChange: IndirectPointerInputChange,
@@ -458,71 +494,119 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         overSlopOffset: Offset,
     ) {
         if (velocityTracker == null) velocityTracker = VelocityTracker()
-        nodeOffset = Offset.Zero // restart node offset
-        requireVelocityTracker()
-            .addIndirectPointerInputChange(
-                down,
-                node.orientationLock,
-                primaryDirectionalMotionAxis,
-                touchSmooth,
-                nodeOffset,
-            )
+        if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+            nodeOffset = Offset.Zero // restart node offset
+        } else {
+            rootOffset = Offset.Zero
+        }
+        if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+            requireVelocityTracker()
+                .addIndirectPointerInputChange(
+                    down,
+                    node.orientation,
+                    primaryDirectionalMotionAxis,
+                    nodeOffset,
+                )
+        } else {
+            requireVelocityTracker()
+                .addIndirectPointerInputChange(
+                    down,
+                    node.orientation,
+                    primaryDirectionalMotionAxis,
+                    rootOffset,
+                )
+        }
         val dragStartedOffset =
-            slopTriggerChange.primaryAxisPosition(
-                node.orientationLock,
-                primaryDirectionalMotionAxis,
-            ) - overSlopOffset
+            slopTriggerChange.primaryAxisPosition(node.orientation, primaryDirectionalMotionAxis) -
+                overSlopOffset
         // the drag start event offset is the down event + touch slop value
         // or in this case the event that triggered the touch slop minus
         // the post slop offset
         if (node.canDrag(PointerType.Touch)) {
-            previousPositionOnScreen = node.requireLayoutCoordinates().positionOnScreen()
+            if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+                previousPositionOnScreen = node.requireLayoutCoordinates().positionOnScreen()
+            } else {
+                previousRootPositionOnScreen =
+                    node.requireLayoutCoordinates().findRootCoordinates().positionOnScreen()
+            }
             node.onDragEvent(DragStarted(dragStartedOffset))
         }
-        offsetSmoother.reset()
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     private fun sendDragEvent(
         change: IndirectPointerInputChange,
         primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
         dragAmount: Offset,
     ) {
-        val currentPositionOnScreen = node.requireLayoutCoordinates().positionOnScreen()
-        // container changed positions
-        if (
-            previousPositionOnScreen != Offset.Unspecified &&
-                currentPositionOnScreen != previousPositionOnScreen
-        ) {
-            val delta = currentPositionOnScreen - previousPositionOnScreen
-            nodeOffset += delta
+        if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+            val currentPositionOnScreen = node.requireLayoutCoordinates().positionOnScreen()
+            // container changed positions
+            if (
+                previousPositionOnScreen != Offset.Unspecified &&
+                    currentPositionOnScreen != previousPositionOnScreen
+            ) {
+                val delta = currentPositionOnScreen - previousPositionOnScreen
+                nodeOffset += delta
+            }
+            previousPositionOnScreen = currentPositionOnScreen
+        } else {
+            val currentRootPositionOnScreen =
+                node.requireLayoutCoordinates().findRootCoordinates().positionOnScreen()
+            if (
+                previousRootPositionOnScreen != Offset.Unspecified &&
+                    currentRootPositionOnScreen != previousRootPositionOnScreen
+            ) {
+                val delta = currentRootPositionOnScreen - previousRootPositionOnScreen
+                rootOffset += delta
+            }
+            previousRootPositionOnScreen = currentRootPositionOnScreen
         }
-        previousPositionOnScreen = currentPositionOnScreen
 
-        if (dragAmount.toFloat(node.orientationLock!!).absoluteValue > PixelSensibility) {
-            requireVelocityTracker()
-                .addIndirectPointerInputChange(
-                    event = change,
-                    node.orientationLock,
-                    primaryDirectionalMotionAxis,
-                    touchSmooth,
-                    nodeOffset = nodeOffset,
-                )
-            node.onDragEvent(DragDelta(offsetSmoother.smoothEventPosition(dragAmount), true))
+        if (dragAmount.toFloat(node.orientation!!).absoluteValue > PixelSensibility) {
+            if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+                requireVelocityTracker()
+                    .addIndirectPointerInputChange(
+                        event = change,
+                        node.orientation,
+                        primaryDirectionalMotionAxis,
+                        nodeOffset = nodeOffset,
+                    )
+            } else {
+                requireVelocityTracker()
+                    .addIndirectPointerInputChange(
+                        event = change,
+                        node.orientation,
+                        primaryDirectionalMotionAxis,
+                        nodeOffset = rootOffset,
+                    )
+            }
+            node.onDragEvent(DragDelta(dragAmount, true))
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     private fun sendDragStopped(
         change: IndirectPointerInputChange,
         primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
     ) {
-        requireVelocityTracker()
-            .addIndirectPointerInputChange(
-                change,
-                node.orientationLock,
-                primaryDirectionalMotionAxis,
-                touchSmooth,
-                nodeOffset,
-            )
+        if (!ComposeFoundationFlags.isDragNodeOffsetDoubleCountingFixEnabled) {
+            requireVelocityTracker()
+                .addIndirectPointerInputChange(
+                    change,
+                    node.orientation,
+                    primaryDirectionalMotionAxis,
+                    nodeOffset,
+                )
+        } else {
+            requireVelocityTracker()
+                .addIndirectPointerInputChange(
+                    change,
+                    node.orientation,
+                    primaryDirectionalMotionAxis,
+                    rootOffset,
+                )
+        }
         val maximumVelocity = node.currentValueOf(LocalViewConfiguration).maximumFlingVelocity
         val velocity =
             requireVelocityTracker().calculateVelocity(Velocity(maximumVelocity, maximumVelocity))
@@ -534,7 +618,6 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         node.onDragEvent(DragCancelled)
     }
 
-    @OptIn(ExperimentalIndirectPointerApi::class)
     sealed class DragDetectionState {
         /**
          * Starter state for any drag gesture cycle. At this state we're waiting for a Down event to
@@ -546,6 +629,7 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         class AwaitDown(
             var awaitTouchSlop: AwaitTouchSlop = AwaitTouchSlop.NotInitialized,
             var consumedOnInitial: Boolean = false,
+            var hasSeenInitialEvent: Boolean = false,
         ) : DragDetectionState() {
 
             enum class AwaitTouchSlop {
@@ -583,28 +667,20 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
 }
 
 // these should probably go into IndirectPointerInputChange in UI
-@ExperimentalIndirectPointerApi
 private fun IndirectPointerInputChange.positionChange(
     orientation: Orientation?,
     primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
 ) = this.positionChangeInternal(orientation, primaryDirectionalMotionAxis, false)
 
-@ExperimentalIndirectPointerApi
 private fun IndirectPointerInputChange.positionChangeIgnoreConsumed(
     orientation: Orientation?,
     primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
 ) = this.positionChangeInternal(orientation, primaryDirectionalMotionAxis, true)
 
-@ExperimentalIndirectPointerApi
 private fun IndirectPointerInputChange.changedToUpIgnoreConsumed() = previousPressed && !pressed
 
-@ExperimentalIndirectPointerApi
-private fun IndirectPointerInputChange.changedToDown() = !isConsumed && !previousPressed && pressed
+internal fun IndirectPointerInputChange.changedToDownIgnoreConsumed() = !previousPressed && pressed
 
-@ExperimentalIndirectPointerApi
-private fun IndirectPointerInputChange.changedToDownIgnoreConsumed() = !previousPressed && pressed
-
-@ExperimentalIndirectPointerApi
 private fun IndirectPointerInputChange.positionChangeInternal(
     orientation: Orientation?,
     primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
@@ -623,21 +699,18 @@ private fun IndirectPointerInputChange.positionChangeInternal(
 }
 
 /**
- * Returns a modified position for this [IndirectPointerEvent] accounting for
- * [IndirectPointerEvent.primaryDirectionalMotionAxis]. When we no longer need to smooth positions,
- * we should instead only use the primary axis to resolve delta changes, as changing the entire
- * event in this way will affect the start position we report to onDragStarted. Until we can remove
- * smoothing logic, it's complicated to manage primary axis as well as smoothed positions, so we
- * just make the change here for simplicity.
+ * Returns the input offset amount along the [primaryAxis], applied to the main-axis of the given
+ * [orientation].
+ *
+ * If either [orientation] or [primaryAxis] are null, the receiver [Offset] is returned.
  */
-@OptIn(ExperimentalIndirectPointerApi::class)
 private fun IndirectPointerInputChange.primaryAxisPosition(
     orientation: Orientation?,
-    primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
+    primaryAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
 ): Offset {
     if (orientation == null) return position
     val delta =
-        when (primaryDirectionalMotionAxis) {
+        when (primaryAxis) {
             IndirectPointerEventPrimaryDirectionalMotionAxis.X -> position.x
             IndirectPointerEventPrimaryDirectionalMotionAxis.Y -> position.y
             // No primary axis, so don't change the offset
@@ -650,27 +723,6 @@ private fun IndirectPointerInputChange.primaryAxisPosition(
     }
 }
 
-@OptIn(ExperimentalIndirectPointerApi::class)
-private fun Offset.primaryAxisPosition(
-    orientation: Orientation?,
-    primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
-): Offset {
-    if (orientation == null) return this
-    val delta =
-        when (primaryDirectionalMotionAxis) {
-            IndirectPointerEventPrimaryDirectionalMotionAxis.X -> x
-            IndirectPointerEventPrimaryDirectionalMotionAxis.Y -> y
-            // No primary axis, so don't change the offset
-            else -> return this
-        }
-    return if (orientation == Orientation.Horizontal) {
-        Offset(x = delta, y = 0f)
-    } else {
-        Offset(x = 0f, y = delta)
-    }
-}
-
-@OptIn(ExperimentalIndirectPointerApi::class)
 private fun IndirectPointerInputChange.primaryAxisPreviousPosition(
     orientation: Orientation?,
     primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
@@ -690,94 +742,23 @@ private fun IndirectPointerInputChange.primaryAxisPreviousPosition(
     }
 }
 
-@OptIn(ExperimentalIndirectPointerApi::class)
 private fun VelocityTracker.addIndirectPointerInputChange(
     event: IndirectPointerInputChange,
     orientation: Orientation?,
     primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
-    smoother: IndirectPointerInputEventSmoother,
+) {
+    val position = event.primaryAxisPosition(orientation, primaryDirectionalMotionAxis)
+    addPosition(event.uptimeMillis, position)
+}
+
+private fun VelocityTracker.addIndirectPointerInputChange(
+    event: IndirectPointerInputChange,
+    orientation: Orientation?,
+    primaryDirectionalMotionAxis: IndirectPointerEventPrimaryDirectionalMotionAxis?,
     nodeOffset: Offset,
 ) {
-    val smoothedPosition =
-        smoother
-            .smoothEventPosition(event)
-            .primaryAxisPosition(orientation, primaryDirectionalMotionAxis)
-    addPosition(event.uptimeMillis, smoothedPosition + nodeOffset)
+    val position = event.primaryAxisPosition(orientation, primaryDirectionalMotionAxis)
+    addPosition(event.uptimeMillis, position + nodeOffset)
 }
 
-// TODO(levima) Remove once ExperimentalIndirectPointerTypeApi stable b/426155641
-/**
- * Smoothes touch input events that are too frequent and noisy
- *
- * TODO(levima): Remove this once b/413645371 lands and events are dispatched less frequently.
- */
-@OptIn(ExperimentalIndirectPointerApi::class)
-internal class IndirectPointerInputEventSmoother() {
-    private var eventRotatingIndex = 0
-    private var eventRotatingArray = mutableListOf<IndirectPointerInputChange>()
-
-    fun smoothEventPosition(change: IndirectPointerInputChange): Offset {
-
-        var xPosition = change.position.x
-        var yPosition = change.position.y
-
-        if (change.changedToDownIgnoreConsumed()) {
-            eventRotatingIndex = 0
-            eventRotatingArray.clear()
-        }
-
-        if (!change.changedToUpIgnoreConsumed() && !change.changedToDownIgnoreConsumed()) {
-            if (eventRotatingArray.size == SmoothingFactor) {
-                eventRotatingArray[eventRotatingIndex++] = change
-            } else {
-                eventRotatingArray.add(change)
-            }
-
-            if (eventRotatingIndex == SmoothingFactor) {
-                eventRotatingIndex = 0
-            }
-            xPosition = eventRotatingArray.fastMap { it.position.x }.average().toFloat()
-            yPosition = eventRotatingArray.fastMap { it.position.y }.average().toFloat()
-        }
-
-        return Offset(xPosition, yPosition)
-    }
-
-    /**
-     * TODO(levima): Remove this once b/413645371 lands and events are dispatched less frequently.
-     */
-    companion object {
-        private const val SmoothingFactor = 3
-    }
-}
-
-@Suppress("PrimitiveInCollection")
-internal class OffsetSmoother() {
-    private var eventRotatingIndex = 0
-    private var eventRotatingArray = mutableListOf<Offset>()
-
-    fun smoothEventPosition(offset: Offset): Offset {
-        if (eventRotatingArray.size == SmoothingFactor) {
-            eventRotatingArray[eventRotatingIndex++] = offset
-        } else {
-            eventRotatingArray.add(offset)
-        }
-
-        if (eventRotatingIndex == SmoothingFactor) {
-            eventRotatingIndex = 0
-        }
-        val xPosition: Float = eventRotatingArray.fastMap { it.x }.average().toFloat()
-        val yPosition: Float = eventRotatingArray.fastMap { it.y }.average().toFloat()
-
-        return Offset(xPosition, yPosition)
-    }
-
-    fun reset() {
-        eventRotatingIndex = 0
-        eventRotatingArray.clear()
-    }
-}
-
-/** TODO(levima): Remove this once b/413645371 lands and events are dispatched less frequently. */
-private const val SmoothingFactor = 3
 private const val PixelSensibility = 2

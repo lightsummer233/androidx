@@ -19,9 +19,12 @@ package androidx.wear.compose.foundation.lazy
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.lazy.layout.LazyLayoutPinnedItemList
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.annotation.FrequentlyChangingValue
+import androidx.compose.runtime.annotation.RememberInComposition
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,10 +42,10 @@ import androidx.compose.ui.layout.Remeasurement
 import androidx.compose.ui.layout.RemeasurementModifier
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState.Companion.OffsetToTriggerInitialPin
 import androidx.wear.compose.foundation.lazy.layout.LazyLayoutItemAnimator
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
+import kotlin.math.max
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -50,65 +53,59 @@ import kotlinx.coroutines.launch
 /**
  * Creates a [TransformingLazyColumnState] that is remembered across compositions.
  *
- * This overload initializes the list with no scroll offset, so you cannot scroll down the screen
- * for a normal layout or up the screen for a reverse layout.
- *
- * If the items all fit on the screen after content padding is applied, then the items are laid out
- * respecting the content padding, the layout direction and also the vertical arrangement. However,
- * if the items do not fit on the screen, then content padding and reverse layout are respected and
- * the vertical arrangement is ignored - so the first item is pinned to the start of the viewport
- * (top in a normal layout, bottom in a reverse layout) after content padding.
- *
- * The behavior of this special case is identical to that for the parameterized overload of
- * rememberTransformingLazyColumnState, unless very large content padding is provided (such as when
- * using TransformingLazyColumn with reversed layout and EdgeButton within a ScreenScaffold), in
- * which case the parameterized overload will try to center the initialAnchorItemIndex.
- */
-@Composable
-public fun rememberTransformingLazyColumnState(): TransformingLazyColumnState =
-    rememberSaveable(saver = TransformingLazyColumnState.Saver) {
-        TransformingLazyColumnState(
-            initialAnchorItemIndex = 0,
-            initialAnchorItemScrollOffset = OffsetToTriggerInitialPin,
-        )
-    }
-
-/**
- * Creates a [TransformingLazyColumnState] that is remembered across compositions.
- *
- * @param initialAnchorItemIndex the index of an item that is going to be placed in the center of
- *   the screen (if sufficient content padding is available for that item to be centered). This
- *   correlates with [TransformingLazyColumnState.anchorItemIndex].
- * @param initialAnchorItemScrollOffset the offset of an item to be used when placing the item in
- *   the center of the screen (if possible - see above). This correlates with
- *   [TransformingLazyColumnState.anchorItemScrollOffset].
+ * @param initialAnchorItemIndex The index of the item to be used as the anchor. If a non-negative
+ *   index is provided, the state will attempt to center this item in the viewport. If a negative
+ *   index is provided then the list will be initialized with the first item (index 0) pinned to the
+ *   start of the viewport, respecting any content padding. This is the default behavior.
+ * @param initialAnchorItemScrollOffset The offset to be applied to the anchor item. Defaults to 0.
+ *   This offset is ONLY used when a non-negative `initialAnchorItemIndex` is provided (i.e., when
+ *   the item is being centered). It is ignored if `initialAnchorItemIndex` is less than 0. The
+ *   offset is used when placing the item in the center of the screen; a positive value scrolls the
+ *   item towards the end of the list, and a negative value scrolls it towards the start. This
+ *   correlates with [TransformingLazyColumnState.anchorItemScrollOffset].
  */
 @Composable
 public fun rememberTransformingLazyColumnState(
-    initialAnchorItemIndex: Int = 0,
+    initialAnchorItemIndex: Int = -1,
     initialAnchorItemScrollOffset: Int = 0,
 ): TransformingLazyColumnState =
     rememberSaveable(saver = TransformingLazyColumnState.Saver) {
-        TransformingLazyColumnState(
-            initialAnchorItemIndex = initialAnchorItemIndex,
-            initialAnchorItemScrollOffset = initialAnchorItemScrollOffset,
-        )
+        TransformingLazyColumnState(initialAnchorItemIndex, initialAnchorItemScrollOffset)
     }
 
 /**
- * Creates a [TransformingLazyColumnState] that is remembered across compositions.
+ * A state object that can be hoisted to control and observe scrolling in a
+ * [TransformingLazyColumn].
  *
- * @param initialAnchorItemIndex the index of an item that is going to be placed in the center of
- *   the screen (if possible). This correlates with [TransformingLazyColumnState.anchorItemIndex].
- * @param initialAnchorItemScrollOffset the offset of an item to be used when placing the item in
- *   the center of the screen (if possible). This correlates with
- *   [TransformingLazyColumnState.anchorItemScrollOffset].
+ * @param initialAnchorItemIndex The index of the item to be used as the anchor. If a non-negative
+ *   index is provided, the state will attempt to center this item in the viewport. If a negative
+ *   index is provided then the list will be initialized with the first item (index 0) pinned to the
+ *   start of the viewport, respecting any content padding. This is the default behavior.
+ * @param initialAnchorItemScrollOffset The offset to be applied to the anchor item. Defaults to 0.
+ *   This offset is ONLY used when a non-negative `initialAnchorItemIndex` is provided (i.e., when
+ *   the item is being centered). It is ignored if `initialAnchorItemIndex` is less than 0. The
+ *   offset is used when placing the item in the center of the screen; a positive value scrolls the
+ *   item towards the end of the list, and a negative value scrolls it towards the start. This
+ *   correlates with [TransformingLazyColumnState.anchorItemScrollOffset].
  */
 @Stable
-public class TransformingLazyColumnState(
-    initialAnchorItemIndex: Int = 0,
-    initialAnchorItemScrollOffset: Int = 0,
-) : ScrollableState {
+public class TransformingLazyColumnState
+@RememberInComposition
+constructor(initialAnchorItemIndex: Int = -1, initialAnchorItemScrollOffset: Int = 0) :
+    ScrollableState {
+
+    private val actualInitialAnchorItemIndex = max(0, initialAnchorItemIndex)
+
+    private val actualInitialAnchorItemScrollOffset =
+        // Determine if we should use the special "pin to start" behavior.
+        // This is triggered whenever initialAnchorItemIndex is negative.
+        if (initialAnchorItemIndex < 0) {
+            // Default behavior: Pin the first item (index 0) to the start of the viewport.
+            OffsetToTriggerInitialPin
+        } else {
+            // Explicit non-negative index provided: Use the centering logic.
+            initialAnchorItemScrollOffset
+        }
 
     override val isScrollInProgress: Boolean
         get() = scrollableState.isScrollInProgress
@@ -147,7 +144,7 @@ public class TransformingLazyColumnState(
      * consider using "snapshotFlow":
      */
     public val layoutInfo: TransformingLazyColumnLayoutInfo
-        get() = layoutInfoState.value
+        @FrequentlyChangingValue get() = layoutInfoState.value
 
     internal val density: Density
         get() = layoutInfoState.value.density
@@ -174,7 +171,8 @@ public class TransformingLazyColumnState(
      *
      * @sample androidx.wear.compose.foundation.samples.TransformingLazyColumnScrollToItemSample
      */
-    public var anchorItemIndex: Int by mutableIntStateOf(initialAnchorItemIndex)
+    @get:FrequentlyChangingValue
+    public var anchorItemIndex: Int by mutableIntStateOf(actualInitialAnchorItemIndex)
         private set
 
     /**
@@ -186,7 +184,8 @@ public class TransformingLazyColumnState(
      *
      * @see anchorItemIndex for samples with the recommended usage patterns.
      */
-    public var anchorItemScrollOffset: Int by mutableIntStateOf(initialAnchorItemScrollOffset)
+    @get:FrequentlyChangingValue
+    public var anchorItemScrollOffset: Int by mutableIntStateOf(actualInitialAnchorItemScrollOffset)
         private set
 
     /**
@@ -202,7 +201,7 @@ public class TransformingLazyColumnState(
 
     internal var nearestRange: IntRange by
         mutableStateOf(
-            calculateNearestItemsRange(initialAnchorItemIndex),
+            calculateNearestItemsRange(actualInitialAnchorItemIndex),
             structuralEqualityPolicy(),
         )
         private set
@@ -228,6 +227,7 @@ public class TransformingLazyColumnState(
     internal val prefetchStrategy: TransformingLazyColumnPrefetchStrategy =
         TransformingLazyColumnPrefetchStrategy()
     internal val prefetchState = LazyLayoutPrefetchState()
+    internal val pinnedItems = LazyLayoutPinnedItemList()
 
     private val prefetchScope: TransformingLazyColumnPrefetchScope =
         object : TransformingLazyColumnPrefetchScope {
@@ -235,8 +235,9 @@ public class TransformingLazyColumnState(
                 // Without read observation since this can be triggered from scroll - this will then
                 // cause us to recompose when the measure result changes. We don't care since the
                 // prefetch is best effort.
-                val constraints =
-                    Snapshot.withoutReadObservation { layoutInfoState.value.childConstraints }
+                val constraints = Snapshot.withoutReadObservation {
+                    layoutInfoState.value.childConstraints
+                }
                 return prefetchState.schedulePrecompositionAndPremeasure(index, constraints)
             }
         }
@@ -259,8 +260,7 @@ public class TransformingLazyColumnState(
     internal val animator = LazyLayoutItemAnimator<TransformingLazyColumnMeasuredItem>()
 
     internal fun applyMeasureResult(measureResult: TransformingLazyColumnMeasureResult) {
-        // TODO(b/416503918): The scroll shouldn't be fully consumed during the first touch.
-        scrollToBeConsumed = 0f
+        scrollToBeConsumed -= measureResult.consumedScroll
         anchorItemKey = measureResult.anchorItemKey
         anchorItemIndex = measureResult.anchorItemIndex
         anchorItemScrollOffset = measureResult.anchorItemScrollOffset
@@ -303,7 +303,7 @@ public class TransformingLazyColumnState(
          * default arguments, the list is correctly pinned to the start of the viewport (top or
          * bottom, depending on `reverseLayout`).
          */
-        internal const val OffsetToTriggerInitialPin = Int.MAX_VALUE / 2
+        internal const val OffsetToTriggerInitialPin = -1_000_000
 
         /** The default [Saver] implementation for [TransformingLazyColumnState]. */
         internal val Saver =
@@ -451,6 +451,7 @@ private val EmptyTransformingLazyColumnMeasureResult =
         anchorItemIndex = 0,
         anchorItemScrollOffset = 0,
         visibleItems = emptyList(),
+        positionedItems = emptyList(),
         totalItemsCount = 0,
         lastMeasuredItemHeight = Int.MIN_VALUE,
         canScrollForward = false,
@@ -462,6 +463,7 @@ private val EmptyTransformingLazyColumnMeasureResult =
         afterContentPadding = 0,
         childConstraints = Constraints(),
         reverseLayout = false,
+        consumedScroll = 0f,
         measureResult =
             object : MeasureResult {
                 override val width: Int = 0

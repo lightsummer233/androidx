@@ -30,10 +30,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class CameraUseCaseAdapterProviderTest {
 
     private val cameraCoordinator = FakeCameraCoordinator()
@@ -82,7 +84,8 @@ class CameraUseCaseAdapterProviderTest {
         val adapter = cameraUseCaseAdapterProvider.provide(cameraId)
 
         // Assert.
-        assertThat(adapter.adapterIdentifier.cameraIds).containsExactly(cameraId)
+        assertThat(adapter.adapterIdentifier.cameraIds)
+            .containsExactly(CameraIdentifier.CompositeCameraId(cameraId))
     }
 
     @Test

@@ -17,11 +17,9 @@ package androidx.appsearch.app;
 
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
-import android.os.Parcelable;
+import android.os.Parcelable.Creator;
 
 import androidx.appsearch.app.aidl.AppSearchBatchResultParcelV2;
-import androidx.appsearch.flags.FlaggedApi;
-import androidx.appsearch.flags.Flags;
 import androidx.appsearch.safeparcel.AbstractSafeParcelable;
 import androidx.appsearch.safeparcel.SafeParcelable;
 import androidx.appsearch.safeparcel.stub.StubCreators.OpenBlobForReadResponseCreator;
@@ -45,13 +43,12 @@ import java.io.IOException;
  * {@link android.os.ParcelFileDescriptor} occupies a limited file descriptor in the system.
  * </p>
  */
-@FlaggedApi(Flags.FLAG_ENABLE_BLOB_STORE)
 @SuppressWarnings("HiddenSuperclass")
 @SafeParcelable.Class(creator = "OpenBlobForReadResponseCreator")
 public final class OpenBlobForReadResponse extends AbstractSafeParcelable implements
         Closeable {
 
-    public static final Parcelable.@NonNull Creator<OpenBlobForReadResponse> CREATOR =
+    public static final @NonNull Creator<OpenBlobForReadResponse> CREATOR =
             new OpenBlobForReadResponseCreator();
 
     @Field(id = 1)

@@ -52,11 +52,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 
 /** Unit tests for [SurfaceEdge]. */
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class SurfaceEdgeTest {
 
     companion object {
@@ -477,11 +479,10 @@ class SurfaceEdgeTest {
     fun setSourceSurfaceFutureAndProvide_surfaceIsPropagated() {
         // Arrange: set a ListenableFuture<Surface> as the source.
         var completer: CallbackToFutureAdapter.Completer<Surface>? = null
-        val surfaceFuture =
-            CallbackToFutureAdapter.getFuture {
-                completer = it
-                return@getFuture null
-            }
+        val surfaceFuture = CallbackToFutureAdapter.getFuture {
+            completer = it
+            return@getFuture null
+        }
         surfaceEdge.setProvider(
             object : DeferrableSurface(INPUT_SIZE, ImageFormat.PRIVATE) {
                 override fun provideSurface(): ListenableFuture<Surface> {

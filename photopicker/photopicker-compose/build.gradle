@@ -21,7 +21,6 @@ plugins {
     id("AndroidXPlugin")
     id("AndroidXComposePlugin")
     id("com.android.library")
-    id("com.android.experimental.built-in-kotlin")
 }
 
 dependencies {
@@ -42,6 +41,7 @@ dependencies {
     androidTestImplementation(libs.espressoCore)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.truth)
+    androidTestImplementation(libs.kotlinCoroutinesTest)
 
     // Compose test dependencies
     androidTestImplementation(project(":compose:ui:ui-test-junit4"))
@@ -49,11 +49,7 @@ dependencies {
 
 android {
     namespace = "androidx.photopicker.compose"
-    compileSdk = 36
-    compileSdkExtension = 19
-    defaultConfig {
-        minSdk = 34
-    }
+    compileSdk { version = release(37) }
 }
 
 androidx {

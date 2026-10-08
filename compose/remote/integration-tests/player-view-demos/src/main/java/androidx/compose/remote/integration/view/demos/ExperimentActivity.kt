@@ -16,22 +16,30 @@
 
 package androidx.compose.remote.integration.view.demos
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +47,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -50,34 +59,106 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.remote.core.CoreDocument
-import androidx.compose.remote.core.RcProfiles.PROFILE_WIDGETS
+import androidx.compose.remote.core.Limits
 import androidx.compose.remote.core.RemoteComposeBuffer
 import androidx.compose.remote.core.operations.Theme
 import androidx.compose.remote.creation.RemoteComposeContext
 import androidx.compose.remote.creation.RemoteComposeWriter
-import androidx.compose.remote.creation.compose.capture.CreationDisplayInfo
-import androidx.compose.remote.creation.compose.capture.RemoteComposeCapture
+import androidx.compose.remote.creation.compose.capture.RemoteCreationDisplayInfo
+import androidx.compose.remote.creation.compose.capture.WriterEvents
+import androidx.compose.remote.creation.compose.capture.captureSingleRemoteDocument
+import androidx.compose.remote.creation.compose.capture.rememberRemoteDocument
+import androidx.compose.remote.creation.profile.Profile
+import androidx.compose.remote.creation.profile.RcPlatformProfiles
+import androidx.compose.remote.integration.view.demos.dsl.dslClock
+import androidx.compose.remote.integration.view.demos.dsl.dslDemo
+import androidx.compose.remote.integration.view.demos.dsl.dslRcCustomVisibilityAnimationDemo
+import androidx.compose.remote.integration.view.demos.dsl.dslRcStateLayout3StatesDemo
+import androidx.compose.remote.integration.view.demos.dsl.dslRcStateLayoutRowToColumnDemo
+import androidx.compose.remote.integration.view.demos.dsl.dslRcStateLayoutToggleDemo
+import androidx.compose.remote.integration.view.demos.dsl.dslTicker
 import androidx.compose.remote.integration.view.demos.examples.DemoPaths.pathTest
 import androidx.compose.remote.integration.view.demos.examples.LayoutModifierDemo1
 import androidx.compose.remote.integration.view.demos.examples.LayoutModifierDemo2
+import androidx.compose.remote.integration.view.demos.examples.RcCanvasComponents1
+import androidx.compose.remote.integration.view.demos.examples.RcCanvasComponents2
+import androidx.compose.remote.integration.view.demos.examples.RcCanvasComponents3
+import androidx.compose.remote.integration.view.demos.examples.RcCanvasComponents4
+import androidx.compose.remote.integration.view.demos.examples.RcCanvasComponents5
+import androidx.compose.remote.integration.view.demos.examples.RcClicksDemo
+import androidx.compose.remote.integration.view.demos.examples.RcCollapsiblePriority
+import androidx.compose.remote.integration.view.demos.examples.RcDrawWithContent
+import androidx.compose.remote.integration.view.demos.examples.RcFitBox
+import androidx.compose.remote.integration.view.demos.examples.RcFlow
+import androidx.compose.remote.integration.view.demos.examples.RcMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.RcMacroForEachDemo
+import androidx.compose.remote.integration.view.demos.examples.RcMacroLocalDemo
+import androidx.compose.remote.integration.view.demos.examples.RcNoMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.RcRatio
+import androidx.compose.remote.integration.view.demos.examples.RcReferencedMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.RcReferencedModifierDemo
+import androidx.compose.remote.integration.view.demos.examples.RcReferencedOperationsMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.RcScrollview
 import androidx.compose.remote.integration.view.demos.examples.RcSimpleClock1
+import androidx.compose.remote.integration.view.demos.examples.RcSimpleSwitchDemo
+import androidx.compose.remote.integration.view.demos.examples.RcStyleMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.RcSwitchWidgetDemo
+import androidx.compose.remote.integration.view.demos.examples.RcTextAlignmentDemo
 import androidx.compose.remote.integration.view.demos.examples.RcTextDemo
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo2
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo2b
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo3
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo3b
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo3c
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo4
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo5
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo6
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo7
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo8
+import androidx.compose.remote.integration.view.demos.examples.RcTextDemo9
+import androidx.compose.remote.integration.view.demos.examples.RcTicker
+import androidx.compose.remote.integration.view.demos.examples.RideShare
 import androidx.compose.remote.integration.view.demos.examples.ScrollViewDemo
 import androidx.compose.remote.integration.view.demos.examples.ShaderCalendar
 import androidx.compose.remote.integration.view.demos.examples.SimplePath
+import androidx.compose.remote.integration.view.demos.examples.SlantedButtonDemo
+import androidx.compose.remote.integration.view.demos.examples.StateLayoutRowToColumnDemo
+import androidx.compose.remote.integration.view.demos.examples.StateLayoutToggleDemo
 import androidx.compose.remote.integration.view.demos.examples.SwitchWidgetDemo
+import androidx.compose.remote.integration.view.demos.examples.TestDrawContentDemo
 import androidx.compose.remote.integration.view.demos.examples.WeatherDemo
 import androidx.compose.remote.integration.view.demos.examples.countDown
 import androidx.compose.remote.integration.view.demos.examples.cube3d
+import androidx.compose.remote.integration.view.demos.examples.cubeInteractive
+import androidx.compose.remote.integration.view.demos.examples.demoGraphs2
+import androidx.compose.remote.integration.view.demos.examples.demoLinearRegression
+import androidx.compose.remote.integration.view.demos.examples.rcJsonCustomVisibilityDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonGraphs2
+import androidx.compose.remote.integration.view.demos.examples.rcJsonLinearRegression
+import androidx.compose.remote.integration.view.demos.examples.rcJsonMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonMacroLocalDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonMaterialToggleButtonMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonParticleSphere
+import androidx.compose.remote.integration.view.demos.examples.rcJsonPressureGauge
+import androidx.compose.remote.integration.view.demos.examples.rcJsonReferencedOperationsMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonStyleMacroDemo
+import androidx.compose.remote.integration.view.demos.examples.rcJsonTextDemo8
+import androidx.compose.remote.integration.view.demos.examples.rcJsonTicker
 import androidx.compose.remote.integration.view.demos.examples.shaderFireworks
 import androidx.compose.remote.integration.view.demos.utils.RCDoc
 import androidx.compose.remote.player.core.RemoteDocument
@@ -99,11 +180,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -112,18 +198,20 @@ import java.util.zip.DeflaterOutputStream
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 const val DEFAULT_SHOW_REMOTE = true
 const val DEFAULT_SHOW_COMPOSE = false
 const val DEFAULT_SHOW_COMPOSE_PLAYER = true
 const val DEFAULT_DEBUG_REMOTE_COMPOSE = false
 const val DELAY_IN_MS = 2000L
+var INSTANT_RESIZE = false
 
-@Suppress("RestrictedApiAndroidX") var launcher: RemoteComposeBuffer = countDown().buffer
-
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 fun launcherDoc(): RemoteComposeBuffer {
-    return launcher
+    return ExperimentRecyclerActivity.sCurrentBuffer
 }
 
 var remoteIDs: IntArray = IntArray(0)
@@ -133,7 +221,168 @@ fun getRemoteComposables(context: Context, list: ArrayList<RCDoc>) {
     list.addAll(arrayListOf())
 }
 
-@Suppress("RestrictedApiAndroidX")
+class RamDoc(val data: ByteArray, val name: String) : RemoteComposeFunc {
+    private var buildTime: Float = 0f
+
+    @Suppress("RestrictedApiAndroidX") // Referring to rememberRemoteDocument, remote-core
+    @Composable
+    override fun getDoc(): MutableState<CoreDocument?> {
+        val time = System.nanoTime()
+        val doc = RemoteDocument(ByteArrayInputStream(data, 0, data.size))
+        val doc2: MutableState<CoreDocument?> = remember { mutableStateOf(doc.document) }
+        buildTime = (System.nanoTime() - time) * 1E-6f
+        return doc2
+    }
+
+    override fun getBuildTime(): Float {
+        return buildTime
+    }
+
+    @Composable override fun Run() {}
+
+    override fun toString(): String {
+        return name
+    }
+
+    override fun getColor(): Color {
+        return Color.Red
+    }
+}
+
+/** Represents an RC document found in raw resources (res/raw). */
+data class RawRcDoc(val id: Int, val name: String)
+
+/** Discovers all .rc documents in res/raw using reflection on R.raw. */
+fun getRawRcDocs(): List<RawRcDoc> {
+    val result = mutableListOf<RawRcDoc>()
+    try {
+        val rawClass = R.raw::class.java
+        for (field in rawClass.fields) {
+            val name = field.name
+            val id = field.getInt(null)
+            result.add(RawRcDoc(id, name))
+        }
+        result.sortBy { it.name }
+    } catch (e: Exception) {
+        Log.e("ExperimentActivity", "Failed to discover raw RC files", e)
+    }
+    return result
+}
+
+/** Dialog that presents a searchable, scrolling list of all RC documents in res/raw. */
+@Composable
+fun RawRcSelectionDialog(onDismiss: () -> Unit, onSelect: (RawRcDoc) -> Unit) {
+    val rawDocs = remember { getRawRcDocs() }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredDocs =
+        remember(searchQuery, rawDocs) {
+            if (searchQuery.isBlank()) {
+                rawDocs
+            } else {
+                rawDocs.filter { it.name.contains(searchQuery.trim(), ignoreCase = true) }
+            }
+        }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f),
+        ) {
+            Column(modifier = Modifier.padding(16.dp).fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "Select Raw RC Document",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${filteredDocs.size} / ${rawDocs.size} documents (res/raw)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray,
+                        )
+                    }
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                @Suppress("DEPRECATION")
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search .rc files...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (filteredDocs.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("No matching .rc documents found", color = Color.Gray)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(filteredDocs.size) { index ->
+                            val doc = filteredDocs[index]
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable { onSelect(doc) },
+                                colors =
+                                    CardDefaults.cardColors(containerColor = Color(0xFFF3F4F6)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Row(
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${doc.name}.rc",
+                                            fontWeight = FontWeight.Medium,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            text = "res/raw/${doc.name}.rc",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.Gray,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Load",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color(0xFF2563EB),
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-player-core, remote-player-view,
+// remote-creation, remote-creation-core
 fun getComposeDoc(
     context: Context,
     name: String,
@@ -144,6 +393,7 @@ fun getComposeDoc(
         var remoteComposeDocument: RemoteDocument? = null
         var document: CoreDocument? = null
         var created = false
+        private var buildTime: Float = 123f
 
         override fun run() {}
 
@@ -152,8 +402,17 @@ fun getComposeDoc(
                 return remoteComposeDocument!!
             }
             if (!created) {
+                val start = System.nanoTime()
                 created = true
-                rememberRemoteDocument(context, cRun)
+                println("Generating " + name)
+                runBlocking {
+                    rememberRemoteDocument(
+                        context = context,
+                        profile = RcPlatformProfiles.ANDROIDX,
+                        content = cRun,
+                    )
+                }
+                buildTime = (System.nanoTime() - start) * 1E-6f
             }
             if (document != null && document is CoreDocument) {
                 remoteComposeDocument = RemoteDocument(document!!)
@@ -165,6 +424,10 @@ fun getComposeDoc(
             return color.toArgb()
         }
 
+        override fun getBuildTime(): Float {
+            return buildTime
+        }
+
         override fun size(): Int {
             val rcd = remoteComposeDocument
             if (rcd == null) {
@@ -173,91 +436,219 @@ fun getComposeDoc(
             return rcd.document.buffer.buffer.size
         }
 
+        override fun zipSize(): Int {
+            val rcd = remoteComposeDocument
+            if (rcd == null) {
+                return 0
+            }
+            val size = rcd.document.buffer.buffer.size
+            return compress(rcd.document.buffer.buffer.buffer, size)
+        }
+
         override fun toString(): String {
             return name
         }
 
-        fun rememberRemoteDocument(baseContext: Context, content: @Composable () -> Unit) {
-            rememberRemoteDocument(baseContext, 6, PROFILE_WIDGETS, content)
-        }
-
-        // @Composable
-        fun rememberRemoteDocument(
-            baseContext: Context,
-            apiLevel: Int,
-            profiles: Int,
+        suspend fun rememberRemoteDocument(
+            context: Context,
+            profile: Profile = DemoVersions.AndroidXCinnamonBun,
+            creationDisplayInfo: RemoteCreationDisplayInfo =
+                RemoteCreationDisplayInfo(1000, 1000, 440, 1.0f),
             content: @Composable () -> Unit,
         ) {
-            //        val doc: MutableState<CoreDocument?> = remember { mutableStateOf(null) }
-            //        val density = with(LocalDensity.current) { 1.dp.toPx() * 160 }
-            val connection = CreationDisplayInfo(1000, 1000, 440)
-            //        val done = remember { mutableStateOf(false) }
-            RemoteComposeCapture(
-                baseContext,
-                connection,
-                true,
-                { view, writer ->
-                    if (document == null) {
-                        val buffer = writer.buffer()
-                        val bufferSize = writer.bufferSize()
-                        val inputStream = ByteArrayInputStream(buffer, 0, bufferSize)
-                        val coreDocument = CoreDocument()
-                        val rcBuffer = RemoteComposeBuffer.fromInputStream(inputStream)
-                        coreDocument.initFromBuffer(rcBuffer)
-                        document = coreDocument
-                    }
-                    true
-                },
-                @Composable {},
-                apiLevel,
-                profiles,
-                @Composable { content() },
-            )
+            val result =
+                captureSingleRemoteDocument(
+                    profile = profile,
+                    creationDisplayInfo = creationDisplayInfo,
+                    writerEvents = WriterEvents(),
+                    context = context,
+                    content = content,
+                )
+
+            this.document =
+                CoreDocument().apply {
+                    initFromBuffer(
+                        RemoteComposeBuffer.fromInputStream(ByteArrayInputStream(result.bytes))
+                    )
+                }
         }
     }
 }
 
 /** Display a list of samples and run them */
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-player-core, remote-player-view,
+// remote-creation, remote-creation-core
 class ExperimentActivity : ComponentActivity() {
     val composeKey = "USE_COMPOSE"
     val showComposeKey = "SHOW_COMPOSE"
     val showComposePlayerKey = "SHOW_COMPOSE_PLAYER"
     val showOrigamiKey = "SHOW_ORIGAMI"
     val debugComposeKey = "DEBUG_ORIGAMI"
+    val rideShare = RideShare()
 
-    fun setLauncherDoc(doc: RemoteComposeBuffer) {
-        val appWidgetManager = AppWidgetManager.getInstance(applicationContext)
-        val buffer = doc.buffer
-        val bufferSize = doc.buffer.size
-        val bytes = ByteArray(bufferSize)
-        ByteArrayInputStream(buffer.buffer, 0, bufferSize).read(bytes)
-    }
-
-    var cmap = listOf(get("Frontend...") {}, get("Procedural...") {}, get("Java...") {})
+    var cmap =
+        listOf(get("Frontend...") {}, get("Procedural...") {}, get("Java...") {}, get("Raw...") {})
 
     var subMenus =
         mapOf<String, List<RemoteComposeFunc>>(
             "Frontend..." to
                 listOf(
+                    get("DrawContent") { TestDrawContentDemo() },
                     get("SimplePath") { SimplePath() },
                     get("WeatherDemo") { WeatherDemo() },
                     get("Simple Clock") { RcSimpleClock1() },
                     get("Switch Widget") { SwitchWidgetDemo() },
                     get("Calendar") { ScrollViewDemo() },
+                    get("StateLayout Row") { StateLayoutToggleDemo() },
+                    get("StateLayout Row to Column") { StateLayoutRowToColumnDemo() },
                 ),
             "Procedural..." to
                 listOf(
+                    getb("DSL Custom Visibility Anim") { dslRcCustomVisibilityAnimationDemo() },
+                    getpc("JSON Custom Visibility Anim") { rcJsonCustomVisibilityDemo() },
+                    getb("DSL StateLayout Row") { dslRcStateLayoutToggleDemo() },
+                    getb("DSL StateLayout Row to Column") { dslRcStateLayoutRowToColumnDemo() },
+                    getb("DSL StateLayout 3-States") { dslRcStateLayout3StatesDemo() },
+                    getpc("JSON Stock") { rcJsonTicker() },
+                    getpc("JSON Graphs 2") { rcJsonGraphs2() },
+                    getp("Demo Graphs 2") { demoGraphs2() },
+                    getpc("JSON Pressure Gauge") { rcJsonPressureGauge() },
+                    getpc("JSON Particle Sphere") { rcJsonParticleSphere() },
+                    getpc("JSON Linear Regression") {
+                        val nPoints = 50
+                        val trueSlope = 0.5f
+                        val trueIntercept = 10f
+                        val noiseScale = 2f
+
+                        val xData =
+                            FloatArray(nPoints) {
+                                it.toFloat() + (Random.nextFloat() - 0.5f) * noiseScale
+                            }
+                        val yData =
+                            FloatArray(nPoints) {
+                                trueSlope * it +
+                                    trueIntercept +
+                                    (Random.nextFloat() - 0.5f) * noiseScale * 4f
+                            }
+                        rcJsonLinearRegression(xData, yData)
+                    },
+                    getpc("Linear Regression") {
+                        val nPoints = 50
+                        val trueSlope = 0.5f
+                        val trueIntercept = 10f
+                        val noiseScale = 2f
+
+                        val xData =
+                            FloatArray(nPoints) {
+                                it.toFloat() + (Random.nextFloat() - 0.5f) * noiseScale
+                            }
+                        val yData =
+                            FloatArray(nPoints) {
+                                trueSlope * it +
+                                    trueIntercept +
+                                    (Random.nextFloat() - 0.5f) * noiseScale * 4f
+                            }
+                        demoLinearRegression(xData, yData)
+                    },
+                    getpc("JSON Card") { rcJsonTextDemo8() },
+                    getb("Rc DSL Clock Demo") { dslClock() },
+                    getb("Rc DSL Ticker Demo") { dslTicker() },
+                    getb("Rc DSL Demo") { dslDemo() },
+                    getpc("RcClicks") { RcClicksDemo() },
+                    getpc("RcRatio") { RcRatio() },
+                    getpc("Macros ForEach") { RcMacroForEachDemo() },
+                    getpc("Local Macros") { RcMacroLocalDemo() },
+                    getpc("No Macros") { RcNoMacroDemo() },
+                    getpc("Macros") { RcMacroDemo() },
+                    getpc("Referenced Modifiers") { RcReferencedModifierDemo() },
+                    getpc("Referenced Macro") { RcReferencedMacroDemo() },
+                    getpc("Macro Inclusion") { RcReferencedOperationsMacroDemo() },
+                    getpc("Style Macros") { RcStyleMacroDemo() },
+                    getpc("JSON Macros") { rcJsonMacroDemo() },
+                    getpc("JSON Button Toggle Macro") { rcJsonMaterialToggleButtonMacroDemo() },
+                    getpc("JSON Local Macros") { rcJsonMacroLocalDemo() },
+                    getpc("JSON Macro Inclusion") { rcJsonReferencedOperationsMacroDemo() },
+                    getpc("JSON Style Macros") { rcJsonStyleMacroDemo() },
+                    getpc("Simple Switch") { RcSimpleSwitchDemo() },
+                    getpc("Switch DSL") { RcSwitchWidgetDemo() },
+                    getpc("Slanted button") { SlantedButtonDemo() },
+                    getpc("RcRatio") { RcRatio() },
+                    getpc("RcScrollViewport") { RcScrollview() },
+                    getpc("RcFlow") { RcFlow() },
+                    getpc("RcDrawWithContent") { RcDrawWithContent() },
+                    getpc("RcCollapsiblePriority") { RcCollapsiblePriority() },
+                    getpc("RcFitBox") { RcFitBox() },
+                    getpc("Stock") { RcTicker(applicationContext) },
+                    getpc("2 VText") { RcCanvasComponents5() },
+                    getpc("Canvas + HText") { RcCanvasComponents4() },
+                    getpc("Canvas + VText") { RcCanvasComponents3() },
+                    getpc("Canvas + Scroll") { RcCanvasComponents2() },
+                    getpc("Canvas") { RcCanvasComponents1() },
                     getpc("Fireworks") { shaderFireworks() },
                     getpc("Layout modifier 2") { LayoutModifierDemo2() },
                     getpc("Layout modifier 1") { LayoutModifierDemo1() },
+                    getpc("Text Styles") { RcTextDemo9() },
+                    getpc("Card") { RcTextDemo8() },
+                    getpc("Dynamic Style Text") { RcTextDemo7() },
+                    getpc("Dynamic Size Text") { RcTextDemo6() },
+                    getpc("Ellipsis Text") { RcTextDemo5() },
+                    getpc("Variable fonts Text") { RcTextDemo4() },
+                    getpc("Text Alignment") { RcTextAlignmentDemo() },
+                    getb("issue.rc") {
+                        applicationContext.resources.openRawResource(R.raw.issue).readBytes()
+                    },
+                    getpc("Alignment & Justification") { RcTextDemo3b() },
+                    getpc("Long Text Ellipsis") { RcTextDemo3c() },
+                    getpc("Line height Text") { RcTextDemo3() },
+                    getpc("Autosize Text") { RcTextDemo2() },
+                    getpc("Autosize Card") { RcTextDemo2b() },
                     getpc("Text baseline") { RcTextDemo() },
                     getpc("CountDown") { countDown() },
                     getpc("Cube 3D") { cube3d() },
+                    getpc("Cube 3D (Interactive)") { cubeInteractive() },
                     getpc("Shader Calendar") { ShaderCalendar() },
+                    getpc("Ride Share") { rideShare.rideShare() },
                 ),
             "Java..." to listOf(getp("pathTest") { pathTest() }),
         )
+
+    fun getdoc(
+        name: String,
+        color: Color = toRcColor(name, 0.1f),
+        gen: () -> RCDoc,
+    ): RemoteComposeFunc {
+        return object : RemoteComposeFunc {
+            private var buildTime: Float = 0f
+
+            @Composable override fun Run() {}
+
+            @Composable
+            override fun getDoc(): MutableState<CoreDocument?> {
+                val time = System.nanoTime()
+                val rcdoc = gen()
+                val doc = rcdoc.getDoc()
+                val doc2: MutableState<CoreDocument?> = remember {
+                    mutableStateOf(doc?.getDocument())
+                }
+                buildTime = (System.nanoTime() - time) * 1E-6f
+                return doc2
+            }
+
+            override fun getBuildTime(): Float {
+                return buildTime
+            }
+
+            override fun getColor(): Color {
+                return color
+            }
+
+            override fun toString(): String {
+                return name
+            }
+        }
+    }
 
     fun getpc(
         name: String,
@@ -267,12 +658,48 @@ class ExperimentActivity : ComponentActivity() {
         return getp(name, color) { gen().mRemoteWriter }
     }
 
+    fun getb(
+        name: String,
+        color: Color = toRcColor(name, 0.1f),
+        gen: () -> ByteArray,
+    ): RemoteComposeFunc {
+        return object : RemoteComposeFunc {
+            private var buildTime: Float = 0f
+
+            @Composable override fun Run() {}
+
+            @Composable
+            override fun getDoc(): MutableState<CoreDocument?> {
+                val time = System.nanoTime()
+                val data = gen()
+                val doc = RemoteDocument(ByteArrayInputStream(data))
+                val doc2: MutableState<CoreDocument?> = remember { mutableStateOf(doc.document) }
+                buildTime = (System.nanoTime() - time) * 1E-6f
+                return doc2
+            }
+
+            override fun getBuildTime(): Float {
+                return buildTime
+            }
+
+            override fun getColor(): Color {
+                return color
+            }
+
+            override fun toString(): String {
+                return name
+            }
+        }
+    }
+
     fun getp(
         name: String,
         color: Color = toRcColor(name, 0.1f),
         gen: () -> RemoteComposeWriter,
     ): RemoteComposeFunc {
         return object : RemoteComposeFunc {
+            private var buildTime: Float = 0f
+
             @Composable
             override fun Run() {
                 println()
@@ -280,10 +707,17 @@ class ExperimentActivity : ComponentActivity() {
 
             @Composable
             override fun getDoc(): MutableState<CoreDocument?> {
+                val time = System.nanoTime()
+
                 val doc =
                     RemoteDocument(ByteArrayInputStream(gen().buffer(), 0, gen().bufferSize()))
                 val doc2: MutableState<CoreDocument?> = remember { mutableStateOf(doc.document) }
+                buildTime = (System.nanoTime() - time) * 1E-6f
                 return doc2
+            }
+
+            override fun getBuildTime(): Float {
+                return buildTime
             }
 
             override fun getColor(): Color {
@@ -302,6 +736,8 @@ class ExperimentActivity : ComponentActivity() {
         cRun: @Composable () -> Unit,
     ): RemoteComposeFunc {
         return object : RemoteComposeFunc {
+            private var buildTime: Float = 0f
+
             @Composable
             override fun Run() {
                 cRun()
@@ -309,57 +745,26 @@ class ExperimentActivity : ComponentActivity() {
 
             @Composable
             override fun getDoc(): MutableState<CoreDocument?> {
-                return rememberRemoteDocument(cRun)
+                val time = System.nanoTime()
+                val creationDisplayInfo = RemoteCreationDisplayInfo(1000, 1000, 160, 1.0f)
+                val d =
+                    rememberRemoteDocument(creationDisplayInfo = creationDisplayInfo) {
+                        cRun.invoke()
+                    }
+                buildTime = (System.nanoTime() - time) * 1E-6f
+                return d
             }
 
             override fun getColor(): Color {
                 return color
             }
 
+            override fun getBuildTime(): Float {
+                return buildTime
+            }
+
             override fun toString(): String {
                 return name
-            }
-
-            @Composable
-            fun rememberRemoteDocument(
-                content: @Composable () -> Unit
-            ): MutableState<CoreDocument?> {
-                return rememberRemoteDocument(CoreDocument.DOCUMENT_API_LEVEL, 0, content)
-            }
-
-            @Composable
-            fun rememberRemoteDocument(
-                apiLevel: Int,
-                profiles: Int,
-                content: @Composable () -> Unit,
-            ): MutableState<CoreDocument?> {
-                val doc: MutableState<CoreDocument?> = remember { mutableStateOf(null) }
-                val density = with(LocalDensity.current) { 1.dp.toPx() * 160 }
-                val connection = CreationDisplayInfo(1000, 1000, density.toInt())
-                val done = remember { mutableStateOf(false) }
-                RemoteComposeCapture(
-                    LocalContext.current,
-                    connection,
-                    true,
-                    { view, writer ->
-                        if (!done.value) {
-                            val buffer = writer.buffer()
-                            val bufferSize = writer.bufferSize()
-                            val inputStream = ByteArrayInputStream(buffer, 0, bufferSize)
-                            val document = CoreDocument()
-                            val rcBuffer = RemoteComposeBuffer.fromInputStream(inputStream)
-                            document.initFromBuffer(rcBuffer)
-                            doc.value = document
-                            done.value = true
-                        }
-                        done.value
-                    },
-                    @Composable {},
-                    apiLevel,
-                    profiles,
-                    @Composable { content() },
-                )
-                return doc
             }
         }
     }
@@ -368,6 +773,22 @@ class ExperimentActivity : ComponentActivity() {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        Limits.ENABLE_IMAGE_URLS = true
+        Limits.ENABLE_IMAGE_FILES = true
+
+        val carLogo = BitmapFactory.decodeResource(getResources(), R.drawable.car_logo)
+        val carDriver = BitmapFactory.decodeResource(getResources(), R.drawable.car_driver)
+        val carIcon = BitmapFactory.decodeResource(getResources(), R.drawable.car_icon)
+        rideShare.setBitmaps(carLogo, carDriver, carIcon)
+
+        val rawDocs = getRawRcDocs()
+        val rawFuncs = rawDocs.map { rawDoc ->
+            getb("${rawDoc.name}.rc") {
+                resources.openRawResource(rawDoc.id).use { it.readBytes() }
+            }
+        }
+        subMenus = subMenus + ("Raw..." to rawFuncs)
 
         val fullList = cmap.toMutableList()
         fullList.addAll(subMenus.values.flatten())
@@ -384,10 +805,14 @@ class ExperimentActivity : ComponentActivity() {
             val showComposeStr = extra.getString(showComposeKey)
             val showComposePlayerStr = extra.getString(showComposePlayerKey)
             val showOrigamiStr = extra.getString(showOrigamiKey)
+            val data = extra.getByteArray("RC_DOC_DATA")
             showCompose = "true".equals(showComposeStr)
             showComposePlayer = "true".equals(showComposePlayerStr)
             showOrigami = "true".equals(showOrigamiStr)
             setTitle(composeName)
+            if (data != null) {
+                cfunc = RamDoc(data, composeName.toString())
+            }
             if (composeName?.endsWith("...") == true) {
                 menu = subMenus.get(composeName) ?: menu
             } else {
@@ -495,9 +920,80 @@ class ExperimentActivity : ComponentActivity() {
             }
         }
     }
+
+    fun setLauncherDoc(doc: RemoteComposeBuffer) {
+        ExperimentRecyclerActivity.sCurrentBuffer = doc
+        println("setLauncherDoc")
+        val appWidgetManager = AppWidgetManager.getInstance(applicationContext)
+        val buffer = doc.buffer
+        val bufferSize = doc.buffer.size
+        val bytes = ByteArray(bufferSize)
+        ByteArrayInputStream(buffer.buffer, 0, bufferSize).read(bytes)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val drawInstruction = RemoteViews.DrawInstructions.Builder(listOf(bytes)).build()
+            val remoteViews = RemoteViews(drawInstruction)
+            val intent =
+                Intent(this, ExperimentWidgetProvider::class.java).apply {
+                    action = "com.example.ACTION_VIEW_CLICKED"
+                }
+
+            val pendingIntent =
+                PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_MUTABLE)
+            val id = 567
+            remoteViews.setOnClickPendingIntent(id, pendingIntent)
+            appWidgetManager.updateAppWidget(ExperimentWidgetProvider.sAppWidgetIds, remoteViews)
+            println("update widget ")
+        } else {
+            println("VERSION.SDK_INT < VANILLA_ICE_CREAM")
+        }
+    }
+
+    fun asNotification(doc: RemoteComposeBuffer) {
+        println("asNotification")
+        val buffer = doc.buffer
+        val bufferSize = doc.buffer.size
+        val bytes = ByteArray(bufferSize)
+        ByteArrayInputStream(buffer.buffer, 0, bufferSize).read(bytes)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            val drawInstruction =
+                RemoteViews.DrawInstructions.Builder(java.util.List.of<ByteArray?>(bytes)).build()
+            val remoteViews = RemoteViews(drawInstruction)
+            Log.v("MAIN", "created RemoteViews")
+            val intent = Intent(this, this.javaClass)
+            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            val pendingIntent =
+                PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+
+            val builder =
+                NotificationCompat.Builder(this, ExperimentRecyclerActivity.CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_launcher_background)
+                    .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(remoteViews)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(pendingIntent)
+                    .setAutoCancel(true)
+
+            val notificationManager = NotificationManagerCompat.from(this)
+            if (
+                ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                Log.e("MAIN", "Permission not granted")
+                return
+            }
+            notificationManager.notify(
+                ExperimentRecyclerActivity.sNotificationId++,
+                builder.build(),
+            )
+        } else {
+            println("VERSION.SDK_INT < VANILLA_ICE_CREAM")
+        }
+    }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 @Composable
 fun DisplayControls(fileReady: Boolean, name: String, func: RemoteComposeFunc, context: Context) {
     val orientation = LocalConfiguration.current.orientation
@@ -506,7 +1002,9 @@ fun DisplayControls(fileReady: Boolean, name: String, func: RemoteComposeFunc, c
         var playbackTheme by remember { mutableIntStateOf(Theme.UNSPECIFIED) }
         var debugMode by remember { mutableIntStateOf(0) }
         var documentWidth = remember { mutableIntStateOf(300) }
-        var documentHeight = remember { mutableIntStateOf(300) }
+        var documentHeight = remember { mutableIntStateOf(600) }
+        var offsetX = remember { mutableIntStateOf(0) }
+        var offsetY = remember { mutableIntStateOf(0) }
         val currentDocument = func.getDoc()
 
         if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -514,6 +1012,8 @@ fun DisplayControls(fileReady: Boolean, name: String, func: RemoteComposeFunc, c
                 DocumentView(
                     documentWidth,
                     documentHeight,
+                    offsetX,
+                    offsetY,
                     currentDocument,
                     playbackTheme,
                     debugMode,
@@ -524,6 +1024,8 @@ fun DisplayControls(fileReady: Boolean, name: String, func: RemoteComposeFunc, c
                 DocumentView(
                     documentWidth,
                     documentHeight,
+                    offsetX,
+                    offsetY,
                     currentDocument,
                     playbackTheme,
                     debugMode,
@@ -549,58 +1051,147 @@ inline fun <reified Activity : ComponentActivity> Context.getActivity(): Activit
 
 val shaderControl: (String) -> Boolean = { true }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 @Composable
 private fun DocumentView(
     documentWidth: MutableState<Int>,
     documentHeight: MutableState<Int>,
+    offsetX: MutableState<Int>,
+    offsetY: MutableState<Int>,
     currentDocument: MutableState<CoreDocument?>,
     playbackTheme: Int,
     debugMode: Int,
 ) {
-    Box {
+    // Internal states to track the drag position/size
+    var dragWidth by remember { mutableFloatStateOf(documentWidth.value.toFloat()) }
+    var dragHeight by remember { mutableFloatStateOf(documentHeight.value.toFloat()) }
+    var dragOffsetX by remember { mutableFloatStateOf(offsetX.value.toFloat()) }
+    var dragOffsetY by remember { mutableFloatStateOf(offsetY.value.toFloat()) }
+
+    // Keep internal states in sync if document dimensions are changed elsewhere
+    LaunchedEffect(documentWidth.value, documentHeight.value, offsetX.value, offsetY.value) {
+        dragWidth = documentWidth.value.toFloat()
+        dragHeight = documentHeight.value.toFloat()
+        dragOffsetX = offsetX.value.toFloat()
+        dragOffsetY = offsetY.value.toFloat()
+    }
+
+    Box(Modifier.padding(40.dp)) {
+        // Optional visual indicator if deferred resizing
+        if (!INSTANT_RESIZE) {
+            Box(
+                Modifier.offset {
+                        IntOffset(dragOffsetX.dp.toPx().toInt(), dragOffsetY.dp.toPx().toInt())
+                    }
+                    .size(dragWidth.dp, dragHeight.dp)
+                    .background(Color.Blue.copy(alpha = 0.2f))
+            )
+        }
+
         AndroidView(
-            modifier = Modifier.size(documentWidth.value.dp, documentHeight.value.dp),
+            modifier =
+                Modifier.offset {
+                        IntOffset(offsetX.value.dp.toPx().toInt(), offsetY.value.dp.toPx().toInt())
+                    }
+                    .size(documentWidth.value.dp, documentHeight.value.dp),
             factory = {
                 val player = RemoteComposePlayer(it)
+                player.setShaderControl(shaderControl)
                 if (currentDocument.value != null) {
                     player.setDocument(RemoteDocument(currentDocument.value!!))
                 }
-                player.setShaderControl(shaderControl)
                 player.addIdActionListener { _id, _metadata -> println("click $_id $_metadata") }
                 player
             },
             update = {
                 it.setTheme(playbackTheme)
-                if (currentDocument.value != null) {
+                it.setDebug(debugMode)
+                if (
+                    currentDocument.value != null && it.document?.document != currentDocument.value
+                ) {
                     it.setDocument(RemoteDocument(currentDocument.value!!))
                 }
-                it.setDebug(debugMode)
             },
         )
 
+        // Bottom-right handle
         Box(
             Modifier.offset {
                     IntOffset(
-                        documentWidth.value.dp.toPx().toInt(),
-                        documentHeight.value.dp.toPx().toInt(),
+                        (dragOffsetX + dragWidth).dp.toPx().toInt(),
+                        (dragOffsetY + dragHeight).dp.toPx().toInt(),
                     )
                 }
                 .background(Color.Green)
                 .size(30.dp)
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        documentWidth.value += dragAmount.x.toDp().value.toInt()
-                        documentHeight.value += dragAmount.y.toDp().value.toInt()
-                    }
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragWidth += dragAmount.x.toDp().value
+                            dragHeight += dragAmount.y.toDp().value
+                            if (INSTANT_RESIZE) {
+                                documentWidth.value = dragWidth.toInt()
+                                documentHeight.value = dragHeight.toInt()
+                            }
+                        },
+                        onDragEnd = {
+                            if (!INSTANT_RESIZE) {
+                                documentWidth.value = dragWidth.toInt()
+                                documentHeight.value = dragHeight.toInt()
+                            }
+                        },
+                    )
+                }
+        )
+
+        // Top-left handle
+        Box(
+            Modifier.offset {
+                    IntOffset(
+                        (dragOffsetX).dp.toPx().toInt() - 30.dp.toPx().toInt(),
+                        (dragOffsetY).dp.toPx().toInt() - 30.dp.toPx().toInt(),
+                    )
+                }
+                .background(Color.Red)
+                .size(30.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val dx = dragAmount.x.toDp().value
+                            val dy = dragAmount.y.toDp().value
+                            dragOffsetX += dx
+                            dragOffsetY += dy
+                            dragWidth -= dx
+                            dragHeight -= dy
+                            if (INSTANT_RESIZE) {
+                                offsetX.value = dragOffsetX.toInt()
+                                offsetY.value = dragOffsetY.toInt()
+                                documentWidth.value = dragWidth.toInt()
+                                documentHeight.value = dragHeight.toInt()
+                            }
+                        },
+                        onDragEnd = {
+                            if (!INSTANT_RESIZE) {
+                                offsetX.value = dragOffsetX.toInt()
+                                offsetY.value = dragOffsetY.toInt()
+                                documentWidth.value = dragWidth.toInt()
+                                documentHeight.value = dragHeight.toInt()
+                            }
+                        },
+                    )
                 }
         )
     }
 }
 
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 @SuppressLint("AutoboxingStateValueProperty")
-@Suppress("RestrictedApiAndroidX")
 @Composable
 fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
     if (fileReady) {
@@ -611,6 +1202,7 @@ fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
         val currentDocument = func.getDoc() // remember(func) {  }
         val stats = currentDocument.value?.stats
         val docSize = currentDocument.value?.let { docSize(it) }
+        val buildTime = currentDocument.value?.let { build(func) }
         val zipSize = currentDocument.value?.let { compressDocSize(it) }
         val playerRef = remember { mutableStateOf<RemoteComposePlayer?>(null) }
         val evalTime = remember { mutableFloatStateOf(0f) }
@@ -627,10 +1219,10 @@ fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
                 modifier = Modifier.size(documentWidth.dp, documentHeight.dp),
                 factory = {
                     val player = RemoteComposePlayer(it)
+                    player.setShaderControl(shaderControl)
                     if (currentDocument.value != null) {
                         player.setDocument(RemoteDocument(currentDocument.value!!))
                     }
-                    player.setShaderControl(shaderControl)
                     playerRef.value = player
                     player.addIdActionListener { _id, _metadata ->
                         println("click $_id $_metadata")
@@ -639,7 +1231,10 @@ fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
                 },
                 update = {
                     it.setTheme(playbackTheme)
-                    if (currentDocument.value != null) {
+                    if (
+                        currentDocument.value != null &&
+                            it.document?.document != currentDocument.value
+                    ) {
                         it.setDocument(RemoteDocument(currentDocument.value!!))
                     }
                     it.setDebug(debugMode)
@@ -648,6 +1243,16 @@ fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
 
             if (stats != null) {
                 LazyColumn {
+                    item {
+                        Row() {
+                            Text(
+                                text = "Build ",
+                                modifier = Modifier.fillMaxWidth(0.6f),
+                                textAlign = TextAlign.Right,
+                            )
+                            Text(text = "%.2f".format(buildTime) + "ms")
+                        }
+                    }
                     item {
                         Row() {
                             Text(
@@ -711,7 +1316,9 @@ fun DisplayStats(fileReady: Boolean, func: RemoteComposeFunc) {
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 @Composable
 fun DisplayDoc(fileReady: Boolean, func: RemoteComposeFunc) {
     if (fileReady) {
@@ -721,16 +1328,16 @@ fun DisplayDoc(fileReady: Boolean, func: RemoteComposeFunc) {
         var documentHeight by remember { mutableIntStateOf(300) }
         val currentDocument = func.getDoc() // remember(func) {  }
         val textDoc = currentDocument.value?.toNestedString()
-
+        Log.v("MAIN", textDoc.toString())
         Column {
             AndroidView(
                 modifier = Modifier.size(documentWidth.dp, documentHeight.dp),
                 factory = {
                     val player = RemoteComposePlayer(it)
+                    player.setShaderControl(shaderControl)
                     if (currentDocument.value != null) {
                         player.setDocument(RemoteDocument(currentDocument.value!!))
                     }
-                    player.setShaderControl(shaderControl)
                     player.addIdActionListener { _id, _metadata ->
                         println("click $_id $_metadata")
                     }
@@ -738,7 +1345,10 @@ fun DisplayDoc(fileReady: Boolean, func: RemoteComposeFunc) {
                 },
                 update = {
                     it.setTheme(playbackTheme)
-                    if (currentDocument.value != null) {
+                    if (
+                        currentDocument.value != null &&
+                            it.document?.document != currentDocument.value
+                    ) {
                         it.setDocument(RemoteDocument(currentDocument.value!!))
                     }
                     it.setDebug(debugMode)
@@ -758,7 +1368,10 @@ fun DisplayDoc(fileReady: Boolean, func: RemoteComposeFunc) {
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation, remote-creation-core,
+// remote-player-core, remote-player-view
 @Composable
 fun DisplayMain(
     fileReady: Boolean,
@@ -781,60 +1394,61 @@ fun DisplayMain(
         }
         println("launching $func")
         if (fileReady && showOrigami) {
-            Box(modifier = Modifier.background(Color(0xFFFFFFFF)).fillMaxHeight(0.5f)) {
-                // Button(onClick = { /*TODO*/}) { Text(text = "hello world") }
-                val currentDocument = func.getDoc() // remember(func) {  }
+            Row {
+                Box(modifier = Modifier.background(Color(0xFF0FFFFF))) { // .fillMaxHeight(0.5f)) {
+                    // Button(onClick = { /*TODO*/}) { Text(text = "hello world") }
+                    val currentDocument = func.getDoc() // remember(func) {  }
 
-                AndroidView(
-                    modifier = Modifier.size(documentWidth.dp, documentHeight.dp),
-                    factory = {
-                        val player = RemoteComposePlayer(it)
-                        if (currentDocument.value != null) {
-                            player.setDocument(RemoteDocument(currentDocument.value!!))
-                        }
-                        player.setShaderControl(shaderControl)
-                        player.addIdActionListener { _id, _metadata ->
-                            id = _id
-                            metadata = _metadata ?: "empty"
-                        }
+                    AndroidView(
+                        modifier = Modifier, // .size(documentWidth.dp, documentHeight.dp),
+                        factory = {
+                            val player = RemoteComposePlayer(it)
+                            player.setShaderControl(shaderControl)
+                            if (currentDocument.value != null) {
+                                player.setDocument(RemoteDocument(currentDocument.value!!))
+                            }
+                            player.addIdActionListener { _id, _metadata ->
+                                id = _id
+                                metadata = _metadata ?: "empty"
+                            }
 
-                        player
-                    },
-                    update = {
-                        it.setTheme(playbackTheme)
-                        if (currentDocument.value != null) {
-                            it.setDocument(RemoteDocument(currentDocument.value!!))
-                        }
-                        it.setDebug(debugMode)
-                    },
-                )
+                            player
+                        },
+                        update = {
+                            it.setTheme(playbackTheme)
+                            it.setDebug(debugMode)
+                            if (
+                                currentDocument.value != null &&
+                                    it.document?.document != currentDocument.value
+                            ) {
+                                it.setDocument(RemoteDocument(currentDocument.value!!))
+                            }
+                        },
+                    )
+                }
             }
         } else {
             Text(if (showOrigami) "Waiting for file..." else "RC not shown")
         }
-        if (showComposePlayer) {
-            //            Text("Compose player:")
-            //            Box(modifier = Modifier
-            //                .background(Color(0xFFFFFFFF))
-            //            ) {
-            //                val currentDocument = func.getDoc()
-            //                currentDocument.value?.let {
-            //                    RemoteDocumentPlayer(
-            //                        it,
-            //                        documentWidth = documentWidth,
-            //                        documentHeight = documentHeight,
-            //                    ) { _, _, _ -> }
-            //                }
-            //            }
-        }
+
         if (showCompose) {
             Text("Direct Compose:")
             Box(modifier = Modifier.background(Color.LightGray)) { func.Run() }
         }
+        val doc = func.getDoc()
+        Row {
+            val activity = LocalContext.current.getActivity<ExperimentActivity>()
+            Button(onClick = { activity?.setLauncherDoc(doc.value?.buffer!!) }) { Text("Launcher") }
+            Button(onClick = { activity?.asNotification(doc.value?.buffer!!) }) {
+                Text("Notification")
+            }
+        }
     }
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 interface RemoteComposeFunc {
     @Composable fun Run()
 
@@ -843,9 +1457,13 @@ interface RemoteComposeFunc {
     fun getColor(): Color
 
     @Composable fun getDoc(): MutableState<CoreDocument?>
+
+    fun getBuildTime(): Float
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 @Composable
 fun RemoteComposableMenu(
     map: List<RemoteComposeFunc>,
@@ -858,22 +1476,48 @@ fun RemoteComposableMenu(
             debugCompose: Boolean,
         ) -> Unit,
 ) {
+    var showRawDialog by remember { mutableStateOf(false) }
+    var showOrigami by remember { mutableStateOf(DEFAULT_SHOW_REMOTE) }
+    var showCompose by remember { mutableStateOf(DEFAULT_SHOW_COMPOSE) }
+    var showComposePlayer by remember { mutableStateOf(DEFAULT_SHOW_COMPOSE_PLAYER) }
+    var debugCompose by remember { mutableStateOf(DEFAULT_DEBUG_REMOTE_COMPOSE) }
+    val resources = LocalResources.current
+
+    if (showRawDialog) {
+        RawRcSelectionDialog(
+            onDismiss = { showRawDialog = false },
+            onSelect = { doc ->
+                showRawDialog = false
+
+                val data = resources.openRawResource(doc.id).use { it.readBytes() }
+                act(
+                    RamDoc(data, "${doc.name}.rc"),
+                    showOrigami,
+                    showCompose,
+                    showComposePlayer,
+                    debugCompose,
+                )
+            },
+        )
+    }
+
     Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-        var showOrigami by remember { mutableStateOf(DEFAULT_SHOW_REMOTE) }
-        var showCompose by remember { mutableStateOf(DEFAULT_SHOW_COMPOSE) }
-        var showComposePlayer by remember { mutableStateOf(DEFAULT_SHOW_COMPOSE_PLAYER) }
-        var debugCompose by remember { mutableStateOf(DEFAULT_DEBUG_REMOTE_COMPOSE) }
         LazyVerticalGrid(columns = GridCells.Adaptive(minSize = 170.dp)) {
             items(map.size) { i ->
+                val item = map[i]
                 var c = ButtonDefaults.buttonColors() // backgroundColor = map[i].getColor())
                 Button(
                     modifier = Modifier.padding(2.dp),
                     colors = c,
                     onClick = {
-                        act(map[i], showOrigami, showCompose, showComposePlayer, debugCompose)
+                        if (item.toString() == "Raw...") {
+                            showRawDialog = true
+                        } else {
+                            act(item, showOrigami, showCompose, showComposePlayer, debugCompose)
+                        }
                     },
                 ) {
-                    Text(map[i].toString(), modifier = Modifier.padding(2.dp))
+                    Text(item.toString(), modifier = Modifier.padding(2.dp))
                 }
             }
         }
@@ -889,7 +1533,56 @@ fun RemoteComposableMenu(
             Text("Debug:")
             Checkbox(checked = debugCompose, onCheckedChange = { debugCompose = it })
         }
+        val resolver = LocalContext.current.contentResolver
+        val context = LocalContext.current
+
+        val pickPictureLauncher =
+            rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { imageUri ->
+                if (imageUri != null) {
+                    Log.v("main", "Selected image: $imageUri")
+
+                    var fis = resolver.openInputStream(imageUri)
+                    val size = fis?.available()
+                    val data = ByteArray(size!!)
+                    fis?.read(data)
+                    fis?.close()
+                    // sendToPlayerViaIntent(context, data = data, "test.rc")
+                    setToSelfViaIntent(context, data = data, "test.rc")
+                }
+            }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(onClick = { showRawDialog = true }) { Text("Raw .rc...") }
+            Button(onClick = { pickPictureLauncher.launch("*/*") }) { Text("Load...") }
+        }
     }
+}
+
+fun sendToPlayerViaIntent(context: Context, data: ByteArray?, name: String?) {
+    val intent = Intent(Intent.ACTION_VIEW)
+    intent.putExtra("RC_DOC_NAME", name)
+    intent.putExtra("RC_DOC_DATA", data)
+    intent.setType("application/remote-compose-doc")
+    context.startActivity(Intent.createChooser(intent, "Open with…"))
+}
+
+private fun setToSelfViaIntent(context: Context, data: ByteArray?, name: String?) {
+    val intent = Intent(context, ExperimentActivity::class.java)
+    val composeKey = "USE_COMPOSE"
+    val showComposeKey = "SHOW_COMPOSE"
+    val showComposePlayerKey = "SHOW_COMPOSE_PLAYER"
+    val showOrigamiKey = "SHOW_ORIGAMI"
+    val debugComposeKey = "DEBUG_ORIGAMI"
+    intent.putExtra(composeKey, name)
+    intent.putExtra(showComposeKey, true)
+    intent.putExtra(showComposePlayerKey, true)
+    intent.putExtra(showOrigamiKey, true)
+    intent.putExtra(debugComposeKey, true)
+    intent.putExtra("RC_DOC_DATA", data)
+    context.startActivity(intent)
 }
 
 fun toRcColor(str: String, sat: Float = .5f): Color {
@@ -901,14 +1594,25 @@ fun toRcColor(str: String, sat: Float = .5f): Color {
     return c
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 fun docSize(doc: CoreDocument): Int {
     val wb = doc.buffer.buffer
     val len = wb.size
     return len
 }
 
-@Suppress("RestrictedApiAndroidX")
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
+fun build(doc: RemoteComposeFunc): Float {
+    return doc.getBuildTime()
+}
+
+@Suppress(
+    "RestrictedApiAndroidX"
+) // Referring to rememberRemoteDocument, remote-core, remote-creation
 fun compressDocSize(doc: CoreDocument): Int {
     val wb = doc.buffer.buffer
     val len = wb.size

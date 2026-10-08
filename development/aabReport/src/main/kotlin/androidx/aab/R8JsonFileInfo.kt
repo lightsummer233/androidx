@@ -16,7 +16,6 @@
 
 package androidx.aab
 
-import androidx.aab.cli.VERBOSE
 import com.android.tools.r8.metadata.R8BuildMetadata
 import java.io.InputStream
 
@@ -64,11 +63,11 @@ private constructor(
     val dexShas: Set<String>,
     val startupDexShas: Set<String>,
     val optimizationEnabled: Boolean,
-    val optimizationDisablePercent: Float,
+    val optimizationDisablePercent: Float?,
     val obfuscationEnabled: Boolean,
-    val obfuscationDisabledPercent: Float,
+    val obfuscationDisabledPercent: Float?,
     val shrinkingEnabled: Boolean,
-    val shrinkingDisabledPercent: Float,
+    val shrinkingDisabledPercent: Float?,
     val optimizedResourceShrinkingEnabled: Boolean?,
     val fullMode: Boolean,
 ) {
@@ -86,11 +85,11 @@ private constructor(
                 compiler = Compiler.D8,
                 dexShas = emptySet(),
                 optimizationEnabled = false,
-                optimizationDisablePercent = 100.0f,
+                optimizationDisablePercent = null,
                 obfuscationEnabled = false,
-                obfuscationDisabledPercent = 100.0f,
+                obfuscationDisabledPercent = null,
                 shrinkingEnabled = false,
-                shrinkingDisabledPercent = 100.0f,
+                shrinkingDisabledPercent = null,
                 optimizedResourceShrinkingEnabled = false,
                 fullMode = false,
                 startupDexShas = setOf(),
@@ -115,9 +114,9 @@ private constructor(
                 optimizationEnabled = metadata.optionsMetadata.isOptimizationsEnabled,
                 obfuscationEnabled = metadata.optionsMetadata.isObfuscationEnabled,
                 shrinkingEnabled = metadata.optionsMetadata.isShrinkingEnabled,
-                optimizationDisablePercent = metadata.statsMetadata.noOptimizationPercentage,
-                obfuscationDisabledPercent = metadata.statsMetadata.noObfuscationPercentage,
-                shrinkingDisabledPercent = metadata.statsMetadata.noShrinkingPercentage,
+                optimizationDisablePercent = metadata.statsMetadata?.noOptimizationPercentage,
+                obfuscationDisabledPercent = metadata.statsMetadata?.noObfuscationPercentage,
+                shrinkingDisabledPercent = metadata.statsMetadata?.noShrinkingPercentage,
                 optimizedResourceShrinkingEnabled =
                     metadata.resourceOptimizationMetadata?.isOptimizedShrinkingEnabled,
                 fullMode = !metadata.optionsMetadata.isProGuardCompatibilityModeEnabled,
@@ -126,40 +125,53 @@ private constructor(
             )
         }
 
-        val CSV_TITLES =
+        val CSV_COLUMNS =
             listOf(
-                "r8json_optimizationEnabled",
-                "r8json_obfuscationEnabled",
-                "r8json_shrinkingEnabled",
-                "r8json_fullMode",
-                "r8json_optimizationDisablePercent",
-                "r8json_obfuscationDisablePercent",
-                "r8json_shrinkingDisablePercent",
-            ) +
-                if (VERBOSE) {
-                    listOf("r8json_sortedDexChecksumsSha256")
-                } else {
-                    emptyList()
-                }
-
-        fun R8JsonFileInfo?.csvEntries(): List<String> {
-            return listOf(
-                this?.optimizationEnabled.toString(),
-                this?.obfuscationEnabled.toString(),
-                this?.shrinkingEnabled.toString(),
-                this?.fullMode.toString(),
-                this?.optimizationDisablePercent.toString(),
-                this?.obfuscationDisabledPercent.toString(),
-                this?.shrinkingDisabledPercent.toString(),
-            ) +
-                if (VERBOSE) {
-                    listOf(
-                        this?.dexShas?.sorted()?.joinToString(separator = INTERNAL_CSV_SEPARATOR)
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_optimizationEnabled",
+                    description = "Is optimization enabled?",
+                    calculate = { it?.optimizationEnabled.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_obfuscation",
+                    description = "Is obfuscation enabled?",
+                    calculate = { it?.obfuscationEnabled.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_shrinkingEnabled",
+                    description = "Is shrinking enabled?",
+                    calculate = { it?.shrinkingEnabled.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_fullMode",
+                    description = "Is full mode enabled?",
+                    calculate = { it?.fullMode.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_optimizationDisablePercent",
+                    description = "Optimization disabled percent",
+                    calculate = { it?.optimizationDisablePercent.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_obfuscationDisablePercent",
+                    description = "Obfuscation disabled percent",
+                    calculate = { it?.obfuscationDisabledPercent.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_shrinkingDisablePercent",
+                    description = "Shrinking disabled percent",
+                    calculate = { it?.shrinkingDisabledPercent.toString() },
+                ),
+                CsvColumn<R8JsonFileInfo?>(
+                    "r8json_sortedDexChecksumsSha256",
+                    description =
+                        "Sorted list of dex sha256 checksums - can be validated against content of dex",
+                    requiresVerbose = true,
+                    calculate = {
+                        it?.dexShas?.sorted()?.joinToString(separator = INTERNAL_CSV_SEPARATOR)
                             ?: "null"
-                    )
-                } else {
-                    emptyList()
-                }
-        }
+                    },
+                ),
+            )
     }
 }

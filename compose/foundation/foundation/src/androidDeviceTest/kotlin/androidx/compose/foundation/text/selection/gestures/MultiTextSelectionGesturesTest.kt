@@ -69,7 +69,7 @@ internal class MultiTextSelectionGesturesTest : TextSelectionGesturesTest() {
                     textToolbar = textToolbar,
                     spyTextActionModeCallback = spyTextActionModeCallback,
                     hapticFeedback = hapticFeedback,
-                    getActual = { selection.value },
+                    getActual = { state.selection },
                 ) {
                 override fun subAssert() {
                     Truth.assertAbout(MultiSelectionSubject.withContent(texts.value))
@@ -127,6 +127,32 @@ internal class MultiTextSelectionGesturesTest : TextSelectionGesturesTest() {
         asserter.applyAndAssert { selection = 23.collapsed }
 
         mouseDragTo(characterPosition(offset = 24))
+
+        asserter.applyAndAssert { selection = 23 to 24 }
+
+        performTouchGesture {
+            swipe(start = bounds.center, end = bounds.bottomCenter + Offset(0f, 10f))
+        }
+
+        asserter.applyAndAssert {
+            selectionHandlesShown = true
+
+            // only difference from the parent function, the selection is empty,
+            // so the toolbar for copying won't appear.
+            textToolbarShown = false
+        }
+    }
+
+    @Test
+    override fun whenTrackpadCollapsedSelectionAcrossLines_thenTouch_showUi() {
+        performTrackpadGesture {
+            moveTo(centerEnd)
+            press()
+        }
+
+        asserter.applyAndAssert { selection = 23.collapsed }
+
+        trackpadDragTo(characterPosition(offset = 24))
 
         asserter.applyAndAssert { selection = 23 to 24 }
 

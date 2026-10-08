@@ -17,15 +17,28 @@
 
 package androidx.xr.arcore.openxr
 
+import androidx.xr.arcore.runtime.SpatialAnnotationId
+import androidx.xr.arcore.runtime.SpatialAnnotationQuadAlignment
 import androidx.xr.arcore.runtime.Trackable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Object that holds resources that are used in the XR session. */
-internal class XrResources {
+internal class XrResources(timeSource: OpenXrTimeSource) {
     /** Map of native trackable pointer to [androidx.xr.arcore.runtime.Trackable]. */
     private val _trackablesMap = ConcurrentHashMap<Long, Trackable>()
     val trackablesMap: Map<Long, Trackable> = _trackablesMap
+
+    /** Configuration and handle for a spatial annotation. */
+    internal data class SpatialAnnotationConfig(
+        val handle: Long,
+        val alignment: SpatialAnnotationQuadAlignment? = null,
+    )
+
+    /** Map of spatial annotation id to its native tracking configuration. */
+    private val _annotationConfigs =
+        ConcurrentHashMap<SpatialAnnotationId, SpatialAnnotationConfig>()
+    val annotationConfigs: Map<SpatialAnnotationId, SpatialAnnotationConfig> = _annotationConfigs
 
     /** List of [Updatable]s that are updated every frame. */
     private val _updatables = CopyOnWriteArrayList<Updatable>()
@@ -49,11 +62,11 @@ internal class XrResources {
     /** The data of face */
     val userFace: OpenXrFace
 
-    /** The data of the Earth */
-    val earth: OpenXrEarth = OpenXrEarth(this)
+    /** The data of Geospatial */
+    val geospatial: OpenXrGeospatial = OpenXrGeospatial(this, timeSource)
 
-    val leftDepthMap: OpenXrDepthMap
-    val rightDepthMap: OpenXrDepthMap
+    val leftDepth: OpenXrDepth
+    val rightDepth: OpenXrDepth
 
     init {
         this.leftEye = OpenXrEye()
@@ -63,8 +76,8 @@ internal class XrResources {
         this.arDevice = OpenXrDevice()
         this.leftRenderViewpoint = OpenXrRenderViewpoint()
         this.rightRenderViewpoint = OpenXrRenderViewpoint()
-        this.leftDepthMap = OpenXrDepthMap(/* viewIndex= */ 0)
-        this.rightDepthMap = OpenXrDepthMap(/* viewIndex= */ 1)
+        this.leftDepth = OpenXrDepth(/* viewIndex= */ 0)
+        this.rightDepth = OpenXrDepth(/* viewIndex= */ 1)
         this.userFace = OpenXrFace()
     }
 
@@ -72,9 +85,7 @@ internal class XrResources {
         _trackablesMap[trackableId] = trackable
     }
 
-    internal fun removeTrackable(trackableId: Long) {
-        _trackablesMap.remove(trackableId)
-    }
+    internal fun removeTrackable(trackableId: Long): Trackable? = _trackablesMap.remove(trackableId)
 
     internal fun addUpdatable(updatable: Updatable) {
         _updatables.add(updatable)
@@ -84,7 +95,24 @@ internal class XrResources {
         _updatables.remove(updatable)
     }
 
+    /**
+     * Registers [handle] as the native tracking handle for [id].
+     *
+     * @return the handle previously registered for [id], or null if there was none. The caller is
+     *   responsible for stopping the returned handle natively so it is not leaked.
+     */
+    internal fun addAnnotationHandle(
+        id: SpatialAnnotationId,
+        handle: Long,
+        alignment: SpatialAnnotationQuadAlignment? = null,
+    ): Long? = _annotationConfigs.put(id, SpatialAnnotationConfig(handle, alignment))?.handle
+
+    internal fun removeAnnotationHandle(id: SpatialAnnotationId): Long? {
+        return _annotationConfigs.remove(id)?.handle
+    }
+
     internal fun clear() {
+        _annotationConfigs.clear()
         _trackablesMap.clear()
         _updatables.clear()
     }

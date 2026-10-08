@@ -47,9 +47,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.util.fastFlatMap
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastMapNotNull
+import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.material3.ButtonDefaults.buttonColors
 import androidx.wear.compose.material3.internal.Icons
 import androidx.wear.compose.material3.internal.Plurals
@@ -96,21 +99,37 @@ import java.util.Locale
  *
  * This component is designed to take most/all of the screen and utilizes large fonts.
  *
+ * For custom backgrounds like gradients or images wrap the TimePicker in a MaterialTheme with the
+ * colorScheme background set to [Color.Unspecified].
+ *
  * Example of a [TimePicker]:
  *
  * @sample androidx.wear.compose.material3.samples.TimePickerSample
+ *
+ * ![TimePickerSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TimePickerSample_CompositeImage.png)
  *
  * Example of a [TimePicker] with seconds:
  *
  * @sample androidx.wear.compose.material3.samples.TimePickerWithSecondsSample
  *
+ * ![TimePickerWithSecondsSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TimePickerWithSecondsSample_CompositeImage.png)
+ *
  * Example of a 12 hour clock [TimePicker]:
  *
  * @sample androidx.wear.compose.material3.samples.TimePickerWith12HourClockSample
  *
+ * ![TimePickerWith12HourClockSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TimePickerWith12HourClockSample_CompositeImage.png)
+ *
  * Example of a [TimePicker] with just minutes and seconds:
  *
  * @sample androidx.wear.compose.material3.samples.TimePickerWithMinutesAndSecondsSample
+ *
+ * ![TimePickerWithMinutesAndSecondsSample Composite
+ * Image](https://developer.android.com/wear/images/design/WearComposeM3_TimePickerWithMinutesAndSecondsSample_CompositeImage.png)
+ *
  * @param initialTime The initial time to be displayed in the TimePicker.
  * @param onTimePicked The callback that is called when the user confirms the time selection. It
  *   provides the selected time as [LocalTime]. Note that any time components not displayed in the
@@ -137,6 +156,8 @@ public fun TimePicker(
     colors: TimePickerColors = TimePickerDefaults.timePickerColors(),
     initialSelection: TimePickerSelection = TimePickerDefaults.timePickerSelection(timePickerType),
 ) {
+    StatusBarSuppression()
+
     val inspectionMode = LocalInspectionMode.current
     val fullyDrawn = remember { Animatable(if (inspectionMode) 1f else 0f) }
 
@@ -281,11 +302,11 @@ public fun TimePicker(
                         TimePickerSelection.Second -> secondString
                         TimePickerSelection.None ->
                             if (touchExplorationServicesEnabled) instructionHeadingString else ""
-                        else -> ""
+                        else -> null
                     }
 
                 FadeLabel(
-                    text = heading,
+                    text = heading ?: "",
                     animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
                     modifier =
                         Modifier.height(headingHeight)
@@ -295,7 +316,13 @@ public fun TimePicker(
                             )
                             .fillMaxWidth()
                             .align(Alignment.CenterHorizontally)
-                            .semantics(mergeDescendants = true) { heading() },
+                            .then(
+                                if (heading != null) {
+                                    Modifier.semantics(mergeDescendants = true) { heading() }
+                                } else {
+                                    Modifier.drawWithContent {}.clearAndSetSemantics {}
+                                }
+                            ),
                     color = colors.pickerLabelColor,
                     style = layoutConfig.labelTextStyle,
                     maxLines = maxTextLines,
@@ -360,8 +387,20 @@ public fun TimePicker(
         }
     }
 
+    val isReduceMotionEnabled = LocalReduceMotion.current
+
     if (!inspectionMode) {
-        LaunchedEffect(Unit) { fullyDrawn.animateTo(1f) }
+        LaunchedEffect(Unit) {
+            if (isReduceMotionEnabled) {
+                // Await one frame to allow the ScalingLazyColumn layout positioning to settle
+                // silently before revealing the UI, avoiding a 1-frame visual stutter where
+                // static elements (like the colon separator) appear before the digit columns.
+                withFrameNanos {}
+                fullyDrawn.snapTo(1f)
+            } else {
+                fullyDrawn.animateTo(1f)
+            }
+        }
     }
 }
 
@@ -1333,7 +1372,11 @@ internal fun groupTimeParts(parts: List<TimePatternPart>): List<TimeLayoutElemen
  * [TimePatternPart]s. It also inserts a space literal between any two consecutive components that
  * don't have a literal separator.
  */
-internal fun parsePattern(pattern: String): List<TimePatternPart> {
+internal fun parsePattern(originalPattern: String): List<TimePatternPart> {
+    // Sanitize the pattern by removing all quoted literals.
+    // This handles edge cases like fr-CA ("HH 'h' mm") by turning them into "HHmm",
+    // preventing the 'h' from being parsed as an Hour component.
+    val pattern: String = originalPattern.replace(Regex("\\s*'.*?'\\s*"), "")
     val parts = mutableListOf<TimePatternPart>()
     val separatorText = StringBuilder()
     pattern.forEach { char ->
@@ -1352,7 +1395,15 @@ internal fun parsePattern(pattern: String): List<TimePatternPart> {
         if (component != null) {
             // Found a component, first flush any pending literal
             if (separatorText.isNotEmpty()) {
-                parts.add(TimePatternPart.SeparatorPart(separatorText.toString()))
+                // Sanitize long, unquoted literals.
+                // If the separator is longer than 1 char, replace it with a blank string.
+                // This allows the heuristic below to ensure a simple space for a clean UI.
+                // Otherwise, keep simple separators like ":" or ".".
+                val sanitizedSeparator =
+                    if (separatorText.length > 1) " " else separatorText.toString()
+                if (parts.isNotEmpty()) {
+                    parts.add(TimePatternPart.SeparatorPart(sanitizedSeparator))
+                }
                 separatorText.clear()
             }
             // Add the component, avoiding duplicates
@@ -1368,11 +1419,10 @@ internal fun parsePattern(pattern: String): List<TimePatternPart> {
             separatorText.append(char)
         }
     }
-    // Flush any remaining literal at the end
-    if (separatorText.isNotEmpty()) {
-        parts.add(TimePatternPart.SeparatorPart(separatorText.toString()))
-    }
-    return parts
+    // Trim trailing separators.
+    // This handles cases where a literal was at the start or end of the original pattern,
+    // ensuring our UI only displays separators *between* components.
+    return parts.dropLastWhile { it is TimePatternPart.SeparatorPart }
 }
 
 private const val FallbackAmText = "AM"

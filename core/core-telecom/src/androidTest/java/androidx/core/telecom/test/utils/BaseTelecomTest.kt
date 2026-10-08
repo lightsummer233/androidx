@@ -87,7 +87,7 @@ abstract class BaseTelecomTest {
         mAudioManager = mContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         mCallsManager = CallsManager(mContext)
         mConnectionService = mCallsManager.mConnectionService
-        mCallsManager.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
+        mCallsManager.registerAppWithTelecom(CallsManager.CAPABILITY_SUPPORTS_VIDEO_CALLING)
         mPackagePhoneAccountHandle = mCallsManager.getPhoneAccountHandleForPackage()
         mPreviousDefaultDialer = TestUtils.getDefaultDialer()
         TestUtils.setDefaultDialer(TestUtils.TEST_PACKAGE)
@@ -208,12 +208,13 @@ abstract class BaseTelecomTest {
      */
     suspend fun assertWithinTimeout_addCall(
         attributes: CallAttributesCompat,
+        timeout: Long = TestUtils.WAIT_ON_ASSERTS_TO_FINISH_TIMEOUT,
         assertBlock: CallControlScope.() -> (Unit),
     ) {
         Log.i(TestUtils.LOG_TAG, "assertWithinTimeout_addCall")
         var callControlScope: CallControlScope? = null
         try {
-            withTimeout(TestUtils.WAIT_ON_ASSERTS_TO_FINISH_TIMEOUT) {
+            withTimeout(timeout) {
                 mCallsManager.addCall(
                     attributes,
                     TestUtils.mOnAnswerLambda,

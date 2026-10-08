@@ -18,6 +18,7 @@ package androidx.room3.integration.autovaluetestapp.test;
 
 import android.content.Context;
 
+import androidx.arch.core.executor.ArchTaskExecutor;
 import androidx.arch.core.executor.testing.CountingTaskExecutorRule;
 import androidx.room3.Room;
 import androidx.room3.integration.autovaluetestapp.TestDatabase;
@@ -26,14 +27,16 @@ import androidx.room3.integration.autovaluetestapp.dao.PersonDao;
 import androidx.room3.integration.autovaluetestapp.dao.PetDao;
 import androidx.test.core.app.ApplicationProvider;
 
+import kotlinx.coroutines.ExecutorsKt;
+
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 
 @SuppressWarnings("WeakerAccess")
 public abstract class TestDatabaseTest {
 
-    @Rule
-    public CountingTaskExecutorRule mExecutorRule = new CountingTaskExecutorRule();
+    @Rule public CountingTaskExecutorRule mExecutorRule = new CountingTaskExecutorRule();
 
     protected TestDatabase mDatabase;
     protected PersonDao mPersonDao;
@@ -43,9 +46,18 @@ public abstract class TestDatabaseTest {
     @Before
     public void createDb() {
         Context context = ApplicationProvider.getApplicationContext();
-        mDatabase = Room.inMemoryDatabaseBuilder(context, TestDatabase.class).build();
+        mDatabase =
+                Room.inMemoryDatabaseBuilder(context, TestDatabase.class)
+                        .setQueryCoroutineContext(
+                                ExecutorsKt.from(ArchTaskExecutor.getIOThreadExecutor()))
+                        .build();
         mPersonDao = mDatabase.getPersonDao();
         mPetDao = mDatabase.getPetDao();
         mParcelableEntityDao = mDatabase.getParcelableEntityDao();
+    }
+
+    @After
+    public void closeDb() {
+        mDatabase.close();
     }
 }

@@ -17,7 +17,6 @@
 package androidx.camera.core.internal
 
 import android.graphics.ImageFormat
-import android.os.Build
 import android.util.Pair
 import android.util.Size
 import androidx.camera.core.AspectRatio
@@ -82,6 +81,7 @@ private val PORTRAIT_ACTIVE_ARRAY_SIZE = Size(1440, 1920)
 /** Unit tests for [SupportedOutputSizesSorter]. */
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class SupportedOutputSizesSorterTest {
     private val cameraInfoInternal =
         FakeCameraInfoInternal().apply {
@@ -405,7 +405,6 @@ class SupportedOutputSizesSorterTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun getSupportedOutputSizes_whenHighResolutionIsEnabled_aspectRatio16x9() {
         verifySupportedOutputSizesWithResolutionSelectorSettings(
@@ -434,7 +433,6 @@ class SupportedOutputSizesSorterTest {
         )
     }
 
-    @Config(minSdk = Build.VERSION_CODES.M)
     @Test
     fun highResolutionCanNotBeSelected_whenHighResolutionForceDisabled() {
         verifySupportedOutputSizesWithResolutionSelectorSettings(

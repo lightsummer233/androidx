@@ -16,6 +16,7 @@
 
 package androidx.compose.foundation.text
 
+import android.os.Build
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.NativeKeyEvent
 import androidx.test.filters.SmallTest
@@ -93,7 +94,11 @@ class DeadKeyCombinerTest {
 
     @Test
     fun testDeadKeyThenSpaceOutputsTheAccent() {
-        test(keyEventUmlaut to null, keyEventSpace to '¨')
+        // Android API 37+ changed KeyCharacterMap fallback behavior to output
+        // ASCII double quotes (") instead of the diaeresis accent (¨) when
+        // combining a dead key umlaut with a space.
+        val expected = if (Build.VERSION.SDK_INT >= 37) '"' else '\u00a8'
+        test(keyEventUmlaut to null, keyEventSpace to expected)
     }
 
     private fun test(vararg pairs: Pair<KeyEvent, Char?>) {

@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -48,7 +49,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
@@ -59,7 +60,6 @@ import androidx.compose.ui.util.lerp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.google.common.truth.Truth.assertThat
-import kotlinx.coroutines.test.StandardTestDispatcher
 import leakcanary.DetectLeaksAfterTestSuccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -73,14 +73,13 @@ import org.junit.runner.RunWith
 @LargeTest
 @OptIn(InternalAnimationApi::class)
 class AnimatedVisibilityTest {
-    val rule = createComposeRule(StandardTestDispatcher())
+    val rule = createComposeRule()
     // Detect leaks BEFORE and AFTER compose rule work
     @get:Rule
     val ruleChain: RuleChain = RuleChain.outerRule(DetectLeaksAfterTestSuccess()).around(rule)
 
     private val frameDuration = 16
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityExpandShrinkTest() {
         val testModifier by mutableStateOf(TestModifier())
@@ -185,7 +184,6 @@ class AnimatedVisibilityTest {
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilitySlideTest() {
         val testModifier by mutableStateOf(TestModifier())
@@ -286,7 +284,6 @@ class AnimatedVisibilityTest {
         }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun animateVisibilityContentSizeChangeTest() {
         val size = mutableStateOf(40.dp)
@@ -322,7 +319,7 @@ class AnimatedVisibilityTest {
     }
 
     // Test different animations for fade in and fade out, in a complete run without interruptions
-    @OptIn(ExperimentalAnimationApi::class, InternalAnimationApi::class)
+    @OptIn(InternalAnimationApi::class)
     @Test
     fun animateVisibilityFadeTest() {
         var visible by mutableStateOf(false)
@@ -391,7 +388,7 @@ class AnimatedVisibilityTest {
     }
 
     // Test different animations for scale in and scale out, in a complete run without interruptions
-    @OptIn(ExperimentalAnimationApi::class, InternalAnimationApi::class)
+    @OptIn(InternalAnimationApi::class)
     @Test
     fun animateVisibilityScaleTest() {
         var visible by mutableStateOf(false)
@@ -460,6 +457,19 @@ class AnimatedVisibilityTest {
     }
 
     @Test
+    fun testScaleInAndScaleOutDefaultVisibilityThreshold() {
+        val enterSpring =
+            scaleIn().config.scale?.animationSpec
+                as? androidx.compose.animation.core.SpringSpec<Float>
+        assertEquals(0.002f, enterSpring?.visibilityThreshold)
+
+        val exitSpring =
+            scaleOut().config.scale?.animationSpec
+                as? androidx.compose.animation.core.SpringSpec<Float>
+        assertEquals(0.002f, exitSpring?.visibilityThreshold)
+    }
+
+    @Test
     fun testEnterTransitionNoneAndExitTransitionNone() {
         val testModifier by mutableStateOf(TestModifier())
         val visible = MutableTransitionState(false)
@@ -504,7 +514,6 @@ class AnimatedVisibilityTest {
         State3,
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun testTransitionExtensionAnimatedVisibility() {
         val testModifier by mutableStateOf(TestModifier())
@@ -557,7 +566,6 @@ class AnimatedVisibilityTest {
         rule.runOnIdle { assertThat(disposed).isTrue() }
     }
 
-    @OptIn(ExperimentalAnimationApi::class)
     @Test
     fun testSeekingAnimatedVisibility() {
         fun <T> spec() = tween<T>(200, easing = LinearEasing)
@@ -755,4 +763,298 @@ class AnimatedVisibilityTest {
             assertEquals(0, boxPosition.y)
             assertThat(boxPosition.x).isGreaterThan(positionAtInterruption.x)
         }
+
+    @Test
+    fun animateVisibilitySlideAndVeilTest() {
+        val testModifier by mutableStateOf(TestModifier())
+        var visible by mutableStateOf(true)
+        var veilColor by mutableStateOf(Color.Transparent)
+        rule.mainClock.autoAdvance = false
+        val targetColor = Color.Red
+        rule.setContent {
+            AnimatedVisibility(
+                visible,
+                testModifier,
+                enter = EnterTransition.None,
+                exit = veilOut(tween(160, easing = FastOutSlowInEasing), targetColor = targetColor),
+            ) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                }
+            }
+        }
+
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        for (i in 0..160 step frameDuration) {
+            val fraction = FastOutSlowInEasing.transform(i / 160f)
+            // Check scrim
+            val expectedColor =
+                androidx.compose.ui.graphics.lerp(
+                    targetColor.copy(alpha = 0f),
+                    targetColor,
+                    fraction,
+                )
+            assertEquals(expectedColor.red, veilColor.red, 0.02f)
+            assertEquals(expectedColor.green, veilColor.green, 0.02f)
+            assertEquals(expectedColor.blue, veilColor.blue, 0.02f)
+            assertEquals(expectedColor.alpha, veilColor.alpha, 0.02f)
+            rule.mainClock.advanceTimeBy(frameDuration.toLong())
+            rule.waitForIdle()
+        }
+    }
+
+    @Test
+    fun animateVisibilityVeilInterruptionEnterToExitTest() {
+        var visible by mutableStateOf(false)
+        var veilColor by mutableStateOf(Color.Transparent)
+        rule.mainClock.autoAdvance = false
+        val enterColor = Color.Red
+        val exitColor = Color.Blue
+        rule.setContent {
+            AnimatedVisibility(
+                visible,
+                enter = unveilIn(tween(160, easing = LinearEasing), initialColor = enterColor),
+                exit = veilOut(tween(160, easing = LinearEasing), targetColor = exitColor),
+            ) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                }
+            }
+        }
+
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        // Interrupt enter animation midway
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+        val expectedInterruptedColor = enterColor.copy(alpha = 0.5f)
+        val interruptedColor = veilColor
+        assertEquals(expectedInterruptedColor.red, interruptedColor.red, 0.02f)
+        assertEquals(expectedInterruptedColor.green, interruptedColor.green, 0.02f)
+        assertEquals(expectedInterruptedColor.blue, interruptedColor.blue, 0.02f)
+        assertEquals(expectedInterruptedColor.alpha, interruptedColor.alpha, 0.02f)
+
+        rule.runOnIdle { visible = false }
+
+        // Run the animation for a few steps/frames to guarantee each frame is rendered, since a
+        // spring is used after interruption it's unknown how many more frames we need till the
+        // end of the animation, but we don't need to run the entire animation.
+        // We also need to run more than one step, since springs keep their initial momentum.
+        repeat(3) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        // after interruption the color should animate from red to blue and alpha should increase
+        // again
+        assertThat(veilColor.red).isLessThan(interruptedColor.red)
+        assertEquals(expectedInterruptedColor.green, 0f, 0.02f)
+        assertThat(veilColor.blue).isGreaterThan(interruptedColor.blue)
+        assertThat(veilColor.alpha).isGreaterThan(interruptedColor.alpha)
+    }
+
+    @Test
+    fun animateVisibilityVeilInterruptionRemoveVeilTest() {
+        var visible by mutableStateOf(false)
+        var veilColor by mutableStateOf(Color.Transparent)
+        rule.mainClock.autoAdvance = false
+        val enterColor = Color.Red
+        val exitColor = Color.Blue
+        var enterTransition by
+            mutableStateOf(unveilIn(tween(160, easing = LinearEasing), initialColor = enterColor))
+        var exitTransition by
+            mutableStateOf(veilOut(tween(160, easing = LinearEasing), targetColor = exitColor))
+        rule.setContent {
+            AnimatedVisibility(visible, enter = enterTransition, exit = exitTransition) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                }
+            }
+        }
+
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        // Interrupt enter animation midway
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+        val interruptedColor = veilColor
+        val expectedInterruptedColor = enterColor.copy(alpha = 0.5f)
+        assertEquals(expectedInterruptedColor.red, interruptedColor.red, 0.02f)
+        assertEquals(expectedInterruptedColor.green, interruptedColor.green, 0.02f)
+        assertEquals(expectedInterruptedColor.blue, interruptedColor.blue, 0.02f)
+        assertEquals(expectedInterruptedColor.alpha, interruptedColor.alpha, 0.02f)
+
+        // Remove veil animation
+        exitTransition = ExitTransition.None
+        enterTransition = EnterTransition.None
+
+        // Continue the animation for a few steps/frames
+        repeat(3) {
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+        }
+        // verify that the animation continues (alpha decreases) despite the veil animation being
+        // removed from the transition
+        assertEquals(expectedInterruptedColor.red, veilColor.red, 0.02f)
+        assertEquals(expectedInterruptedColor.green, veilColor.green, 0.02f)
+        assertEquals(expectedInterruptedColor.blue, veilColor.blue, 0.02f)
+        assertThat(veilColor.alpha).isLessThan(interruptedColor.alpha)
+    }
+
+    @Test
+    fun animateVisibilityVeilNoInterruptionTest() {
+        var visible by mutableStateOf(false)
+        var veilColor by mutableStateOf(Color.Transparent)
+        var disposed by mutableStateOf(false)
+
+        rule.mainClock.autoAdvance = false
+        val enterColor = Color.Red
+        val exitColor = Color.Blue
+        rule.setContent {
+            AnimatedVisibility(
+                visible,
+                enter = unveilIn(tween(160, easing = LinearEasing), initialColor = enterColor),
+                exit = veilOut(tween(160, easing = LinearEasing), targetColor = exitColor),
+            ) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                    DisposableEffect(Unit) { onDispose { disposed = true } }
+                }
+            }
+        }
+
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(160)
+        rule.waitForIdle()
+
+        // verify veilColor is not visible after enter
+        assertEquals(0f, veilColor.alpha, 0.02f)
+        assertEquals(enterColor.red, veilColor.red, 0.02f)
+        assertEquals(enterColor.green, veilColor.green, 0.02f)
+        assertEquals(enterColor.blue, veilColor.blue, 0.02f)
+
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(160)
+        rule.waitForIdle()
+        assertEquals(exitColor.red, veilColor.red, 0.02f)
+        assertEquals(exitColor.green, veilColor.green, 0.02f)
+        assertEquals(exitColor.blue, veilColor.blue, 0.02f)
+        // Since AnimatedVisibility is removed from the composition and disposed, we can't assert
+        // the final alpha value (1f). Instead we verify that it was greater than 0f and that the
+        // composable was indeed disposed.
+        assertThat(exitColor.alpha).isGreaterThan(0f)
+        assertTrue(disposed)
+    }
+
+    @Test
+    fun verifyDirectionChangeResetsAccumulatedTransitions() {
+        var visible by mutableStateOf(true)
+        var veilColor by mutableStateOf(Color.Transparent)
+        var hasVeilAnimation by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        val exitColor = Color.Blue
+        var enterTransition by mutableStateOf(EnterTransition.None)
+        var exitTransition by
+            mutableStateOf(veilOut(tween(160, easing = LinearEasing), targetColor = exitColor))
+
+        rule.setContent {
+            AnimatedVisibility(visible, enter = enterTransition, exit = exitTransition) {
+                Box(Modifier.requiredSize(100.dp, 100.dp)) {
+                    hasVeilAnimation = transition.animations.any { it.label.contains("veil") }
+                    veilColor =
+                        transition.animations.firstOrNull { it.label.contains("veil") }?.value
+                            as? Color ?: veilColor
+                }
+            }
+        }
+
+        // Start exiting (visible -> false)
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+
+        // Interrupt back to entering (visible -> true)
+        rule.runOnIdle { visible = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(40)
+        rule.waitForIdle()
+
+        // Change the exit transition so it no longer contains a veilOut
+        rule.runOnIdle { exitTransition = fadeOut() }
+
+        // Interrupt back to exiting (visible -> false)
+        rule.runOnIdle { visible = false }
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+
+        // activeExit is replaced with a neutral exit transition + the new fadeOut().
+        // This ensures the modifier stays attached but gracefully animates to Transparent.
+        assertTrue("Veil animation should be kept alive to smoothly animate out", hasVeilAnimation)
+
+        val colorBeforeNewExit = veilColor
+        rule.mainClock.advanceTimeBy(80)
+        rule.waitForIdle()
+        val colorAfterNewExit = veilColor
+
+        assertTrue(
+            "Veil alpha should be decreasing towards 0, but went from ${colorBeforeNewExit.alpha} to ${colorAfterNewExit.alpha}",
+            colorAfterNewExit.alpha < colorBeforeNewExit.alpha,
+        )
+    }
+
+    @Test
+    fun testAnimationSettleExactTime() {
+        var startAnimation by mutableStateOf(false)
+        var isContentPresent = false
+
+        rule.setContent {
+            val transitionState = remember { MutableTransitionState(true) }
+            transitionState.targetState = !startAnimation
+
+            AnimatedVisibility(
+                visibleState = transitionState,
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
+            ) {
+                DisposableEffect(Unit) {
+                    isContentPresent = true
+                    onDispose { isContentPresent = false }
+                }
+            }
+        }
+
+        assertTrue("Content should be added to the composition", isContentPresent)
+        startAnimation = true
+
+        // The animation ends exactly after one frame (non-inclusive). Advance by a frame and then
+        // an additional millisecond. The content should be removed.
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(1L)
+
+        assertFalse("Content should be removed from the composition", isContentPresent)
+    }
 }

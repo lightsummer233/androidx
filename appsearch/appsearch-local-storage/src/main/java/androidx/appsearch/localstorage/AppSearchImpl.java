@@ -26,9 +26,9 @@ import static androidx.appsearch.localstorage.util.PrefixUtil.getDatabaseName;
 import static androidx.appsearch.localstorage.util.PrefixUtil.getPackageName;
 import static androidx.appsearch.localstorage.util.PrefixUtil.getPrefix;
 import static androidx.appsearch.localstorage.util.PrefixUtil.removePrefix;
-import static androidx.appsearch.localstorage.util.PrefixUtil.removePrefixesFromDocument;
 import static androidx.appsearch.localstorage.util.PrefixUtil.removePrefixesFromSchemaType;
 
+import android.accounts.Account;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Log;
@@ -39,6 +39,8 @@ import androidx.annotation.OptIn;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.VisibleForTesting;
 import androidx.annotation.WorkerThread;
+import androidx.appsearch.annotation.CanIgnoreReturnValue;
+import androidx.appsearch.annotation.HideInPlatform;
 import androidx.appsearch.app.AppSearchBatchResult;
 import androidx.appsearch.app.AppSearchBlobHandle;
 import androidx.appsearch.app.AppSearchResult;
@@ -47,10 +49,12 @@ import androidx.appsearch.app.ExperimentalAppSearchApi;
 import androidx.appsearch.app.GenericDocument;
 import androidx.appsearch.app.GetByDocumentIdRequest;
 import androidx.appsearch.app.GetSchemaResponse;
+import androidx.appsearch.app.InternalPutDocumentResponse;
 import androidx.appsearch.app.InternalSetSchemaResponse;
 import androidx.appsearch.app.InternalVisibilityConfig;
 import androidx.appsearch.app.JoinSpec;
 import androidx.appsearch.app.PackageIdentifier;
+import androidx.appsearch.app.PropertyPath;
 import androidx.appsearch.app.SchemaVisibilityConfig;
 import androidx.appsearch.app.SearchResult;
 import androidx.appsearch.app.SearchResultPage;
@@ -78,6 +82,7 @@ import androidx.appsearch.localstorage.stats.PutDocumentStats;
 import androidx.appsearch.localstorage.stats.QueryStats;
 import androidx.appsearch.localstorage.stats.RemoveStats;
 import androidx.appsearch.localstorage.stats.SetSchemaStats;
+import androidx.appsearch.localstorage.util.PrefixUtil;
 import androidx.appsearch.localstorage.visibilitystore.CallerAccess;
 import androidx.appsearch.localstorage.visibilitystore.VisibilityChecker;
 import androidx.appsearch.localstorage.visibilitystore.VisibilityStore;
@@ -92,6 +97,7 @@ import androidx.collection.ArraySet;
 import androidx.core.util.ObjectsCompat;
 import androidx.core.util.Preconditions;
 
+import com.google.android.appsearch.proto.AccountProto;
 import com.google.android.icing.IcingSearchEngine;
 import com.google.android.icing.IcingSearchEngineInterface;
 import com.google.android.icing.proto.BatchGetResultProto;
@@ -110,10 +116,13 @@ import com.google.android.icing.proto.GetOptimizeInfoResultProto;
 import com.google.android.icing.proto.GetResultProto;
 import com.google.android.icing.proto.GetResultSpecProto;
 import com.google.android.icing.proto.GetSchemaResultProto;
+import com.google.android.icing.proto.HandleExpiredDocumentsResultProto;
 import com.google.android.icing.proto.IcingSearchEngineOptions;
 import com.google.android.icing.proto.InitializeResultProto;
 import com.google.android.icing.proto.InitializeStatsProto;
 import com.google.android.icing.proto.LogSeverity;
+import com.google.android.icing.proto.MaintainAnnIndexOptions;
+import com.google.android.icing.proto.MaintainAnnIndexResultProto;
 import com.google.android.icing.proto.NamespaceBlobStorageInfoProto;
 import com.google.android.icing.proto.NamespaceStorageInfoProto;
 import com.google.android.icing.proto.OptimizeResultProto;
@@ -138,6 +147,7 @@ import com.google.android.icing.proto.StatusProto;
 import com.google.android.icing.proto.StorageInfoProto;
 import com.google.android.icing.proto.StorageInfoResultProto;
 import com.google.android.icing.proto.SuggestionResponse;
+import com.google.android.icing.proto.SuggestionSpecProto;
 import com.google.android.icing.proto.TypePropertyMask;
 import com.google.android.icing.proto.UsageReport;
 
@@ -193,9 +203,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * </ul>
  *
  * <p>This class is thread safe.
- *
- * @exportToFramework:hide
  */
+@HideInPlatform
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 @WorkerThread
 public final class AppSearchImpl implements Closeable {
@@ -206,6 +215,9 @@ public final class AppSearchImpl implements Closeable {
 
     @VisibleForTesting
     static final int PRUNE_PACKAGE_USING_FULL_SET_SCHEMA_THRESHOLD = 20;
+
+    @VisibleForTesting
+    static final PersistType.@NonNull Code DEFAULT_PERSIST_TYPE = PersistType.Code.RECOVERY_PROOF;
 
     /** A GetResultSpec that uses projection to skip all properties. */
     private static final GetResultSpecProto GET_RESULT_SPEC_NO_PROPERTIES =
@@ -222,11 +234,7 @@ public final class AppSearchImpl implements Closeable {
     @VisibleForTesting
     IcingSearchEngineInterface mIcingSearchEngineLocked;
 
-    private boolean mIsVMEnabled;
-
-    private boolean mResetVisibilityStore;
-
-    private boolean mIsIcingSchemaDatabaseEnabled;
+    @NonNull private final LaunchVmFeatures mLaunchVmFeatures;
 
     @GuardedBy("mReadWriteLock")
     private final SchemaCache mSchemaCacheLocked = new SchemaCache();
@@ -268,6 +276,10 @@ public final class AppSearchImpl implements Closeable {
     @VisibleForTesting
     @GuardedBy("mReadWriteLock")
     final @Nullable VisibilityStore mBlobVisibilityStoreLocked;
+
+    @GuardedBy("mReadWriteLock")
+    @ExperimentalAppSearchApi
+    @Nullable AccountStore mAccountStoreLocked;
 
     @GuardedBy("mReadWriteLock")
     private final @Nullable VisibilityChecker mVisibilityCheckerLocked;
@@ -318,7 +330,8 @@ public final class AppSearchImpl implements Closeable {
     private boolean mClosedLocked = false;
 
     /**
-     * Whether AppSearchImpl has mutated the database and needs to call {@link #persistToDisk}.
+     * Whether AppSearchImpl has mutated the database and needs to call {@link #persistToDisk} with
+     * the required type.
      *
      * <p>Since there are some internal logic (e.g. visibility document changes) here which
      * potentially mutates the database, {@link AppSearchImpl} has to provide a public method for
@@ -326,7 +339,8 @@ public final class AppSearchImpl implements Closeable {
      */
     // TODO(b/417463182): this is a temporary solution. In the future we might want to consider
     //   some other better implementations, e.g. listener or return value.
-    private final AtomicReference<Boolean> mNeedsPersistToDisk = new AtomicReference<>();
+    private final @NonNull AtomicReference<PersistType.Code> mNeedsPersistType =
+            new AtomicReference<>(PersistType.Code.UNKNOWN);
 
     /**
      * Creates and initializes an instance of {@link AppSearchImpl} which writes data to the given
@@ -339,41 +353,32 @@ public final class AppSearchImpl implements Closeable {
      * <p>Instead, logger instance needs to be passed to each individual method, like create, query
      * and putDocument.
      *
-     * @param initStatsBuilder  collects stats for initialization if provided.
-     * @param visibilityChecker The {@link VisibilityChecker} that check whether the caller has
-     *                          access to aa specific schema. Pass null will lost that ability and
-     *                          global querier could only get their own data.
-     * @param icingSearchEngine the underlying icing instance to use. If not provided, a new {@link
-     *     IcingSearchEngine} instance will be created and used.
+     * @param icingDir The directory where AppSearch data should be stored.
+     * @param config The configuration for AppSearch.
+     * @param appSearchUserPlugins Optional plugins and instrumentation builders (such as stats
+     *                             collectors, visibility checkers, or a mock search engine) to
+     *                             enhance or monitor the engine's behavior. If no extensions are
+     *                             needed, pass {@link AppSearchUserPlugins#EMPTY}.
+     * @param optimizeStrategy The strategy to use for deciding when to trigger database
+     * optimization.
+     * @throws AppSearchException if error occurs during initialization.
      */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    // Functional interface parameters should be last to improve Kotlin interoperability;
     public static @NonNull AppSearchImpl create(
             @NonNull File icingDir,
             @NonNull AppSearchConfig config,
-            InitializeStats.@Nullable Builder initStatsBuilder,
-            CallStats.@Nullable Builder callStatsBuilder,
-            @Nullable VisibilityChecker visibilityChecker,
-            @Nullable RevocableFileDescriptorStore revocableFileDescriptorStore,
-            @Nullable IcingSearchEngineInterface icingSearchEngine,
+            @NonNull AppSearchUserPlugins appSearchUserPlugins,
             @NonNull OptimizeStrategy optimizeStrategy)
             throws AppSearchException {
-        return new AppSearchImpl(icingDir, config, initStatsBuilder, callStatsBuilder,
-                visibilityChecker, revocableFileDescriptorStore, icingSearchEngine,
-                optimizeStrategy);
+        return new AppSearchImpl(icingDir, config, appSearchUserPlugins, optimizeStrategy);
     }
 
-    /**
-     * @param initStatsBuilder collects stats for initialization if provided.
-     */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
     private AppSearchImpl(
             @NonNull File icingDir,
             @NonNull AppSearchConfig config,
-            InitializeStats.@Nullable Builder initStatsBuilder,
-            CallStats.@Nullable Builder callStatsBuilder,
-            @Nullable VisibilityChecker visibilityChecker,
-            @Nullable RevocableFileDescriptorStore revocableFileDescriptorStore,
-            @Nullable IcingSearchEngineInterface icingSearchEngine,
+            @NonNull AppSearchUserPlugins appSearchUserPlugins,
             @NonNull OptimizeStrategy optimizeStrategy)
             throws AppSearchException {
         Preconditions.checkNotNull(icingDir);
@@ -385,9 +390,12 @@ public final class AppSearchImpl implements Closeable {
         mBlobFilesDir = new File(icingDir, "blob_dir/blob_files");
         mConfig = Preconditions.checkNotNull(config);
         mOptimizeStrategy = Preconditions.checkNotNull(optimizeStrategy);
-        mVisibilityCheckerLocked = visibilityChecker;
-        mRevocableFileDescriptorStore = revocableFileDescriptorStore;
-        mNeedsPersistToDisk.set(false);
+        Preconditions.checkNotNull(appSearchUserPlugins);
+        mVisibilityCheckerLocked = appSearchUserPlugins.getVisibilityChecker();
+        mRevocableFileDescriptorStore = appSearchUserPlugins.getRevocableFileDescriptorStore();
+        CallStats.Builder callStatsBuilder = appSearchUserPlugins.getCallStatsBuilder();
+        InitializeStats.Builder initStatsBuilder = appSearchUserPlugins.getInitStatsBuilder();
+        getAndResetNeedsPersistType();
 
         // By default, we don't perform any retries.
         int maxInitRetries = 0;
@@ -396,30 +404,27 @@ public final class AppSearchImpl implements Closeable {
         long javaLockAcquisitionEndTimeMillis = 0;
         mReadWriteLock.writeLock().lock();
         try {
+            mLaunchVmFeatures = appSearchUserPlugins.getLaunchVmFeatures() == null
+                    ? new LaunchVmFeatures() : appSearchUserPlugins.getLaunchVmFeatures();
             javaLockAcquisitionEndTimeMillis = SystemClock.elapsedRealtime();
             // We synchronize here because we don't want to call IcingSearchEngine.initialize() more
             // than once. It's unnecessary and can be a costly operation.
-            if (icingSearchEngine == null) {
-                mIsVMEnabled = false;
+            if (appSearchUserPlugins.getIcingSearchEngine() == null) {
                 if (Flags.enableInitializationRetriesBeforeReset()) {
                     maxInitRetries = 2;
                 }
                 IcingSearchEngineOptions options = mConfig.toIcingSearchEngineOptions(
-                        icingDir.getAbsolutePath(), mIsVMEnabled);
+                        icingDir.getAbsolutePath(), mLaunchVmFeatures.isVmEnabled());
                 LogUtil.piiTrace(TAG, "Constructing IcingSearchEngine, request", options);
                 mIcingSearchEngineLocked = new IcingSearchEngine(options);
-                mIsIcingSchemaDatabaseEnabled = options.getEnableSchemaDatabase();
                 LogUtil.piiTrace(
                         TAG,
                         "Constructing IcingSearchEngine, response",
                         ObjectsCompat.hashCode(mIcingSearchEngineLocked));
             } else {
-                mIcingSearchEngineLocked = icingSearchEngine;
-                mIsVMEnabled = true;
-                mIsIcingSchemaDatabaseEnabled = true;
+                mIcingSearchEngineLocked = appSearchUserPlugins.getIcingSearchEngine();
                 maxInitRetries = 2;
             }
-            mResetVisibilityStore = Flags.enableResetVisibilityStore() || mIsVMEnabled;
 
             // The core initialization procedure. If any part of this fails, we bail into
             // resetLocked(), deleting all data (but hopefully allowing AppSearchImpl to come up).
@@ -427,8 +432,10 @@ public final class AppSearchImpl implements Closeable {
                 LogUtil.piiTrace(TAG, "icingSearchEngine.initialize, request");
                 InitializeResultProto initializeResultProto = mIcingSearchEngineLocked.initialize();
                 if (callStatsBuilder != null) {
-                    callStatsBuilder.addGetVmLatencyMillis(
-                            initializeResultProto.getGetVmLatencyMs());
+                    callStatsBuilder
+                            .addGetVmLatencyMillis(initializeResultProto.getGetVmLatencyMs())
+                            .addIcingSearchEngineResponseBytes(
+                                    initializeResultProto.getResponseBytes());
                 }
                 while (maxInitRetries > 0 && !isSuccess(initializeResultProto.getStatus())) {
                     Log.e(TAG, String.format(
@@ -438,8 +445,10 @@ public final class AppSearchImpl implements Closeable {
                     --maxInitRetries;
                     initializeResultProto = mIcingSearchEngineLocked.initialize();
                     if (callStatsBuilder != null) {
-                        callStatsBuilder.addGetVmLatencyMillis(
-                                initializeResultProto.getGetVmLatencyMs());
+                        callStatsBuilder
+                                .addGetVmLatencyMillis(initializeResultProto.getGetVmLatencyMs())
+                                .addIcingSearchEngineResponseBytes(
+                                        initializeResultProto.getResponseBytes());
                     }
                 }
                 LogUtil.piiTrace(
@@ -457,24 +466,17 @@ public final class AppSearchImpl implements Closeable {
                                     statusProtoToResultCode(initializeResultProto.getStatus()))
                             // TODO(b/173532925) how to get DeSyncs value
                             .setHasDeSync(false)
-                            .setLaunchVMEnabled(mIsVMEnabled)
+                            .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                            .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
                             .addGetVmLatencyMillis(initializeResultProto.getGetVmLatencyMs());
                     AppSearchLoggerHelper.copyNativeStats(
                             initializeResultProto.getInitializeStats(), initStatsBuilder);
-                    if (isVMEnabled()) {
-                        // TODO(b/415387509): Add an actual atom field to capture this value.
-                        // Hack to propagate the failure cause early
-                        // Store value in IcuDataStatus because that field doesn't matter in
-                        // platform. Add 100 to separate from the range of possible values that
-                        // would otherwise be set in this field.
-                        initStatsBuilder.setNativeInitializeIcuDataStatusCode(
-                                100 + initializeResultProto.getInitializeStats()
-                                        .getFailureStage().getNumber());
-                    }
                 }
                 checkSuccess(initializeResultProto.getStatus());
-                if (hasDatabaseStateChangedAfterInit(initializeResultProto)) {
-                    mNeedsPersistToDisk.set(true);
+                if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+                    updateNeedsPersistType(initializeResultProto.getNeedsPersistType());
+                } else if (hasDatabaseStateChangedAfterInit(initializeResultProto)) {
+                    updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
                 }
 
                 if (Flags.enableAppSearchManageBlobFiles() && !mBlobFilesDir.exists()
@@ -489,7 +491,10 @@ public final class AppSearchImpl implements Closeable {
                 LogUtil.piiTrace(TAG, "getSchema, request");
                 GetSchemaResultProto schemaResultProto = mIcingSearchEngineLocked.getSchema();
                 if (callStatsBuilder != null) {
-                    callStatsBuilder.addGetVmLatencyMillis(schemaResultProto.getGetVmLatencyMs());
+                    callStatsBuilder
+                            .addGetVmLatencyMillis(schemaResultProto.getGetVmLatencyMs())
+                            .addIcingSearchEngineResponseBytes(
+                                    schemaResultProto.getResponseBytes());
                 }
                 // GetSchema may return NOT_FOUND if we've initialized an empty instance.
                 while (maxInitRetries > 0
@@ -502,8 +507,10 @@ public final class AppSearchImpl implements Closeable {
                     --maxInitRetries;
                     schemaResultProto = mIcingSearchEngineLocked.getSchema();
                     if (callStatsBuilder != null) {
-                        callStatsBuilder.addGetVmLatencyMillis(
-                                schemaResultProto.getGetVmLatencyMs());
+                        callStatsBuilder
+                                .addGetVmLatencyMillis(schemaResultProto.getGetVmLatencyMs())
+                                .addIcingSearchEngineResponseBytes(
+                                        schemaResultProto.getResponseBytes());
                     }
                 }
                 LogUtil.piiTrace(TAG, "getSchema, response", schemaResultProto.getStatus(),
@@ -516,7 +523,10 @@ public final class AppSearchImpl implements Closeable {
                 StorageInfoResultProto storageInfoResult =
                         mIcingSearchEngineLocked.getStorageInfo();
                 if (callStatsBuilder != null) {
-                    callStatsBuilder.addGetVmLatencyMillis(storageInfoResult.getGetVmLatencyMs());
+                    callStatsBuilder
+                            .addGetVmLatencyMillis(storageInfoResult.getGetVmLatencyMs())
+                            .addIcingSearchEngineResponseBytes(
+                                    storageInfoResult.getResponseBytes());
                 }
                 while (maxInitRetries > 0 && !isSuccess(storageInfoResult.getStatus())) {
                     Log.e(TAG, String.format(
@@ -526,8 +536,10 @@ public final class AppSearchImpl implements Closeable {
                     --maxInitRetries;
                     storageInfoResult = mIcingSearchEngineLocked.getStorageInfo();
                     if (callStatsBuilder != null) {
-                        callStatsBuilder.addGetVmLatencyMillis(
-                                storageInfoResult.getGetVmLatencyMs());
+                        callStatsBuilder
+                                .addGetVmLatencyMillis(storageInfoResult.getGetVmLatencyMs())
+                                .addIcingSearchEngineResponseBytes(
+                                        storageInfoResult.getResponseBytes());
                     }
                 }
                 LogUtil.piiTrace(
@@ -556,6 +568,11 @@ public final class AppSearchImpl implements Closeable {
                     SchemaTypeConfigProto schema = schemaProtoTypesList.get(i);
                     String prefixedSchemaType = schema.getSchemaType();
                     mSchemaCacheLocked.addToSchemaMap(getPrefix(prefixedSchemaType), schema);
+                    if (Flags.enableSchemasWipeoutAccountPropertyPaths()) {
+                        mSchemaCacheLocked.addToSchemasWipeoutAccountPropertyPaths(
+                                prefixedSchemaType,
+                                new ArraySet<>(schema.getAccountPropertiesList()));
+                    }
                 }
 
                 // Populate schema parent-to-children map
@@ -597,11 +614,13 @@ public final class AppSearchImpl implements Closeable {
                                     - prepareSchemaAndNamespacesLatencyStartMillis));
                 }
 
-                if (mResetVisibilityStore) {
-                    // Move initialize Visibility Store in the try-catch reset block. We will
-                    // trigger reset if we cannot create Visibility Store properly.
-                    visibilityStoreMap = initializeVisibilityStore(mRevocableFileDescriptorStore,
-                            initStatsBuilder, callStatsBuilder);
+                // Move initialize Visibility Store in the try-catch reset block. We will
+                // trigger reset if we cannot create Visibility Store properly.
+                visibilityStoreMap = initializeVisibilityStore(mRevocableFileDescriptorStore,
+                        initStatsBuilder, callStatsBuilder);
+
+                if (Flags.enableSchemasWipeoutAccountPropertyPaths()) {
+                    mAccountStoreLocked = AccountStore.create(icingDir);
                 }
 
                 LogUtil.piiTrace(TAG, "Init completed successfully");
@@ -613,14 +632,7 @@ public final class AppSearchImpl implements Closeable {
                     initStatsBuilder.setStatusCode(e.getResultCode());
                 }
                 resetLocked(initStatsBuilder, callStatsBuilder);
-                if (mResetVisibilityStore) {
-                    // After reset Icing, we should build and initialize VisibilityStore as well.
-                    visibilityStoreMap = initializeVisibilityStore(mRevocableFileDescriptorStore,
-                            initStatsBuilder, callStatsBuilder);
-                }
-            }
-            if (!mResetVisibilityStore) {
-                // Keep the old behaviour when flags are off.
+                // After reset Icing, we should build and initialize VisibilityStore as well.
                 visibilityStoreMap = initializeVisibilityStore(mRevocableFileDescriptorStore,
                         initStatsBuilder, callStatsBuilder);
             }
@@ -707,32 +719,31 @@ public final class AppSearchImpl implements Closeable {
     }
 
     /** Returns whether pVM is enabled in this AppSearchImpl instance. */
-    public boolean isVMEnabled() {
-        return mIsVMEnabled;
+    public boolean isVmEnabled() {
+        return mLaunchVmFeatures.isVmEnabled();
     }
 
-    /** Returns whether this AppSearchImpl instance should use database-scoped set and get schema */
-    public boolean useDatabaseScopedSchemaOperations() {
-        return mIsIcingSchemaDatabaseEnabled;
+    /** Returns whether Ai Seal is enabled in this AppSearchImpl instance. */
+    public boolean isAiSealEnabled() {
+        return mLaunchVmFeatures.isAiSealEnabled();
     }
 
     public boolean enableEarlySetSchemaExit() {
-        return Flags.enableEarlySetSchemaExit() || isVMEnabled();
+        // isAiSealEnabled will only be true if isVmEnabled is true, only verify isVmEnabled should
+        // be sufficient.
+        return Flags.enableEarlySetSchemaExit() || isVmEnabled();
     }
 
     /** Atomic method to set a new icing search engine and return the previous engine. */
     @GuardedBy("mReadWriteLock")
     public @NonNull IcingSearchEngineInterface swapIcingSearchEngineLocked(
-            @NonNull IcingSearchEngineInterface icingSearchEngineLocked, boolean isVmEnabled) {
+            @NonNull IcingSearchEngineInterface icingSearchEngineLocked, boolean isVm1Enabled) {
         Objects.requireNonNull(icingSearchEngineLocked);
         mReadWriteLock.writeLock().lock();
         try {
             IcingSearchEngineInterface previousIcingSearchEngine = mIcingSearchEngineLocked;
             mIcingSearchEngineLocked = icingSearchEngineLocked;
-            mIsVMEnabled = isVmEnabled;
-            mIsIcingSchemaDatabaseEnabled =
-                    Flags.enableDatabaseScopedSchemaOperations() || isVmEnabled;
-            mResetVisibilityStore = Flags.enableResetVisibilityStore() || isVmEnabled;
+            mLaunchVmFeatures.setVmEnabled(isVm1Enabled);
             return previousIcingSearchEngine;
         } finally {
             mReadWriteLock.writeLock().unlock();
@@ -740,13 +751,24 @@ public final class AppSearchImpl implements Closeable {
     }
 
     /**
-     * Gets whether AppSearch data needs to be flushed, and resets the flag to false atomically.
+     * Gets the flush type that AppSearch data needs, and resets it atomically.
      *
      * <p>The caller should call this method after any write APIs, and invoke {@link #persistToDisk}
-     * or schedule a background job for it if this method returns true.
+     * or schedule a background job for it according to the type.
      */
-    public boolean getAndResetNeedPersistToDisk() {
-        return mNeedsPersistToDisk.getAndSet(false);
+    @CanIgnoreReturnValue
+    public PersistType.@NonNull Code getAndResetNeedsPersistType() {
+        return mNeedsPersistType.getAndSet(PersistType.Code.UNKNOWN);
+    }
+
+    /** Updates the flush type if the new type has stronger flush level than the current one. */
+    @VisibleForTesting
+    void updateNeedsPersistType(PersistType.@NonNull Code newPersistType) {
+        mNeedsPersistType.updateAndGet(currPersistType -> {
+            int currLevel = getPersistTypeLevel(currPersistType);
+            int newLevel = getPersistTypeLevel(newPersistType);
+            return currLevel > newLevel ? currPersistType : newPersistType;
+        });
     }
 
     /**
@@ -768,8 +790,8 @@ public final class AppSearchImpl implements Closeable {
             if (mRevocableFileDescriptorStore != null) {
                 mRevocableFileDescriptorStore.revokeAll();
             }
-            mIcingSearchEngineLocked.clearAndDestroy();
-            mNeedsPersistToDisk.set(false);
+            ResetResultProto unused = mIcingSearchEngineLocked.clearAndDestroy();
+            getAndResetNeedsPersistType();
             mClosedLocked = true;
         } catch (IOException e) {
             Log.w(TAG, "Error when clearAndDestroy AppSearchImpl.", e);
@@ -792,6 +814,10 @@ public final class AppSearchImpl implements Closeable {
      *                                    that don't has a {@link InternalVisibilityConfig}
      *                                    will be treated as having the default visibility,
      *                                    which is accessible by the system and no other packages.
+     * @param accountPropertyPaths        A map from Schema Type names to a Set of  property paths
+     *                                    within that schema. The property paths must refer to
+     *                                    properties that are of the
+     *                                    {@link androidx.appsearch.app.AppSearchAccount}.
      * @param forceOverride               Whether to force-apply the schema even if it is
      *                                    incompatible. Documents
      *                                    which do not comply with the new schema will be deleted.
@@ -808,11 +834,14 @@ public final class AppSearchImpl implements Closeable {
      *                            FAILED_PRECONDITION for the incompatible change, the
      *                            exception will be converted to the SetSchemaResponse.
      */
+    // TODO(b/413089233) refactor this method to take SetSchemaRequest to reduce the number of input
+    //  params.
     public @NonNull InternalSetSchemaResponse setSchema(
             @NonNull String packageName,
             @NonNull String databaseName,
             @NonNull List<AppSearchSchema> schemas,
             @NonNull List<InternalVisibilityConfig> visibilityConfigs,
+            @NonNull Map<String, Set<String>> accountPropertyPaths,
             boolean forceOverride,
             int version,
             SetSchemaStats.@Nullable Builder setSchemaStatsBuilder,
@@ -835,36 +864,27 @@ public final class AppSearchImpl implements Closeable {
                         .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
                         .setLastBlockingOperationLatencyMillis(
                                 mLastReadOrWriteOperationLatencyMillisLocked)
-                        .setLaunchVMEnabled(mIsVMEnabled);
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled());
             }
             if (mObserverManager.isPackageObserved(packageName)) {
-                if (useDatabaseScopedSchemaOperations()) {
-                    return doSetSchemaWithChangeNotificationNoGetSchemaLocked(
-                            packageName,
-                            databaseName,
-                            schemas,
-                            visibilityConfigs,
-                            forceOverride,
-                            version,
-                            setSchemaStatsBuilder,
-                            callStatsBuilder);
-                } else {
-                    return doSetSchemaWithChangeNotificationLocked(
-                            packageName,
-                            databaseName,
-                            schemas,
-                            visibilityConfigs,
-                            forceOverride,
-                            version,
-                            setSchemaStatsBuilder,
-                            callStatsBuilder);
-                }
+                return doSetSchemaWithChangeNotificationNoGetSchemaLocked(
+                        packageName,
+                        databaseName,
+                        schemas,
+                        visibilityConfigs,
+                        accountPropertyPaths,
+                        forceOverride,
+                        version,
+                        setSchemaStatsBuilder,
+                        callStatsBuilder);
             } else {
                 return doSetSchemaNoChangeNotificationLocked(
                         packageName,
                         databaseName,
                         schemas,
                         visibilityConfigs,
+                        accountPropertyPaths,
                         forceOverride,
                         version,
                         setSchemaStatsBuilder,
@@ -881,185 +901,6 @@ public final class AppSearchImpl implements Closeable {
     }
 
     /**
-     * Updates the AppSearch schema for this app, dispatching change notifications. This method
-     * calls the getSchema API in the process.
-     *
-     * @see #setSchema
-     * @see #doSetSchemaNoChangeNotificationLocked
-     */
-    @GuardedBy("mReadWriteLock")
-    private @NonNull InternalSetSchemaResponse doSetSchemaWithChangeNotificationLocked(
-            @NonNull String packageName,
-            @NonNull String databaseName,
-            @NonNull List<AppSearchSchema> schemas,
-            @NonNull List<InternalVisibilityConfig> visibilityConfigs,
-            boolean forceOverride,
-            int version,
-            SetSchemaStats.@Nullable Builder setSchemaStatsBuilder,
-            CallStats.@Nullable Builder callStatsBuilder) throws AppSearchException {
-        // First, capture the old state of the system. This includes the old schema as well as
-        // whether each registered observer can access each type. Once VisibilityStore is updated
-        // by the setSchema call, the information of which observers could see which types will be
-        // lost.
-        long getOldSchemaStartTimeMillis = SystemClock.elapsedRealtime();
-        GetSchemaResponse oldSchema = getSchema(
-                packageName,
-                databaseName,
-                // A CallerAccess object for internal use that has local access to this database.
-                new CallerAccess(/*callingPackageName=*/packageName),
-                callStatsBuilder);
-        long getOldSchemaEndTimeMillis = SystemClock.elapsedRealtime();
-        if (setSchemaStatsBuilder != null) {
-            setSchemaStatsBuilder.setIsPackageObserved(true)
-                    .setGetOldSchemaLatencyMillis(
-                            (int) (getOldSchemaEndTimeMillis - getOldSchemaStartTimeMillis));
-        }
-
-        long getOldSchemaObserverStartTimeMillis = SystemClock.elapsedRealtime();
-        // Cache some lookup tables to help us work with the old schema
-        Set<AppSearchSchema> oldSchemaTypes = oldSchema.getSchemas();
-        Map<String, AppSearchSchema> oldSchemaNameToType = new ArrayMap<>(oldSchemaTypes.size());
-        // Maps unprefixed schema name to the set of listening packages that had visibility into
-        // that type under the old schema.
-        Map<String, Set<String>> oldSchemaNameToVisibleListeningPackage =
-                new ArrayMap<>(oldSchemaTypes.size());
-        for (AppSearchSchema oldSchemaType : oldSchemaTypes) {
-            String oldSchemaName = oldSchemaType.getSchemaType();
-            oldSchemaNameToType.put(oldSchemaName, oldSchemaType);
-            oldSchemaNameToVisibleListeningPackage.put(
-                    oldSchemaName,
-                    mObserverManager.getObserversForSchemaType(
-                            packageName,
-                            databaseName,
-                            oldSchemaName,
-                            mDocumentVisibilityStoreLocked,
-                            mVisibilityCheckerLocked));
-        }
-        int getOldSchemaObserverLatencyMillis =
-                (int) (SystemClock.elapsedRealtime() - getOldSchemaObserverStartTimeMillis);
-
-        // Apply the new schema
-        InternalSetSchemaResponse internalSetSchemaResponse = doSetSchemaNoChangeNotificationLocked(
-                packageName,
-                databaseName,
-                schemas,
-                visibilityConfigs,
-                forceOverride,
-                version,
-                setSchemaStatsBuilder,
-                callStatsBuilder).first;
-
-        // This check is needed wherever setSchema is called to detect soft errors which do not
-        // throw an exception but also prevent the schema from actually being applied.
-        if (!internalSetSchemaResponse.isSuccess()) {
-            return internalSetSchemaResponse;
-        }
-
-        long getNewSchemaObserverStartTimeMillis = SystemClock.elapsedRealtime();
-        // Cache some lookup tables to help us work with the new schema
-        Map<String, AppSearchSchema> newSchemaNameToType = new ArrayMap<>(schemas.size());
-        // Maps unprefixed schema name to the set of listening packages that have visibility into
-        // that type under the new schema.
-        Map<String, Set<String>> newSchemaNameToVisibleListeningPackage =
-                new ArrayMap<>(schemas.size());
-        for (AppSearchSchema newSchemaType : schemas) {
-            String newSchemaName = newSchemaType.getSchemaType();
-            newSchemaNameToType.put(newSchemaName, newSchemaType);
-            newSchemaNameToVisibleListeningPackage.put(
-                    newSchemaName,
-                    mObserverManager.getObserversForSchemaType(
-                            packageName,
-                            databaseName,
-                            newSchemaName,
-                            mDocumentVisibilityStoreLocked,
-                            mVisibilityCheckerLocked));
-        }
-        long getNewSchemaObserverEndTimeMillis = SystemClock.elapsedRealtime();
-        if (setSchemaStatsBuilder != null) {
-            setSchemaStatsBuilder.setGetObserverLatencyMillis(getOldSchemaObserverLatencyMillis
-                    + (int) (getNewSchemaObserverEndTimeMillis
-                    - getNewSchemaObserverStartTimeMillis));
-        }
-
-        long preparingChangeNotificationStartTimeMillis = SystemClock.elapsedRealtime();
-        // Create a unified set of all schema names mentioned in either the old or new schema.
-        Set<String> allSchemaNames = new ArraySet<>(oldSchemaNameToType.keySet());
-        allSchemaNames.addAll(newSchemaNameToType.keySet());
-
-        // Perform the diff between the old and new schema.
-        for (String schemaName : allSchemaNames) {
-            final AppSearchSchema contentBefore = oldSchemaNameToType.get(schemaName);
-            final AppSearchSchema contentAfter = newSchemaNameToType.get(schemaName);
-
-            final boolean existBefore = (contentBefore != null);
-            final boolean existAfter = (contentAfter != null);
-
-            // This should never happen
-            if (!existBefore && !existAfter) {
-                continue;
-            }
-
-            boolean contentsChanged = true;
-            if (contentBefore != null
-                    && contentBefore.equals(contentAfter)) {
-                contentsChanged = false;
-            }
-
-            Set<String> oldVisibleListeners =
-                    oldSchemaNameToVisibleListeningPackage.get(schemaName);
-            Set<String> newVisibleListeners =
-                    newSchemaNameToVisibleListeningPackage.get(schemaName);
-            Set<String> allListeningPackages = new ArraySet<>(oldVisibleListeners);
-            if (newVisibleListeners != null) {
-                allListeningPackages.addAll(newVisibleListeners);
-            }
-
-            // Now that we've computed the relationship between the old and new schema, we go
-            // observer by observer and consider the observer's own personal view of the schema.
-            for (String listeningPackageName : allListeningPackages) {
-                // Figure out the visibility
-                final boolean visibleBefore = (
-                        existBefore
-                                && oldVisibleListeners != null
-                                && oldVisibleListeners.contains(listeningPackageName));
-                final boolean visibleAfter = (
-                        existAfter
-                                && newVisibleListeners != null
-                                && newVisibleListeners.contains(listeningPackageName));
-
-                // Now go through the truth table of all the relevant flags.
-                // visibleBefore and visibleAfter take into account existBefore and existAfter, so
-                // we can stop worrying about existBefore and existAfter.
-                boolean sendNotification = false;
-                if (visibleBefore && visibleAfter && contentsChanged) {
-                    sendNotification = true;  // Type configuration was modified
-                } else if (!visibleBefore && visibleAfter) {
-                    sendNotification = true;  // Newly granted visibility or type was created
-                } else if (visibleBefore && !visibleAfter) {
-                    sendNotification = true;  // Revoked visibility or type was deleted
-                } else {
-                    // No visibility before and no visibility after. Nothing to dispatch.
-                }
-
-                if (sendNotification) {
-                    mObserverManager.onSchemaChange(
-                            /*listeningPackageName=*/listeningPackageName,
-                            /*targetPackageName=*/packageName,
-                            /*databaseName=*/databaseName,
-                            /*schemaName=*/schemaName);
-                }
-            }
-        }
-        if (setSchemaStatsBuilder != null) {
-            setSchemaStatsBuilder.setPreparingChangeNotificationLatencyMillis(
-                    (int) (SystemClock.elapsedRealtime()
-                            - preparingChangeNotificationStartTimeMillis));
-        }
-
-        return internalSetSchemaResponse;
-    }
-
-    /**
      * Updates the AppSearch schema for this app and dispatches change notifications, without
      * calling the getSchema API.
      *
@@ -1072,6 +913,7 @@ public final class AppSearchImpl implements Closeable {
             @NonNull String databaseName,
             @NonNull List<AppSearchSchema> schemas,
             @NonNull List<InternalVisibilityConfig> visibilityConfigs,
+            @NonNull Map<String, Set<String>> accountPropertyPaths,
             boolean forceOverride,
             int version,
             SetSchemaStats.@Nullable Builder setSchemaStatsBuilder,
@@ -1103,6 +945,7 @@ public final class AppSearchImpl implements Closeable {
                         databaseName,
                         schemas,
                         visibilityConfigs,
+                        accountPropertyPaths,
                         forceOverride,
                         version,
                         setSchemaStatsBuilder,
@@ -1283,15 +1126,16 @@ public final class AppSearchImpl implements Closeable {
      * <p>This method can be used only when no one is observing {@code packageName}.
      *
      * @see #setSchema
-     * @see #doSetSchemaWithChangeNotificationLocked
      */
     @GuardedBy("mReadWriteLock")
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
     private @NonNull Pair<InternalSetSchemaResponse, SetSchemaResultProto>
     doSetSchemaNoChangeNotificationLocked(
             @NonNull String packageName,
             @NonNull String databaseName,
             @NonNull List<AppSearchSchema> schemas,
             @NonNull List<InternalVisibilityConfig> visibilityConfigs,
+            @NonNull Map<String, Set<String>> accountPropertyPaths,
             boolean forceOverride,
             int version,
             SetSchemaStats.@Nullable Builder setSchemaStatsBuilder,
@@ -1301,9 +1145,16 @@ public final class AppSearchImpl implements Closeable {
         SchemaProto.Builder newSchemaBuilder = SchemaProto.newBuilder();
         for (int i = 0; i < schemas.size(); i++) {
             AppSearchSchema schema = schemas.get(i);
-            SchemaTypeConfigProto schemaTypeProto =
-                    SchemaToProtoConverter.toSchemaTypeConfigProto(schema, version);
+            SchemaTypeConfigProto schemaTypeProto = SchemaToProtoConverter
+                    .toSchemaTypeConfigProto(schema,
+                            accountPropertyPaths.get(schema.getSchemaType()), version);
             newSchemaBuilder.addTypes(schemaTypeProto);
+        }
+        if (mAccountStoreLocked != null) {
+            for (Map.Entry<String, Set<String>> entry : accountPropertyPaths.entrySet()) {
+                mSchemaCacheLocked.addToSchemasWipeoutAccountPropertyPaths(
+                        prefix + entry.getKey(), entry.getValue());
+            }
         }
 
         Set<String> deletedPrefixedTypes;
@@ -1314,56 +1165,46 @@ public final class AppSearchImpl implements Closeable {
         long nativeLatencyStartTimeMillis = SystemClock.elapsedRealtime();
         boolean containsSchemaChange = true;  // Presumed true, by default.
         // Rewrite and apply schema
-        if (useDatabaseScopedSchemaOperations()) {
-            rewrittenPrefixedTypes = getRewrittenPrefixedTypes(prefix,
-                    newSchemaBuilder.build(), /*populateDatabase=*/true);
-            rewriteSchemaEndTimeMillis = SystemClock.elapsedRealtime();
+        rewrittenPrefixedTypes = getRewrittenPrefixedTypes(prefix,
+                newSchemaBuilder.build());
+        rewriteSchemaEndTimeMillis = SystemClock.elapsedRealtime();
 
-            if (enableEarlySetSchemaExit()) {
-                containsSchemaChange =
-                        doesSchemaContainChangeLocked(prefix, rewrittenPrefixedTypes);
+        if (enableEarlySetSchemaExit()) {
+            containsSchemaChange =
+                    doesSchemaContainChangeLocked(prefix, rewrittenPrefixedTypes);
+        }
+        if (containsSchemaChange) {
+            SchemaProto finalSchema =
+                    SchemaProto.newBuilder().addAllTypes(
+                            rewrittenPrefixedTypes.values()).build();
+            SetSchemaRequestProto setSchemaRequestProto =
+                    SetSchemaRequestProto.newBuilder()
+                            .setSchema(finalSchema)
+                            .setDatabase(prefix)
+                            .setIgnoreErrorsAndDeleteDocuments(forceOverride)
+                            .build();
+            LogUtil.piiTrace(
+                    TAG, "setSchema, request", finalSchema.getTypesCount(),
+                    setSchemaRequestProto);
+            setSchemaResultProto =
+                    mIcingSearchEngineLocked.setSchemaWithRequestProto(setSchemaRequestProto);
+            if (callStatsBuilder != null) {
+                callStatsBuilder
+                        .addGetVmLatencyMillis(setSchemaResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                setSchemaResultProto.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                setSchemaResultProto.getResponseBytes());
             }
-            if (containsSchemaChange) {
-                SchemaProto finalSchema =
-                        SchemaProto.newBuilder().addAllTypes(
-                                rewrittenPrefixedTypes.values()).build();
-                SetSchemaRequestProto setSchemaRequestProto =
-                        SetSchemaRequestProto.newBuilder()
-                                .setSchema(finalSchema)
-                                .setDatabase(prefix)
-                                .setIgnoreErrorsAndDeleteDocuments(forceOverride)
-                                .build();
-                LogUtil.piiTrace(
-                        TAG, "setSchema, request", finalSchema.getTypesCount(),
-                        setSchemaRequestProto);
-                setSchemaResultProto =
-                        mIcingSearchEngineLocked.setSchemaWithRequestProto(setSchemaRequestProto);
-                deletedPrefixedTypes =
-                        new ArraySet<>(setSchemaResultProto.getDeletedSchemaTypesList());
-            } else {
-                // Schema was a no-op. Skip interaction with Icing.
-                setSchemaResultProto =
-                        SetSchemaResultProto.newBuilder()
-                                .setStatus(StatusProto.newBuilder().setCode(StatusProto.Code.OK))
-                                .build();
-                deletedPrefixedTypes = Collections.emptySet();
-            }
+            deletedPrefixedTypes =
+                    new ArraySet<>(setSchemaResultProto.getDeletedSchemaTypesList());
         } else {
-            SchemaProto.Builder existingSchemaBuilder =
-                    getSchemaProtoLocked(callStatsBuilder).toBuilder();
-            // Combine the existing schema (which may have types from other prefixes) with this
-            // prefix's new schema. Modifies the existingSchemaBuilder.
-            RewrittenSchemaResults rewrittenSchemaResults = rewriteSchema(prefix,
-                    existingSchemaBuilder, newSchemaBuilder.build(),
-                    /*populateDatabase=*/false);
-            rewriteSchemaEndTimeMillis = SystemClock.elapsedRealtime();
-
-            deletedPrefixedTypes = rewrittenSchemaResults.mDeletedPrefixedTypes;
-            rewrittenPrefixedTypes = rewrittenSchemaResults.mRewrittenPrefixedTypes;
-
-            SchemaProto finalSchema = existingSchemaBuilder.build();
-            LogUtil.piiTrace(TAG, "setSchema, request", finalSchema.getTypesCount(), finalSchema);
-            setSchemaResultProto = mIcingSearchEngineLocked.setSchema(finalSchema, forceOverride);
+            // Schema was a no-op. Skip interaction with Icing.
+            setSchemaResultProto =
+                    SetSchemaResultProto.newBuilder()
+                            .setStatus(StatusProto.newBuilder().setCode(StatusProto.Code.OK))
+                            .build();
+            deletedPrefixedTypes = Collections.emptySet();
         }
         LogUtil.piiTrace(
                 TAG, "setSchema, response", setSchemaResultProto.getStatus(), setSchemaResultProto);
@@ -1382,19 +1223,15 @@ public final class AppSearchImpl implements Closeable {
             AppSearchLoggerHelper.copyNativeStats(setSchemaResultProto,
                     setSchemaStatsBuilder);
         }
-        if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(setSchemaResultProto.getGetVmLatencyMs());
-        }
 
         boolean isFailedPrecondition = setSchemaResultProto.getStatus().getCode()
                 == StatusProto.Code.FAILED_PRECONDITION;
         // Determine whether it succeeded.
         try {
             checkSuccess(setSchemaResultProto.getStatus());
-            // TODO(b/417463182): add boolean field(s) into SetSchemaResultProto indicating whether
-            //   ground truths and derived files have changed or not, and we can have a simpler way
-            //   here to decide if persistToDisk is needed or not.
-            if (setSchemaResultProto.getNewSchemaTypesCount() > 0
+            if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+                updateNeedsPersistType(setSchemaResultProto.getNeedsPersistType());
+            } else if (setSchemaResultProto.getNewSchemaTypesCount() > 0
                     || setSchemaResultProto.getDeletedSchemaTypesCount() > 0
                     || setSchemaResultProto.getIncompatibleSchemaTypesCount() > 0
                     || setSchemaResultProto.getDeletedDocumentCount() > 0
@@ -1404,7 +1241,7 @@ public final class AppSearchImpl implements Closeable {
                     || setSchemaResultProto.getHasIntegerIndexRestored()
                     || setSchemaResultProto.getHasQualifiedIdJoinIndexRestored()
                     || setSchemaResultProto.getHasEmbeddingIndexRestored()) {
-                mNeedsPersistToDisk.set(true);
+                updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             }
         } catch (AppSearchException e) {
             // Swallow the exception for the incompatible change case. We will generate a failed
@@ -1508,6 +1345,7 @@ public final class AppSearchImpl implements Closeable {
      * @param callerAccess Visibility access info of the calling app
      * @throws AppSearchException on IcingSearchEngine error.
      */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
     public @NonNull GetSchemaResponse getSchema(
             @NonNull String packageName,
             @NonNull String databaseName,
@@ -1526,18 +1364,11 @@ public final class AppSearchImpl implements Closeable {
             }
             throwIfClosedLocked();
 
-            // Get the schema from IcingLib.
-            // If database-scoped schema operations is enabled, the schema that is retrieved would
-            // only contain schema types corresponding to the package-database prefix. Otherwise,
-            // the full schema containing all types (across all packages and databases) will be
-            // retrieved.
+            // Get the schema from IcingLib. The schema that is retrieved would only contain
+            // schema types corresponding to the package-database prefix.
             SchemaProto icingSchema;
             String prefix = createPrefix(packageName, databaseName);
-            if (useDatabaseScopedSchemaOperations()) {
-                icingSchema = getSchemaProtoForPrefixLocked(prefix);
-            } else {
-                icingSchema = getSchemaProtoLocked(callStatsBuilder);
-            }
+            icingSchema = getSchemaProtoForPrefixLocked(prefix);
             GetSchemaResponse.Builder responseBuilder = new GetSchemaResponse.Builder();
             for (int i = 0; i < icingSchema.getTypesCount(); i++) {
                 // Check that this type belongs to the requested app and that the caller has
@@ -1569,6 +1400,20 @@ public final class AppSearchImpl implements Closeable {
 
                 responseBuilder.setVersion(typeConfig.getVersion());
                 responseBuilder.addSchema(schema);
+
+                // Populate account property paths map.
+                if (Flags.enableSchemasWipeoutAccountPropertyPaths()
+                        && typeConfigBuilder.getAccountPropertiesCount() > 0) {
+                    Set<PropertyPath> accountPropertyPaths = new ArraySet<>(
+                            typeConfigBuilder.getAccountPropertiesCount());
+                    for (String accountPropertyPath :
+                            typeConfigBuilder.getAccountPropertiesList()) {
+                        accountPropertyPaths.add(new PropertyPath(accountPropertyPath));
+                    }
+                    responseBuilder.setSchemaTypeWipeoutAccountPropertyPaths(
+                            typeConfig.getSchemaType().substring(typePrefix.length()),
+                            accountPropertyPaths);
+                }
 
                 // Populate visibility info. Since the constructor of VisibilityStore will get
                 // schema. Avoid call visibility store before we have already created it.
@@ -1658,8 +1503,10 @@ public final class AppSearchImpl implements Closeable {
             GetAllNamespacesResultProto getAllNamespacesResultProto =
                     mIcingSearchEngineLocked.getAllNamespaces();
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(
-                        getAllNamespacesResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(getAllNamespacesResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineResponseBytes(
+                                getAllNamespacesResultProto.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG,
@@ -1742,14 +1589,17 @@ public final class AppSearchImpl implements Closeable {
      *                                messages to observers for this change.
      * @param persistType             The persist type used to call PersistToDisk inside Icing at
      *                                the end of the Put request. If UNKNOWN, PersistToDisk will not
-     *                                be called. See also {@link #persistToDisk(PersistType.Code)}.
+     *                                be called. See also {@link #persistToDisk(String, int,
+     *                                PersistType.Code, AppSearchLogger, CallStats.Builder)}
      * @throws AppSearchException on IcingSearchEngine error.
      */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
     public void batchPutDocuments(
             @NonNull String packageName,
             @NonNull String databaseName,
             @NonNull List<GenericDocument> documents,
-            AppSearchBatchResult.@Nullable Builder<String, Void> batchResultBuilder,
+            AppSearchBatchResult.@NonNull Builder<String, InternalPutDocumentResponse>
+                    batchResultBuilder,
             boolean sendChangeNotifications,
             @Nullable AppSearchLogger logger,
             PersistType.@NonNull Code persistType,
@@ -1758,8 +1608,37 @@ public final class AppSearchImpl implements Closeable {
         List<DocumentProto> docProtos = new ArrayList<>();
         List<PutDocumentStats.Builder> statsBuilders = new ArrayList<>();
         int currentTotalBytes = 0;
-
+        String prefix = PrefixUtil.createPrefix(packageName, databaseName);
+        Set<AccountProto> newlyAddedAccounts = null;
+        Set<Account> allExistingAccounts = null;
+        Map<String, Set<String>> prefixedAccountPropertyPaths = null;
+        if (mAccountStoreLocked != null) {
+            mReadWriteLock.readLock().lock();
+            try {
+                allExistingAccounts = mAccountStoreLocked.getAllExistingAccounts();
+                prefixedAccountPropertyPaths = mSchemaCacheLocked.getPrefixedAccountPropertyPaths();
+            } finally {
+                mReadWriteLock.readLock().unlock();
+            }
+        }
         for (int i = 0; i < documents.size(); ++i) {
+            if (mAccountStoreLocked != null && allExistingAccounts != null) {
+                try {
+                    Set<AccountProto> accounts = AccountStore.verifyAccountExists(
+                            allExistingAccounts,
+                            prefixedAccountPropertyPaths,
+                            prefix, documents.get(i));
+                    if (accounts != null) {
+                        if (newlyAddedAccounts == null) {
+                            newlyAddedAccounts = new ArraySet<>();
+                        }
+                        newlyAddedAccounts.addAll(accounts);
+                    }
+                } catch (AppSearchException e) {
+                    batchResultBuilder.setResult(documents.get(i).getId(), e.toAppSearchResult());
+                    continue;
+                }
+            }
             PutDocumentStats.Builder pStatsBuilder =
                     new PutDocumentStats.Builder(packageName, databaseName);
             DocumentProto docProto = createDocumentProto(packageName, databaseName,
@@ -1802,6 +1681,9 @@ public final class AppSearchImpl implements Closeable {
                 logger,
                 persistType,
                 callStatsBuilder);
+        if (mAccountStoreLocked != null && newlyAddedAccounts != null) {
+            mAccountStoreLocked.putAccounts(newlyAddedAccounts);
+        }
     }
 
     /**
@@ -1820,7 +1702,8 @@ public final class AppSearchImpl implements Closeable {
      *                                messages to observers for this change.
      * @param persistType             The persist type used to call PersistToDisk inside Icing at
      *                                the end of the Put request. If UNKNOWN, PersistToDisk will not
-     *                                be called. See also {@link #persistToDisk(PersistType.Code)}.
+     *                                be called. See also
+     *                                {@link #persistToDisk(String, int, PersistType.Code, AppSearchLogger, CallStats.Builder)}.
      * @throws AppSearchException on IcingSearchEngine error.
      */
     private void batchPutDocuments(
@@ -1828,7 +1711,8 @@ public final class AppSearchImpl implements Closeable {
             @NonNull String databaseName,
             @NonNull List<DocumentProto> documents,
             @NonNull List<PutDocumentStats.Builder> statsBuilders,
-            AppSearchBatchResult.@Nullable Builder<String, Void> batchResultBuilder,
+            AppSearchBatchResult.@NonNull Builder<String, InternalPutDocumentResponse>
+                    batchResultBuilder,
             boolean sendChangeNotifications,
             @Nullable AppSearchLogger logger,
             PersistType.@NonNull Code persistType,
@@ -1858,7 +1742,8 @@ public final class AppSearchImpl implements Closeable {
                 String docId = finalDocument.getUri();
                 PutDocumentStats.Builder pStatsBuilder =
                         statsBuilders.get(i)
-                                .setLaunchVMEnabled(mIsVMEnabled)
+                                .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                                .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
                                 .setJavaLockAcquisitionLatencyMillis(
                                         (int)
                                                 (javaLockAcquisitionEndTimeMillis
@@ -1874,9 +1759,7 @@ public final class AppSearchImpl implements Closeable {
                     putRequestBuilder.addDocuments(finalDocument);
                     statsNotFilteredOut.add(pStatsBuilder);
                 } catch (Throwable t) {
-                    if (batchResultBuilder != null) {
-                        batchResultBuilder.setResult(docId, throwableToFailedResult(t));
-                    }
+                    batchResultBuilder.setResult(docId, throwableToFailedResult(t));
                 }
             }
 
@@ -1891,11 +1774,16 @@ public final class AppSearchImpl implements Closeable {
                     mIcingSearchEngineLocked.batchPut(requestProto);
             // Put API may fail, but Icing has internal logic to delete the proto or rebuild index
             // after failure so we need PersistToDisk regardless of the result.
-            // TODO(b/417463182): add boolean field(s) into BatchPutResultProto indicating whether
-            //   ground truths and derived files have changed or not.
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into BatchPutResultProto and update the
+            //   type according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(batchPutResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(batchPutResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                batchPutResultProto.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                batchPutResultProto.getResponseBytes());
             }
             // TODO(b/394875109) We can provide a better debug information for fast trace here.
             LogUtil.piiTrace(
@@ -1929,9 +1817,10 @@ public final class AppSearchImpl implements Closeable {
                     // If it is a failure, it will throw and the catch section will
                     // set generated result
                     checkSuccess(putResultProto.getStatus());
-                    if (batchResultBuilder != null) {
-                        batchResultBuilder.setSuccess(docId, /* value= */ null);
-                    }
+                    batchResultBuilder.setSuccess(
+                            docId,
+                            new InternalPutDocumentResponse(
+                                    putResultProto.getDocumentExpirationTimestampMs()));
 
                     // Don't need to check the index here, as request doc list size should
                     // definitely be bigger than response doc list size.
@@ -1975,11 +1864,7 @@ public final class AppSearchImpl implements Closeable {
                                 mVisibilityCheckerLocked);
                     }
                 } catch (Throwable t) {
-                    if (batchResultBuilder != null) {
-                        batchResultBuilder.setResult(docId, throwableToFailedResult(t));
-                    } else {
-                        throw t;
-                    }
+                    batchResultBuilder.setResult(docId, throwableToFailedResult(t));
                 }
             }
 
@@ -2020,14 +1905,17 @@ public final class AppSearchImpl implements Closeable {
      * @param sendChangeNotifications Whether to dispatch
      *                                {@link DocumentChangeInfo}
      *                                messages to observers for this change.
+     * @return {@link InternalPutDocumentResponse}
      * @throws AppSearchException on IcingSearchEngine error.
      *
      * @deprecated use {@link #batchPutDocuments(String, String, List,
-     *                          AppSearchBatchResult.Builder, boolean, AppSearchLogger)}
+     *                          AppSearchBatchResult.Builder, boolean, AppSearchLogger,
+     *                          PersistType.Code, CallStats.Builder)}
      */
     // TODO(b/394875109) keep this for now to make code sync easier.
     @Deprecated
-    public void putDocument(
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
+    public @NonNull InternalPutDocumentResponse putDocument(
             @NonNull String packageName,
             @NonNull String databaseName,
             @NonNull GenericDocument document,
@@ -2038,7 +1926,8 @@ public final class AppSearchImpl implements Closeable {
         PutDocumentStats.Builder pStatsBuilder = null;
         if (logger != null) {
             pStatsBuilder = new PutDocumentStats.Builder(packageName, databaseName)
-                    .setLaunchVMEnabled(mIsVMEnabled);
+                    .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                    .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled());
         }
         long totalLatencyStartMillis = SystemClock.elapsedRealtime();
         long javaLockAcquisitionEndTimeMillis = 0;
@@ -2053,6 +1942,14 @@ public final class AppSearchImpl implements Closeable {
             }
             throwIfClosedLocked();
 
+            String prefix = createPrefix(packageName, databaseName);
+            Set<AccountProto> newAddingAccounts = null;
+            if (mAccountStoreLocked != null) {
+                newAddingAccounts = AccountStore.verifyAccountExists(
+                        mAccountStoreLocked.getAllExistingAccounts(),
+                        mSchemaCacheLocked.getPrefixedAccountPropertyPaths(), prefix, document);
+            }
+
             // Generate Document Proto
             long generateDocumentProtoStartTimeMillis = SystemClock.elapsedRealtime();
             DocumentProto.Builder documentBuilder = GenericDocumentToProtoConverter.toDocumentProto(
@@ -2061,7 +1958,6 @@ public final class AppSearchImpl implements Closeable {
 
             // Rewrite Document Type
             long rewriteDocumentTypeStartTimeMillis = SystemClock.elapsedRealtime();
-            String prefix = createPrefix(packageName, databaseName);
             addPrefixToDocument(documentBuilder, prefix);
             long rewriteDocumentTypeEndTimeMillis = SystemClock.elapsedRealtime();
             DocumentProto finalDocument = documentBuilder.build();
@@ -2075,15 +1971,20 @@ public final class AppSearchImpl implements Closeable {
             PutResultProto putResultProto = mIcingSearchEngineLocked.put(finalDocument);
             // Put API may fail, but Icing has internal logic to delete the proto or rebuild index
             // after failure so we need PersistToDisk regardless of the result.
-            // TODO(b/417463182): add boolean field(s) into PutResultProto indicating whether
-            //   ground truths and derived files have changed or not.
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into PutResultProto and update the type
+            //   according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             LogUtil.piiTrace(
                     TAG, "putDocument, response", putResultProto.getStatus(), putResultProto);
 
             // Logging stats
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(putResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(putResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                putResultProto.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                putResultProto.getResponseBytes());
             }
             if (pStatsBuilder != null) {
                 pStatsBuilder
@@ -2123,6 +2024,10 @@ public final class AppSearchImpl implements Closeable {
                                 .getNamespaceStorageInfoList());
             }
 
+            if (mAccountStoreLocked != null && newAddingAccounts != null) {
+                mAccountStoreLocked.putAccounts(newAddingAccounts);
+            }
+
             // Prepare notifications
             if (sendChangeNotifications) {
                 mObserverManager.onDocumentChange(
@@ -2134,6 +2039,8 @@ public final class AppSearchImpl implements Closeable {
                         mDocumentVisibilityStoreLocked,
                         mVisibilityCheckerLocked);
             }
+            return new InternalPutDocumentResponse(
+                    putResultProto.getDocumentExpirationTimestampMs());
         } finally {
             logWriteOperationLatencyLocked(totalLatencyStartMillis,
                     javaLockAcquisitionEndTimeMillis,
@@ -2148,6 +2055,37 @@ public final class AppSearchImpl implements Closeable {
                         (int) (totalEndTimeMillis - totalLatencyStartMillis));
                 logger.logStats(pStatsBuilder.build());
             }
+        }
+    }
+
+    /**
+     * Updates the internal account store to reflect the current set of device accounts,
+     * handling additions, renames, and removals.
+     *
+     * <p>This method synchronizes the internal cache with {@code allExistingAccounts} and processes
+     * any {@code renamedAccounts}. Identifies accounts that have been removed and purges any
+     * associated documents from the index to ensure data privacy and consistency.
+     *
+     * @param allExistingAccounts The complete set of current system {@link Account}s.
+     * @param renamedAccounts A map of {@code <OldAccount, NewAccount>} for accounts that were
+     * renamed.
+     * @throws AppSearchException If an error occurs while updating the store or removing documents.
+     */
+    @ExperimentalAppSearchApi
+    public void updateAccountStore(@NonNull Set<Account> allExistingAccounts,
+            @NonNull Map<Account, Account> renamedAccounts) throws AppSearchException {
+        if (mAccountStoreLocked == null) {
+            return;
+        }
+
+        mReadWriteLock.writeLock().lock();
+        try {
+            Set<AccountProto> deletedAccounts = mAccountStoreLocked.updateAccounts(
+                    allExistingAccounts, renamedAccounts);
+            mAccountStoreLocked.removeAccountDocuments(
+                    mSchemaCacheLocked.getPrefixedAccountPropertyPaths(), this, deletedAccounts);
+        } finally {
+            mReadWriteLock.writeLock().unlock();
         }
     }
 
@@ -2196,9 +2134,16 @@ public final class AppSearchImpl implements Closeable {
             PropertyProto.BlobHandleProto blobHandleProto =
                     BlobHandleToProtoConverter.toBlobHandleProto(handle);
             BlobProto result = mIcingSearchEngineLocked.openWriteBlob(blobHandleProto);
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into BlobProto and update the type
+            //   according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                blobHandleProto.getSerializedSize())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getSerializedSize());
             }
             pfd = retrieveFileDescriptorLocked(result,
                     ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_READ_WRITE);
@@ -2251,15 +2196,23 @@ public final class AppSearchImpl implements Closeable {
             }
             verifyCallingBlobHandle(packageName, databaseName, handle);
 
-            BlobProto result = mIcingSearchEngineLocked.removeBlob(
-                    BlobHandleToProtoConverter.toBlobHandleProto(handle));
+            PropertyProto.BlobHandleProto blobHandleProto =
+                    BlobHandleToProtoConverter.toBlobHandleProto(handle);
+            BlobProto result = mIcingSearchEngineLocked.removeBlob(blobHandleProto);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                blobHandleProto.getSerializedSize())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getSerializedSize());
             }
             checkSuccess(result.getStatus());
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into BlobProto and update the type
+            //   according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             if (Flags.enableAppSearchManageBlobFiles()) {
-                File blobFileToRemove = new File(mBlobFilesDir, result.getFileName());
+                File blobFileToRemove = getSafeBlobFileLocked(result.getFileName());
                 if (!blobFileToRemove.delete()) {
                     throw new AppSearchException(AppSearchResult.RESULT_IO_ERROR,
                             "Cannot delete the blob file: " + blobFileToRemove.getName());
@@ -2300,8 +2253,10 @@ public final class AppSearchImpl implements Closeable {
         BlobProto result = mIcingSearchEngineLocked.openWriteBlob(
                 BlobHandleToProtoConverter.toBlobHandleProto(handle));
         checkSuccess(result.getStatus());
-        mNeedsPersistToDisk.set(true);
-        File blobFile = new File(mBlobFilesDir, result.getFileName());
+        // TODO(b/417463182): add needsPersistType field into BlobProto and update the type
+        //   according to it instead of using DEFAULT_PERSIST_TYPE.
+        updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
+        File blobFile = getSafeBlobFileLocked(result.getFileName());
         boolean fileExists = blobFile.exists();
         boolean digestMatches = false;
 
@@ -2332,13 +2287,15 @@ public final class AppSearchImpl implements Closeable {
             BlobProto removeResult = mIcingSearchEngineLocked.removeBlob(
                     BlobHandleToProtoConverter.toBlobHandleProto(handle));
             checkSuccess(removeResult.getStatus());
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into BlobProto and update the type
+            //   according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
 
             if (!fileExists) {
                 throw new AppSearchException(AppSearchResult.RESULT_NOT_FOUND,
                         "Cannot find the blob for handle: " + handle);
             } else {
-                File blobFileToRemove = new File(mBlobFilesDir, removeResult.getFileName());
+                File blobFileToRemove = getSafeBlobFileLocked(removeResult.getFileName());
                 if (!blobFileToRemove.delete()) {
                     throw new AppSearchException(AppSearchResult.RESULT_IO_ERROR,
                             "Cannot delete the blob file: " + blobFileToRemove.getName());
@@ -2387,14 +2344,22 @@ public final class AppSearchImpl implements Closeable {
                 verifyBlobIntegrityLocked(handle);
             }
 
-            BlobProto result = mIcingSearchEngineLocked.commitBlob(
-                    BlobHandleToProtoConverter.toBlobHandleProto(handle));
+            PropertyProto.BlobHandleProto blobHandleProto =
+                    BlobHandleToProtoConverter.toBlobHandleProto(handle);
+            BlobProto result = mIcingSearchEngineLocked.commitBlob(blobHandleProto);
 
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                blobHandleProto.getSerializedSize())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getSerializedSize());
             }
             checkSuccess(result.getStatus());
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into BlobProto and update the type
+            //   according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
             // The blob is committed and sealed, revoke the sent pfd for writing.
             mRevocableFileDescriptorStore.revokeFdForWrite(packageName, handle);
         } finally {
@@ -2441,10 +2406,16 @@ public final class AppSearchImpl implements Closeable {
             }
             verifyCallingBlobHandle(packageName, databaseName, handle);
             mRevocableFileDescriptorStore.checkBlobStoreLimit(packageName);
-            BlobProto result = mIcingSearchEngineLocked.openReadBlob(
-                    BlobHandleToProtoConverter.toBlobHandleProto(handle));
+            PropertyProto.BlobHandleProto blobHandleProto =
+                    BlobHandleToProtoConverter.toBlobHandleProto(handle);
+            BlobProto result = mIcingSearchEngineLocked.openReadBlob(blobHandleProto);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                blobHandleProto.getSerializedSize())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getSerializedSize());
             }
             ParcelFileDescriptor pfd = retrieveFileDescriptorLocked(result,
                     ParcelFileDescriptor.MODE_READ_ONLY);
@@ -2512,7 +2483,12 @@ public final class AppSearchImpl implements Closeable {
 
             BlobProto result = mIcingSearchEngineLocked.openReadBlob(blobHandleProto);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                blobHandleProto.getSerializedSize())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getSerializedSize());
             }
             ParcelFileDescriptor pfd = retrieveFileDescriptorLocked(result,
                     ParcelFileDescriptor.MODE_READ_ONLY);
@@ -2607,6 +2583,33 @@ public final class AppSearchImpl implements Closeable {
     }
 
     /**
+     * Resolves the given blob file name to a {@link File} object, verifying that it resides inside
+     * the designated blob files directory to prevent path traversal attempts.
+     *
+     * @param fileName The name of the blob file to resolve.
+     * @return The resolved {@link File} object.
+     * @throws AppSearchException if a path traversal attempt is detected.
+     * @throws IOException if an I/O error occurs while resolving canonical paths.
+     */
+    @NonNull
+    @GuardedBy("mReadWriteLock")
+    private File getSafeBlobFileLocked(@NonNull String fileName)
+            throws AppSearchException, IOException {
+        File blobFile = new File(mBlobFilesDir, fileName);
+        String canonicalBlobFilePath = blobFile.getCanonicalPath();
+        String canonicalBlobFilesDirPath = mBlobFilesDir.getCanonicalPath();
+        if (!canonicalBlobFilesDirPath.endsWith(File.separator)) {
+            canonicalBlobFilesDirPath += File.separator;
+        }
+        if (!canonicalBlobFilePath.startsWith(canonicalBlobFilesDirPath)) {
+            throw new AppSearchException(
+                    AppSearchResult.RESULT_SECURITY_ERROR,
+                    "Path traversal detected in blob file name: " + fileName);
+        }
+        return blobFile;
+    }
+
+    /**
      * Retrieves the {@link ParcelFileDescriptor} from a {@link BlobProto}.
      *
      * <p>This method handles retrieving the actual file descriptor from the provided
@@ -2625,7 +2628,7 @@ public final class AppSearchImpl implements Closeable {
             BlobProto blobProto, int mode) throws AppSearchException, IOException {
         checkSuccess(blobProto.getStatus());
         if (Flags.enableAppSearchManageBlobFiles()) {
-            File blobFile = new File(mBlobFilesDir, blobProto.getFileName());
+            File blobFile = getSafeBlobFileLocked(blobProto.getFileName());
             return ParcelFileDescriptor.open(blobFile, mode);
         } else {
             return ParcelFileDescriptor.adoptFd(blobProto.getFileDescriptor());
@@ -2718,10 +2721,8 @@ public final class AppSearchImpl implements Closeable {
                         "Document (" + namespace + ", " + id + ") not found.");
             }
 
-            DocumentProto.Builder documentBuilder = documentProto.toBuilder();
-            removePrefixesFromDocument(documentBuilder);
             String prefix = createPrefix(packageName, databaseName);
-            return GenericDocumentToProtoConverter.toGenericDocument(documentBuilder.build(),
+            return GenericDocumentToProtoConverter.toGenericDocument(documentProto,
                     prefix, mSchemaCacheLocked, mConfig);
         } finally {
             logReadOperationLatencyLocked(totalLatencyStartMillis,
@@ -2767,14 +2768,12 @@ public final class AppSearchImpl implements Closeable {
             }
             DocumentProto documentProto = getDocumentProtoByIdLocked(packageName, databaseName,
                     namespace, id, typePropertyPaths, callStatsBuilder);
-            DocumentProto.Builder documentBuilder = documentProto.toBuilder();
-            removePrefixesFromDocument(documentBuilder);
 
             String prefix = createPrefix(packageName, databaseName);
             // The schema type map cannot be null at this point. It could only be null if no
             // schema had ever been set for that prefix. Given we have retrieved a document from
             // the index, we know a schema had to have been set.
-            return GenericDocumentToProtoConverter.toGenericDocument(documentBuilder.build(),
+            return GenericDocumentToProtoConverter.toGenericDocument(documentProto,
                     prefix, mSchemaCacheLocked, mConfig);
         } finally {
             logReadOperationLatencyLocked(totalLatencyStartMillis,
@@ -2848,15 +2847,12 @@ public final class AppSearchImpl implements Closeable {
                         throw new AppSearchException(AppSearchResult.RESULT_NOT_FOUND);
                     }
 
-                    DocumentProto.Builder documentBuilder =
-                            getResultProto.getDocument().toBuilder();
-                    removePrefixesFromDocument(documentBuilder);
                     String prefix = createPrefix(packageName, databaseName);
                     // The schema type map cannot be null at this point. It could only be null if no
                     // schema had ever been set for that prefix. Given we have retrieved a document
                     // from the index, we know a schema had to have been set.
                     GenericDocument doc = GenericDocumentToProtoConverter.toGenericDocument(
-                            documentBuilder.build(), prefix, mSchemaCacheLocked, mConfig);
+                            getResultProto.getDocument(), prefix, mSchemaCacheLocked, mConfig);
 
                     resultBuilder.setSuccess(id, doc);
                 } catch (Throwable t) {
@@ -2959,13 +2955,17 @@ public final class AppSearchImpl implements Closeable {
                 mIcingSearchEngineLocked.get(finalNamespace, id, getResultSpec);
         LogUtil.piiTrace(TAG, "getDocument, response", getResultProto.getStatus(), getResultProto);
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(getResultProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(getResultProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineRequestBytes(
+                            getResultProto.getRequestBytes())
+                    .addIcingSearchEngineResponseBytes(
+                            getResultProto.getResponseBytes());
         }
         checkSuccess(getResultProto.getStatus());
 
         return getResultProto.getDocument();
     }
-
 
     /*
      * Returns a BatchGetResultProto from Icing. It contains GetResultProto for each id.
@@ -2987,7 +2987,12 @@ public final class AppSearchImpl implements Closeable {
         BatchGetResultProto batchGetResultProto =
                 mIcingSearchEngineLocked.batchGet(getResultSpec);
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(batchGetResultProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(batchGetResultProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineRequestBytes(
+                            batchGetResultProto.getRequestBytes())
+                    .addIcingSearchEngineResponseBytes(
+                            batchGetResultProto.getResponseBytes());
         }
         LogUtil.piiTrace(TAG, "getDocument, response",
                 batchGetResultProto.getStatus(),
@@ -3005,7 +3010,7 @@ public final class AppSearchImpl implements Closeable {
      * @param databaseName    The databaseName this query for.
      * @param queryExpression Query String to search.
      * @param searchSpec      Spec for setting filters, raw query etc.
-     * @param logger          logger to collect query stats
+     * @param queryStatsBuilder Optional builder for QueryStats.
      * @return The results of performing this search. It may contain an empty list of results if
      * no documents matched the query.
      * @throws AppSearchException on IcingSearchEngine error.
@@ -3015,27 +3020,25 @@ public final class AppSearchImpl implements Closeable {
             @NonNull String databaseName,
             @NonNull String queryExpression,
             @NonNull SearchSpec searchSpec,
-            @Nullable AppSearchLogger logger,
+            QueryStats.@Nullable Builder queryStatsBuilder,
             CallStats.@Nullable Builder callStatsBuilder) throws AppSearchException {
         long totalLatencyStartMillis = SystemClock.elapsedRealtime();
-        QueryStats.Builder sStatsBuilder = null;
 
         long javaLockAcquisitionEndTimeMillis = 0;
         mReadWriteLock.readLock().lock();
         try {
             javaLockAcquisitionEndTimeMillis = SystemClock.elapsedRealtime();
-            if (logger != null) {
-                sStatsBuilder =
-                        new QueryStats.Builder(QueryStats.VISIBILITY_SCOPE_LOCAL, packageName)
-                                .setDatabase(databaseName)
-                                .setSearchSourceLogTag(searchSpec.getSearchSourceLogTag())
-                                .setLaunchVMEnabled(mIsVMEnabled)
-                                .setLastBlockingOperation(mLastWriteOperationLocked)
-                                .setLastBlockingOperationLatencyMillis(
-                                        mLastWriteOperationLatencyMillisLocked)
-                                .setJavaLockAcquisitionLatencyMillis(
-                                        (int) (javaLockAcquisitionEndTimeMillis
-                                                - totalLatencyStartMillis));
+            if (queryStatsBuilder != null) {
+                queryStatsBuilder
+                        .setSearchSourceLogTag(searchSpec.getSearchSourceLogTag())
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
+                        .setLastBlockingOperation(mLastWriteOperationLocked)
+                        .setLastBlockingOperationLatencyMillis(
+                                mLastWriteOperationLatencyMillisLocked)
+                        .setJavaLockAcquisitionLatencyMillis(
+                                (int) (javaLockAcquisitionEndTimeMillis
+                                        - totalLatencyStartMillis));
             }
             if (callStatsBuilder != null) {
                 callStatsBuilder.setLastBlockingOperation(mLastWriteOperationLocked)
@@ -3048,8 +3051,8 @@ public final class AppSearchImpl implements Closeable {
             if (!filterPackageNames.isEmpty() && !filterPackageNames.contains(packageName)) {
                 // Client wanted to query over some packages that weren't its own. This isn't
                 // allowed through local query so we can return early with no results.
-                if (sStatsBuilder != null && logger != null) {
-                    sStatsBuilder.setStatusCode(RESULT_SECURITY_ERROR);
+                if (queryStatsBuilder != null) {
+                    queryStatsBuilder.setStatusCode(RESULT_SECURITY_ERROR);
                 }
                 return new SearchResultPage();
             }
@@ -3068,7 +3071,7 @@ public final class AppSearchImpl implements Closeable {
             SearchResultPage searchResultPage =
                     doQueryLocked(
                             searchSpecToProtoConverter,
-                            sStatsBuilder,
+                            queryStatsBuilder,
                             callStatsBuilder);
             addNextPageToken(packageName, searchResultPage.getNextPageToken());
             return searchResultPage;
@@ -3079,10 +3082,9 @@ public final class AppSearchImpl implements Closeable {
                     BaseStats.CALL_TYPE_SEARCH,
                     callStatsBuilder);
             mReadWriteLock.readLock().unlock();
-            if (sStatsBuilder != null && logger != null) {
-                sStatsBuilder.setTotalLatencyMillis(
+            if (queryStatsBuilder != null) {
+                queryStatsBuilder.setTotalLatencyMillis(
                         (int) (SystemClock.elapsedRealtime() - totalLatencyStartMillis));
-                logger.logStats(sStatsBuilder.build());
             }
         }
     }
@@ -3096,7 +3098,7 @@ public final class AppSearchImpl implements Closeable {
      * @param queryExpression Query String to search.
      * @param searchSpec      Spec for setting filters, raw query etc.
      * @param callerAccess    Visibility access info of the calling app
-     * @param logger          logger to collect globalQuery stats
+     * @param queryStatsBuilder Optional builder for QueryStats.
      * @return The results of performing this search. It may contain an empty list of results if
      * no documents matched the query.
      * @throws AppSearchException on IcingSearchEngine error.
@@ -3105,28 +3107,25 @@ public final class AppSearchImpl implements Closeable {
             @NonNull String queryExpression,
             @NonNull SearchSpec searchSpec,
             @NonNull CallerAccess callerAccess,
-            @Nullable AppSearchLogger logger,
+            QueryStats.@Nullable Builder queryStatsBuilder,
             CallStats.@Nullable Builder callStatsBuilder) throws AppSearchException {
         long totalLatencyStartMillis = SystemClock.elapsedRealtime();
-        QueryStats.Builder sStatsBuilder = null;
 
         long javaLockAcquisitionEndTimeMillis = 0;
         mReadWriteLock.readLock().lock();
         try {
             javaLockAcquisitionEndTimeMillis = SystemClock.elapsedRealtime();
-            if (logger != null) {
-                sStatsBuilder =
-                        new QueryStats.Builder(
-                                QueryStats.VISIBILITY_SCOPE_GLOBAL,
-                                callerAccess.getCallingPackageName())
-                                .setSearchSourceLogTag(searchSpec.getSearchSourceLogTag())
-                                .setLaunchVMEnabled(mIsVMEnabled)
-                                .setLastBlockingOperation(mLastWriteOperationLocked)
-                                .setLastBlockingOperationLatencyMillis(
-                                        mLastWriteOperationLatencyMillisLocked)
-                                .setJavaLockAcquisitionLatencyMillis(
-                                        (int) (javaLockAcquisitionEndTimeMillis
-                                                - totalLatencyStartMillis));
+            if (queryStatsBuilder != null) {
+                queryStatsBuilder
+                        .setSearchSourceLogTag(searchSpec.getSearchSourceLogTag())
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
+                        .setLastBlockingOperation(mLastWriteOperationLocked)
+                        .setLastBlockingOperationLatencyMillis(
+                                mLastWriteOperationLatencyMillisLocked)
+                        .setJavaLockAcquisitionLatencyMillis(
+                                (int) (javaLockAcquisitionEndTimeMillis
+                                        - totalLatencyStartMillis));
             }
             if (callStatsBuilder != null) {
                 callStatsBuilder.setLastBlockingOperation(mLastWriteOperationLocked)
@@ -3182,14 +3181,14 @@ public final class AppSearchImpl implements Closeable {
                 // empty SearchResult and skip sending request to Icing.
                 return new SearchResultPage();
             }
-            if (sStatsBuilder != null) {
-                sStatsBuilder.setAclCheckLatencyMillis(
+            if (queryStatsBuilder != null) {
+                queryStatsBuilder.setAclCheckLatencyMillis(
                         (int) (SystemClock.elapsedRealtime() - aclLatencyStartMillis));
             }
             SearchResultPage searchResultPage =
                     doQueryLocked(
                             searchSpecToProtoConverter,
-                            sStatsBuilder,
+                            queryStatsBuilder,
                             callStatsBuilder);
             addNextPageToken(
                     callerAccess.getCallingPackageName(), searchResultPage.getNextPageToken());
@@ -3202,10 +3201,9 @@ public final class AppSearchImpl implements Closeable {
                     callStatsBuilder);
             mReadWriteLock.readLock().unlock();
 
-            if (sStatsBuilder != null && logger != null) {
-                sStatsBuilder.setTotalLatencyMillis(
+            if (queryStatsBuilder != null) {
+                queryStatsBuilder.setTotalLatencyMillis(
                         (int) (SystemClock.elapsedRealtime() - totalLatencyStartMillis));
-                logger.logStats(sStatsBuilder.build());
             }
         }
     }
@@ -3220,9 +3218,9 @@ public final class AppSearchImpl implements Closeable {
         // All processes are counted in rewriteSearchSpecLatencyMillis
         long rewriteSearchSpecLatencyStartMillis = SystemClock.elapsedRealtime();
         SearchSpecProto finalSearchSpec = searchSpecToProtoConverter.toSearchSpecProto(
-                mIsVMEnabled);
+                mLaunchVmFeatures.isVmEnabled());
         ResultSpecProto finalResultSpec = searchSpecToProtoConverter.toResultSpecProto(
-                mNamespaceCacheLocked, mSchemaCacheLocked, mIsVMEnabled);
+                mNamespaceCacheLocked, mSchemaCacheLocked, mLaunchVmFeatures.isVmEnabled());
         ScoringSpecProto scoringSpec = searchSpecToProtoConverter.toScoringSpecProto();
         if (sStatsBuilder != null) {
             sStatsBuilder.setRewriteSearchSpecLatencyMillis((int)
@@ -3235,13 +3233,15 @@ public final class AppSearchImpl implements Closeable {
 
         long rewriteSearchResultLatencyStartMillis = SystemClock.elapsedRealtime();
         // Rewrite search result before we return.
+        Set<String> resultSchemas = new ArraySet<>();
         SearchResultPage searchResultPage = SearchResultToProtoConverter
-                .toSearchResultPage(searchResultProto, mSchemaCacheLocked, mConfig);
+                .toSearchResultPage(searchResultProto, mSchemaCacheLocked, mConfig, resultSchemas);
         if (sStatsBuilder != null) {
             sStatsBuilder.setRewriteSearchResultLatencyMillis(
                     (int) (SystemClock.elapsedRealtime()
                             - rewriteSearchResultLatencyStartMillis))
-                    .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs());
+                    .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs())
+                    .setResultSchemas(resultSchemas);
         }
         return searchResultPage;
     }
@@ -3265,7 +3265,12 @@ public final class AppSearchImpl implements Closeable {
         SearchResultProto searchResultProto = mIcingSearchEngineLocked.search(
                 searchSpec, scoringSpec, resultSpec);
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineRequestBytes(
+                            searchResultProto.getRequestBytes())
+                    .addIcingSearchEngineResponseBytes(
+                            searchResultProto.getResponseBytes());
         }
         LogUtil.piiTrace(
                 TAG, "search, response", searchResultProto.getResultsCount(), searchResultProto);
@@ -3280,12 +3285,18 @@ public final class AppSearchImpl implements Closeable {
                 && searchResultProto.getResultsCount() > 0
                 && searchResultProto.getResultsCount() < resultSpec.getNumPerPage()) {
             // Did not get a full page of results in the initial search. Do getNextPage until we
-            // get a full result page or we run out of results.
-            SearchResultProto.Builder finalSearchResultProtoBuilder = SearchResultProto.newBuilder(
-                    searchResultProto);
-            retrieveMoreResultsLocked(nextPageToken, /*remainingResultCount=*/
-                    resultSpec.getNumPerPage() - searchResultProto.getResultsCount(),
-                    finalSearchResultProtoBuilder, queryStatsBuilder,
+            // get a full result page, hit maxAccumulatedResultBytes limit, or we run out of
+            // results.
+            SearchResultProto.Builder finalSearchResultProtoBuilder =
+                    SearchResultProto.newBuilder(searchResultProto);
+            int initialResultBytes = searchResultProto.getResponseBytes();
+            retrieveMoreResultsLocked(
+                    nextPageToken,
+                    /* remainingResultCount= */ resultSpec.getNumPerPage()
+                            - searchResultProto.getResultsCount(),
+                    initialResultBytes,
+                    finalSearchResultProtoBuilder,
+                    queryStatsBuilder,
                     callStatsBuilder);
             searchResultProto = finalSearchResultProtoBuilder.build();
         }
@@ -3308,6 +3319,7 @@ public final class AppSearchImpl implements Closeable {
      * {@code searchResultProtoBuilder}.
      */
     private void retrieveMoreResultsLocked(long nextPageToken, int remainingResultCount,
+            int initialResultBytes,
             SearchResultProto.@NonNull Builder searchResultProtoBuilder,
             QueryStats.@Nullable Builder queryStatsBuilder,
             CallStats.@Nullable Builder callStatsBuilder) throws AppSearchException {
@@ -3315,7 +3327,13 @@ public final class AppSearchImpl implements Closeable {
         int totalAdditionalResults = 0;
         long additionalPageRetrievalLatencyStartMillis = SystemClock.elapsedRealtime();
 
-        while (nextPageToken != SearchResultPage.EMPTY_PAGE_TOKEN && remainingResultCount > 0) {
+        int accumulatedResultBytes = initialResultBytes;
+        int maxAccumulatedResultBytes = mConfig.getMaxAccumulatedResultBytes();
+
+        while (nextPageToken != SearchResultPage.EMPTY_PAGE_TOKEN
+                && remainingResultCount > 0
+                && (!Flags.enableClientSidePagination()
+                        || accumulatedResultBytes < maxAccumulatedResultBytes)) {
             GetNextPageRequestProto getNextPageRequest = GetNextPageRequestProto.newBuilder()
                     .setNextPageToken(nextPageToken)
                     .setMaxResultsToRetrieveFromPage(remainingResultCount)
@@ -3324,7 +3342,12 @@ public final class AppSearchImpl implements Closeable {
             SearchResultProto nextResultPageProto = mIcingSearchEngineLocked.getNextPage(
                     getNextPageRequest);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(nextResultPageProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(nextResultPageProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                nextResultPageProto.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                nextResultPageProto.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG,
@@ -3333,6 +3356,7 @@ public final class AppSearchImpl implements Closeable {
                     nextResultPageProto);
             checkSuccess(nextResultPageProto.getStatus());
 
+            accumulatedResultBytes += nextResultPageProto.getResponseBytes();
             ++numAdditionalPages;
             nextPageToken = nextResultPageProto.getNextPageToken();
             mergeSearchResultProtos(nextResultPageProto, searchResultProtoBuilder);
@@ -3458,10 +3482,17 @@ public final class AppSearchImpl implements Closeable {
                 return new ArrayList<>();
             }
 
+            SuggestionSpecProto suggestionSpecProto =
+                    searchSuggestionSpecToProtoConverter.toSearchSuggestionSpecProto();
             SuggestionResponse response = mIcingSearchEngineLocked.searchSuggestions(
-                    searchSuggestionSpecToProtoConverter.toSearchSuggestionSpecProto());
+                    suggestionSpecProto);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(response.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(response.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                response.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                response.getResponseBytes());
             }
             checkSuccess(response.getStatus());
             List<SearchSuggestionResult> suggestions =
@@ -3522,7 +3553,10 @@ public final class AppSearchImpl implements Closeable {
      * @throws AppSearchException on IcingSearchEngine error or if can't advance on nextPageToken.
      */
     @OptIn(markerClass = ExperimentalAppSearchApi.class)
-    public @NonNull SearchResultPage getNextPage(@NonNull String packageName, long nextPageToken,
+    public @NonNull SearchResultPage getNextPage(
+            @NonNull String packageName,
+            long nextPageToken,
+            int maxResults,
             QueryStats.@Nullable Builder queryStatsBuilder,
             CallStats.@Nullable Builder callStatsBuilder)
             throws AppSearchException {
@@ -3542,7 +3576,8 @@ public final class AppSearchImpl implements Closeable {
                 queryStatsBuilder.setJavaLockAcquisitionLatencyMillis(
                                 (int) (javaLockAcquisitionEndTimeMillis
                                         - totalLatencyStartMillis))
-                        .setLaunchVMEnabled(mIsVMEnabled)
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
                         .setLastBlockingOperation(mLastWriteOperationLocked)
                         .setLastBlockingOperationLatencyMillis(
                                 mLastWriteOperationLatencyMillisLocked);
@@ -3552,7 +3587,16 @@ public final class AppSearchImpl implements Closeable {
             checkNextPageToken(packageName, nextPageToken);
             SearchResultProto searchResultProto;
             if (nextPageToken != SearchResultPage.EMPTY_PAGE_TOKEN) {
-                searchResultProto = mIcingSearchEngineLocked.getNextPage(nextPageToken);
+                if (Flags.enableClientSidePagination()) {
+                    searchResultProto =
+                            mIcingSearchEngineLocked.getNextPage(
+                                    GetNextPageRequestProto.newBuilder()
+                                            .setNextPageToken(nextPageToken)
+                                            .setMaxResultsToRetrieveFromPage(maxResults)
+                                            .build());
+                } else {
+                    searchResultProto = mIcingSearchEngineLocked.getNextPage(nextPageToken);
+                }
             } else {
                 // If it is an empty page token, then avoid sending it to Icing to save a JNI call.
                 searchResultProto = SearchResultProto.newBuilder()
@@ -3561,7 +3605,12 @@ public final class AppSearchImpl implements Closeable {
                         .build();
             }
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                searchResultProto.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                searchResultProto.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG,
@@ -3570,17 +3619,26 @@ public final class AppSearchImpl implements Closeable {
                     searchResultProto);
             checkSuccess(searchResultProto.getStatus());
 
-            int remainingResultCount = searchResultProto.getQueryStats().getRequestedPageSize()
-                    - searchResultProto.getResultsCount();
+            int remainingResultCount =
+                    Flags.enableClientSidePagination()
+                            ? maxResults - searchResultProto.getResultsCount()
+                            : searchResultProto.getQueryStats().getRequestedPageSize()
+                                    - searchResultProto.getResultsCount();
             if (nextPageToken != SearchResultPage.EMPTY_PAGE_TOKEN
                     && searchResultProto.getResultsCount() > 0
                     && remainingResultCount > 0) {
-                SearchResultProto.Builder finalSearchResultsBuilder = SearchResultProto.newBuilder(
-                        searchResultProto);
+                SearchResultProto.Builder finalSearchResultsBuilder =
+                        SearchResultProto.newBuilder(searchResultProto);
+                int initialResultBytes = searchResultProto.getResponseBytes();
                 // Did not get a full page of results during the initial getNextPage. Do more
-                // getNextPage calls until we get a full result page or we run out of results.
-                retrieveMoreResultsLocked(searchResultProto.getNextPageToken(),
-                        remainingResultCount, finalSearchResultsBuilder, queryStatsBuilder,
+                // getNextPage calls until we get a full result page, hit maxAccumulatedResultBytes
+                // limit, or run out of results.
+                retrieveMoreResultsLocked(
+                        searchResultProto.getNextPageToken(),
+                        remainingResultCount,
+                        initialResultBytes,
+                        finalSearchResultsBuilder,
+                        queryStatsBuilder,
                         callStatsBuilder);
                 searchResultProto = finalSearchResultsBuilder.build();
             }
@@ -3608,25 +3666,18 @@ public final class AppSearchImpl implements Closeable {
                 }
             }
 
-            // In normal use case, the page token is guaranteed to be valid, so if page token not
-            // found flag is true, then it is mostly caused by pagination cache eviction. Therefore,
-            // throw an exception indicating that the search and pagination is aborted.
-            if (Flags.enableResultAborted()
-                    && Flags.enableThrowExceptionForNativeNotFoundPageToken()
-                    && searchResultProto.getPageTokenNotFound()) {
-                throw new AppSearchException(AppSearchResult.RESULT_ABORTED,
-                        "Page token not found. It is usually caused by pagination cache eviction.");
-            }
-
             long rewriteSearchResultLatencyStartMillis = SystemClock.elapsedRealtime();
             // Rewrite search result before we return.
+            Set<String> resultSchemas = new ArraySet<>();
             SearchResultPage searchResultPage = SearchResultToProtoConverter
-                    .toSearchResultPage(searchResultProto, mSchemaCacheLocked, mConfig);
+                    .toSearchResultPage(searchResultProto, mSchemaCacheLocked, mConfig,
+                            resultSchemas);
             if (queryStatsBuilder != null) {
                 queryStatsBuilder.setRewriteSearchResultLatencyMillis(
                         (int) (SystemClock.elapsedRealtime()
                                 - rewriteSearchResultLatencyStartMillis))
-                        .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs());
+                        .addGetVmLatencyMillis(searchResultProto.getGetVmLatencyMs())
+                        .setResultSchemas(resultSchemas);
             }
             return searchResultPage;
         } finally {
@@ -3697,6 +3748,103 @@ public final class AppSearchImpl implements Closeable {
         }
     }
 
+    /**
+     * Handles expired documents.
+     *
+     * <p>The job will purge expired documents and propagate deletion to child documents with delete
+     * propagation enabled.
+     *
+     * @return a {@link HandleExpiredDocumentsResultProto} object with success code
+     * @throws AppSearchException if Icing failed to handle expired documents
+     */
+    public @NonNull HandleExpiredDocumentsResultProto handleExpiredDocuments(
+            CallStats.@Nullable Builder callStatsBuilder) throws AppSearchException {
+        long totalLatencyStartMillis = SystemClock.elapsedRealtime();
+        long javaLockAcquisitionEndTimeMillis = 0;
+        mReadWriteLock.writeLock().lock();
+        try {
+            javaLockAcquisitionEndTimeMillis = SystemClock.elapsedRealtime();
+            throwIfClosedLocked();
+            if (callStatsBuilder != null) {
+                callStatsBuilder
+                        .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
+                        .setLastBlockingOperationLatencyMillis(
+                                mLastReadOrWriteOperationLatencyMillisLocked);
+            }
+
+            HandleExpiredDocumentsResultProto resultProto =
+                    mIcingSearchEngineLocked.handleExpiredDocuments();
+            checkSuccess(resultProto.getStatus());
+
+            // PersistToDisk is needed if any document was purged.
+            // TODO(b/417463182): add needsPersistType field into HandleExpiredDocumentsResultProto
+            //   and update the type according to it instead of checking other fields or using
+            //   DEFAULT_PERSIST_TYPE.
+            if (resultProto.getNumExpiredDocuments() > 0
+                    || resultProto.getNumPropagatedDeletedDocuments() > 0) {
+                updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
+            }
+
+            return resultProto;
+        } finally {
+            logWriteOperationLatencyLocked(
+                    totalLatencyStartMillis,
+                    javaLockAcquisitionEndTimeMillis,
+                    /* totalLatencyEndMillis= */ SystemClock.elapsedRealtime(),
+                    BaseStats.INTERNAL_CALL_TYPE_HANDLE_EXPIRED_DOCUMENTS_JOB,
+                    callStatsBuilder);
+            mReadWriteLock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Triggers the maintenance process for all IVF based embedding search indexes.
+     *
+     * @param options options for maintaining ANN index.
+     * @return a {@link MaintainAnnIndexResultProto} object with success code.
+     * @throws AppSearchException if Icing failed to maintain ANN index.
+     */
+    public @NonNull MaintainAnnIndexResultProto maintainAnnIndex(
+            @NonNull MaintainAnnIndexOptions options, CallStats.@Nullable Builder callStatsBuilder)
+            throws AppSearchException {
+        long totalLatencyStartMillis = SystemClock.elapsedRealtime();
+        long javaLockAcquisitionEndTimeMillis = 0;
+        mReadWriteLock.writeLock().lock();
+        try {
+            javaLockAcquisitionEndTimeMillis = SystemClock.elapsedRealtime();
+            throwIfClosedLocked();
+            if (callStatsBuilder != null) {
+                callStatsBuilder
+                        .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
+                        .setLastBlockingOperationLatencyMillis(
+                                mLastReadOrWriteOperationLatencyMillisLocked);
+            }
+
+            MaintainAnnIndexResultProto resultProto =
+                    mIcingSearchEngineLocked.maintainAnnIndex(options);
+            checkSuccess(resultProto.getStatus());
+
+            // PersistToDisk is needed if any iterations were performed, meaning the index
+            // was modified.
+            if (resultProto.getActualIterations() > 0) {
+                // TODO(b/417463182): add needsPersistType field into MaintainAnnIndexResultProto
+                //   and update the type according to it instead of checking other field(s) or
+                //   using DEFAULT_PERSIST_TYPE.
+                updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
+            }
+
+            return resultProto;
+        } finally {
+            logWriteOperationLatencyLocked(
+                    totalLatencyStartMillis,
+                    javaLockAcquisitionEndTimeMillis,
+                    /* totalLatencyEndMillis= */ SystemClock.elapsedRealtime(),
+                    BaseStats.INTERNAL_CALL_TYPE_MAINTAIN_ANN_INDEX_JOB,
+                    callStatsBuilder);
+            mReadWriteLock.writeLock().unlock();
+        }
+    }
+
     /** Reports a usage of the given document at the given timestamp. */
     public void reportUsage(
             @NonNull String packageName,
@@ -3731,13 +3879,20 @@ public final class AppSearchImpl implements Closeable {
             LogUtil.piiTrace(TAG, "reportUsage, request", report.getDocumentUri(), report);
             ReportUsageResultProto result = mIcingSearchEngineLocked.reportUsage(report);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(result.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(result.getGetVmLatencyMs())
+                        .addIcingSearchEngineRequestBytes(
+                                result.getRequestBytes())
+                        .addIcingSearchEngineResponseBytes(
+                                result.getResponseBytes());
             }
             LogUtil.piiTrace(TAG, "reportUsage, response", result.getStatus(), result);
             checkSuccess(result.getStatus());
 
             // Report usage changes document store derived files, so persistToDisk is needed.
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into ReportUsageResultProto and update
+            //   the type according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
         } finally {
             logWriteOperationLatencyLocked(totalLatencyStartMillis,
                     javaLockAcquisitionEndTimeMillis,
@@ -3793,7 +3948,12 @@ public final class AppSearchImpl implements Closeable {
                 GetResultProto getResult = mIcingSearchEngineLocked.get(
                         prefixedNamespace, documentId, GET_RESULT_SPEC_NO_PROPERTIES);
                 if (callStatsBuilder != null) {
-                    callStatsBuilder.addGetVmLatencyMillis(getResult.getGetVmLatencyMs());
+                    callStatsBuilder
+                            .addGetVmLatencyMillis(getResult.getGetVmLatencyMs())
+                            .addIcingSearchEngineRequestBytes(
+                                    getResult.getRequestBytes())
+                            .addIcingSearchEngineResponseBytes(
+                                    getResult.getResponseBytes());
                 }
                 LogUtil.piiTrace(TAG, "removeById, getResponse", getResult.getStatus(), getResult);
                 checkSuccess(getResult.getStatus());
@@ -3806,7 +3966,10 @@ public final class AppSearchImpl implements Closeable {
             DeleteResultProto deleteResultProto =
                     mIcingSearchEngineLocked.delete(prefixedNamespace, documentId);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(deleteResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(deleteResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineResponseBytes(
+                                deleteResultProto.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG, "removeById, response", deleteResultProto.getStatus(), deleteResultProto);
@@ -3814,7 +3977,8 @@ public final class AppSearchImpl implements Closeable {
             if (removeStatsBuilder != null) {
                 removeStatsBuilder.setStatusCode(statusProtoToResultCode(
                                 deleteResultProto.getStatus()))
-                        .setLaunchVMEnabled(mIsVMEnabled)
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
                         .setJavaLockAcquisitionLatencyMillis(
                                 (int) (javaLockAcquisitionEndTimeMillis - totalLatencyStartMillis))
                         .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
@@ -3824,7 +3988,9 @@ public final class AppSearchImpl implements Closeable {
                         removeStatsBuilder);
             }
             checkSuccess(deleteResultProto.getStatus());
-            mNeedsPersistToDisk.set(true);
+            // TODO(b/417463182): add needsPersistType field into DeleteResultProto and update the
+            //   type according to it instead of using DEFAULT_PERSIST_TYPE.
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
 
             // Update derived maps
             mDocumentLimiterLocked.reportDocumentsRemoved(packageName, /*numDocumentsDeleted=*/1);
@@ -3927,7 +4093,7 @@ public final class AppSearchImpl implements Closeable {
             }
 
             SearchSpecProto finalSearchSpec = searchSpecToProtoConverter.toSearchSpecProto(
-                    mIsVMEnabled);
+                    mLaunchVmFeatures.isVmEnabled());
 
             Set<String> prefixedObservedSchemas = null;
             if (mObserverManager.isPackageObserved(packageName)) {
@@ -3956,7 +4122,8 @@ public final class AppSearchImpl implements Closeable {
             if (removeStatsBuilder != null) {
                 removeStatsBuilder.setTotalLatencyMillis(
                                 (int) (SystemClock.elapsedRealtime() - totalLatencyStartMillis))
-                        .setLaunchVMEnabled(mIsVMEnabled);
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled());
             }
 
         }
@@ -3989,7 +4156,12 @@ public final class AppSearchImpl implements Closeable {
                 mIcingSearchEngineLocked.deleteByQuery(finalSearchSpec,
                         returnDeletedDocumentInfo);
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(deleteResultProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(deleteResultProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineRequestBytes(
+                            deleteResultProto.getRequestBytes())
+                    .addIcingSearchEngineResponseBytes(
+                            deleteResultProto.getResponseBytes());
         }
         LogUtil.piiTrace(
                 TAG, "removeByQuery, response", deleteResultProto.getStatus(), deleteResultProto);
@@ -4006,7 +4178,9 @@ public final class AppSearchImpl implements Closeable {
         // not in the DB because it was not there or was successfully deleted.
         checkCodeOneOf(deleteResultProto.getStatus(),
                 StatusProto.Code.OK, StatusProto.Code.NOT_FOUND);
-        mNeedsPersistToDisk.set(true);
+        // TODO(b/417463182): add needsPersistType field into DeleteByQueryResultProto and update
+        //   the type according to it instead of using DEFAULT_PERSIST_TYPE.
+        updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
 
         // Update derived maps
         int numDocumentsDeleted =
@@ -4033,7 +4207,12 @@ public final class AppSearchImpl implements Closeable {
             String namespace = null;
             if (deletedIds != null) {
                 namespace = removePrefix(group.getNamespace());
-                deletedIds.put(namespace, new ArraySet<>(group.getUrisList()));
+                Set<String> deletedIdSet = deletedIds.get(namespace);
+                if (deletedIdSet == null) {
+                    deletedIds.put(namespace, new ArraySet<>(group.getUrisList()));
+                } else {
+                    deletedIdSet.addAll(group.getUrisList());
+                }
             }
             // 2. If this schema type is observed, then notify the observer
             if (prefixedObservedSchemas != null
@@ -4087,7 +4266,7 @@ public final class AppSearchImpl implements Closeable {
             }
             StorageInfoProto storageInfoProto = getRawStorageInfoProto(callStatsBuilder);
 
-            if (Flags.enableBlobStore() && !wantedPrefixedBlobNamespaces.isEmpty()) {
+            if (!wantedPrefixedBlobNamespaces.isEmpty()) {
                 getBlobStorageInfoForNamespaces(
                         storageInfoProto, wantedPrefixedBlobNamespaces, storageInfoBuilder);
             }
@@ -4126,40 +4305,19 @@ public final class AppSearchImpl implements Closeable {
 
             StorageInfo.Builder storageInfoBuilder = new StorageInfo.Builder();
             String prefix = createPrefix(packageName, databaseName);
-            if (Flags.enableBlobStore()) {
-                // read blob storage info and set to storageInfoBuilder
-                StorageInfoProto storageInfoProto = getRawStorageInfoProto(callStatsBuilder);
-                getBlobStorageInfoForPrefix(storageInfoProto, prefix, storageInfoBuilder);
-                // read document storage info and set to storageInfoBuilder
-                Set<String> wantedPrefixedDocumentNamespaces =
-                        mNamespaceCacheLocked.getPrefixedDocumentNamespaces(prefix);
-                if (wantedPrefixedDocumentNamespaces == null
-                        || wantedPrefixedDocumentNamespaces.isEmpty()) {
-                    return storageInfoBuilder.build();
-                }
-                getDocumentStorageInfoForNamespaces(storageInfoProto,
-                        wantedPrefixedDocumentNamespaces, storageInfoBuilder);
-            } else {
-                Map<String, Set<String>> packageToDatabases = getPackageToDatabases();
-                Set<String> databases = packageToDatabases.get(packageName);
-                if (databases == null) {
-                    // Package doesn't exist, no storage info to report
-                    return storageInfoBuilder.build();
-                }
-                if (!databases.contains(databaseName)) {
-                    // Database doesn't exist, no storage info to report
-                    return storageInfoBuilder.build();
-                }
-
-                Set<String> wantedPrefixedDocumentNamespaces =
-                        mNamespaceCacheLocked.getPrefixedDocumentNamespaces(prefix);
-                if (wantedPrefixedDocumentNamespaces == null
-                        || wantedPrefixedDocumentNamespaces.isEmpty()) {
-                    return storageInfoBuilder.build();
-                }
-                getDocumentStorageInfoForNamespaces(getRawStorageInfoProto(callStatsBuilder),
-                        wantedPrefixedDocumentNamespaces, storageInfoBuilder);
+            // read blob storage info and set to storageInfoBuilder
+            StorageInfoProto storageInfoProto = getRawStorageInfoProto(callStatsBuilder);
+            getBlobStorageInfoForPrefix(storageInfoProto, prefix, storageInfoBuilder);
+            // read document storage info and set to storageInfoBuilder
+            Set<String> wantedPrefixedDocumentNamespaces =
+                    mNamespaceCacheLocked.getPrefixedDocumentNamespaces(prefix);
+            if (wantedPrefixedDocumentNamespaces == null
+                    || wantedPrefixedDocumentNamespaces.isEmpty()) {
+                return storageInfoBuilder.build();
             }
+            getDocumentStorageInfoForNamespaces(storageInfoProto,
+                    wantedPrefixedDocumentNamespaces, storageInfoBuilder);
+
             return storageInfoBuilder.build();
         } finally {
             logReadOperationLatencyLocked(totalLatencyStartMillis,
@@ -4183,7 +4341,10 @@ public final class AppSearchImpl implements Closeable {
             LogUtil.piiTrace(TAG, "getStorageInfo, request");
             StorageInfoResultProto storageInfoResult = mIcingSearchEngineLocked.getStorageInfo();
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(storageInfoResult.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(storageInfoResult.getGetVmLatencyMs())
+                        .addIcingSearchEngineResponseBytes(
+                                storageInfoResult.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG,
@@ -4338,8 +4499,18 @@ public final class AppSearchImpl implements Closeable {
                 if (Flags.enableAppSearchManageBlobFiles()) {
                     List<String> blobFileNames = blobStorageInfoProto.getBlobFileNamesList();
                     for (int j = 0; j < blobFileNames.size(); j++) {
-                        File blobFile = new File(mBlobFilesDir, blobFileNames.get(j));
-                        blobSizeBytes += blobFile.length();
+                        String blobFileName = blobFileNames.get(j);
+                        try {
+                            File blobFile = getSafeBlobFileLocked(blobFileName);
+                            blobSizeBytes += blobFile.length();
+                        } catch (AppSearchException | IOException e) {
+                            Log.e(
+                                    TAG,
+                                    "Path traversal/resolution error for blob storage info file"
+                                            + " name: "
+                                            + blobFileName,
+                                    e);
+                        }
                     }
                     blobCount += blobFileNames.size();
                 } else {
@@ -4398,6 +4569,7 @@ public final class AppSearchImpl implements Closeable {
      *                    prevent data loss without needing data recovery.
      * @throws AppSearchException on any error that AppSearch persist data to disk.
      */
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
     public void persistToDisk(@Nullable String callingPackageName,
             @BaseStats.CallType int triggerCallType,
             PersistType.@NonNull Code persistType,
@@ -4423,15 +4595,21 @@ public final class AppSearchImpl implements Closeable {
                         .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
                         .setLastBlockingOperationLatencyMillis(
                                 mLastReadOrWriteOperationLatencyMillisLocked)
-                                .setLaunchVMEnabled(mIsVMEnabled);
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled());
             }
 
             LogUtil.piiTrace(TAG, "persistToDisk, request", persistType);
             PersistToDiskResultProto persistToDiskResultProto =
                     mIcingSearchEngineLocked.persistToDisk(persistType);
+            if (mAccountStoreLocked != null) {
+                mAccountStoreLocked.persistToDisk();
+            }
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(
-                        persistToDiskResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(persistToDiskResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineResponseBytes(
+                                persistToDiskResultProto.getResponseBytes());
             }
             LogUtil.piiTrace(
                     TAG,
@@ -4447,7 +4625,14 @@ public final class AppSearchImpl implements Closeable {
                                 (int) (SystemClock.elapsedRealtime() - totalLatencyStartMillis));
             }
             checkSuccess(persistToDiskResultProto.getStatus());
-            mNeedsPersistToDisk.set(false);
+            mNeedsPersistType.updateAndGet(currNeedsPersistType -> {
+                int currNeedsPersistLevel = getPersistTypeLevel(currNeedsPersistType);
+                int completedPersistLevel = getPersistTypeLevel(persistType);
+                // Reset mNeedsPersistType ONLY IF persistToDisk was completed with persistType
+                // level no lower than the current mNeedsPersistType's level.
+                return completedPersistLevel >= currNeedsPersistLevel ? PersistType.Code.UNKNOWN
+                        : currNeedsPersistType;
+            });
         } finally {
             logWriteOperationLatencyLocked(totalLatencyStartMillis,
                     javaLockAcquisitionEndTimeMillis,
@@ -4524,48 +4709,50 @@ public final class AppSearchImpl implements Closeable {
 
             // Prune schema proto and delete documents
             boolean successfullyDeletedData = false;
-            if (useDatabaseScopedSchemaOperations()) {
-                Set<String> databasesToDelete = new ArraySet<>();
-                Set<String> allSchemaPrefixes = mSchemaCacheLocked.getAllPrefixes();
-                for (String prefix : allSchemaPrefixes) {
-                    String packageName = getPackageName(prefix);
-                    if (!installedPackages.contains(packageName)) {
-                        databasesToDelete.add(prefix);
+            Set<String> databasesToDelete = new ArraySet<>();
+            Set<String> allSchemaPrefixes = mSchemaCacheLocked.getAllPrefixes();
+            for (String prefix : allSchemaPrefixes) {
+                String packageName = getPackageName(prefix);
+                if (!installedPackages.contains(packageName)) {
+                    databasesToDelete.add(prefix);
+                }
+            }
+
+            if (databasesToDelete.size()
+                    < PRUNE_PACKAGE_USING_FULL_SET_SCHEMA_THRESHOLD) {
+                // Use database-scoped set schema request to prune the schemas and documents
+                // a single database at a time.
+                for (String database : databasesToDelete) {
+                    // Apply an empty schema and set force override to true to remove all
+                    // schemas and documents that don't belong to any of the installed packages.
+                    SetSchemaRequestProto emptySetSchemaRequestProto =
+                            SetSchemaRequestProto.newBuilder()
+                                    .setSchema(SchemaProto.newBuilder().build())
+                                    .setDatabase(database)
+                                    .setIgnoreErrorsAndDeleteDocuments(true)
+                                    .build();
+                    LogUtil.piiTrace(
+                            TAG,
+                            "clearPackageData.setSchema for database, request",
+                            emptySetSchemaRequestProto);
+                    SetSchemaResultProto setSchemaResultProto =
+                            mIcingSearchEngineLocked.setSchemaWithRequestProto(
+                                    emptySetSchemaRequestProto);
+                    LogUtil.piiTrace(
+                            TAG,
+                            "clearPackageData.setSchema, response",
+                            setSchemaResultProto.getStatus(),
+                            setSchemaResultProto);
+
+                    // Determine whether it succeeded.
+                    checkSuccess(setSchemaResultProto.getStatus());
+                    if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+                        updateNeedsPersistType(setSchemaResultProto.getNeedsPersistType());
+                    } else {
+                        updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
                     }
                 }
-
-                if (databasesToDelete.size()
-                        < PRUNE_PACKAGE_USING_FULL_SET_SCHEMA_THRESHOLD) {
-                    // Use database-scoped set schema request to prune the schemas and documents
-                    // a single database at a time.
-                    for (String database : databasesToDelete) {
-                        // Apply an empty schema and set force override to true to remove all
-                        // schemas and documents that don't belong to any of the installed packages.
-                        SetSchemaRequestProto emptySetSchemaRequestProto =
-                                SetSchemaRequestProto.newBuilder()
-                                        .setSchema(SchemaProto.newBuilder().build())
-                                        .setDatabase(database)
-                                        .setIgnoreErrorsAndDeleteDocuments(true)
-                                        .build();
-                        LogUtil.piiTrace(
-                                TAG,
-                                "clearPackageData.setSchema for database, request",
-                                emptySetSchemaRequestProto);
-                        SetSchemaResultProto setSchemaResultProto =
-                                mIcingSearchEngineLocked.setSchemaWithRequestProto(
-                                        emptySetSchemaRequestProto);
-                        LogUtil.piiTrace(
-                                TAG,
-                                "clearPackageData.setSchema, response",
-                                setSchemaResultProto.getStatus(),
-                                setSchemaResultProto);
-
-                        // Determine whether it succeeded.
-                        checkSuccess(setSchemaResultProto.getStatus());
-                        mNeedsPersistToDisk.set(true);
-                    }
-                    successfullyDeletedData = true;
-                }
+                successfullyDeletedData = true;
             }
 
             if (!successfullyDeletedData) {
@@ -4641,7 +4828,11 @@ public final class AppSearchImpl implements Closeable {
 
         // Determine whether it succeeded.
         checkSuccess(setSchemaResultProto.getStatus());
-        mNeedsPersistToDisk.set(true);
+        if (Flags.enableUseNeedsPersistTypeFromIcing()) {
+            updateNeedsPersistType(setSchemaResultProto.getNeedsPersistType());
+        } else {
+            updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
+        }
     }
 
     /**
@@ -4683,13 +4874,17 @@ public final class AppSearchImpl implements Closeable {
      * @throws AppSearchException on IcingSearchEngine error.
      */
     @GuardedBy("mReadWriteLock")
+    @OptIn(markerClass = ExperimentalAppSearchApi.class)
     private void resetLocked(InitializeStats.@Nullable Builder initStatsBuilder,
             CallStats.@Nullable Builder callStatsBuilder)
             throws AppSearchException {
         LogUtil.piiTrace(TAG, "icingSearchEngine.reset, request");
         ResetResultProto resetResultProto = mIcingSearchEngineLocked.reset();
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(resetResultProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(resetResultProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineResponseBytes(
+                            resetResultProto.getResponseBytes());
         }
         LogUtil.piiTrace(
                 TAG,
@@ -4719,10 +4914,15 @@ public final class AppSearchImpl implements Closeable {
         }
 
         checkSuccess(resetResultProto.getStatus());
-        mNeedsPersistToDisk.set(true);
+        // TODO(b/417463182): add needsPersistType field into ResetResultProto and update the type
+        //   according to it instead of using DEFAULT_PERSIST_TYPE.
+        updateNeedsPersistType(DEFAULT_PERSIST_TYPE);
 
         // Delete all blob files if AppSearch manages them.
         deleteBlobFilesLocked();
+        if (mAccountStoreLocked != null) {
+            mAccountStoreLocked.reset();
+        }
     }
 
     /** Wrapper around schema changes */
@@ -4738,56 +4938,6 @@ public final class AppSearchImpl implements Closeable {
     }
 
     /**
-     * Rewrites all types mentioned in the given {@code newSchema}.
-     *
-     * <p> Rewritten types will be added to the {@code existingSchema}.
-     *
-     * @param prefix            The full prefix to prepend to the schema.
-     * @param existingSchema    A schema that may contain existing types from across all prefixes
-     *                          (only if database-scoped schema operations is disabled).
-     *                          Will be mutated to contain the properly rewritten schema
-     *                          types from {@code newSchema}.
-     * @param newSchema         Schema with types to add to the {@code existingSchema}.
-     * @param populateDatabase  Whether to populate the database field in the rewritten schema.
-     * @return a RewrittenSchemaResults that contains all prefixed schema type names in the given
-     * prefix as well as a set of schema types that were deleted.
-     */
-    @VisibleForTesting
-    static RewrittenSchemaResults rewriteSchema(@NonNull String prefix,
-            SchemaProto.@NonNull Builder existingSchema,
-            @NonNull SchemaProto newSchema, boolean populateDatabase) throws AppSearchException {
-        Map<String, SchemaTypeConfigProto> newTypesToProto = getRewrittenPrefixedTypes(prefix,
-                newSchema, populateDatabase);
-
-        // newTypesToProto is modified below, so we need a copy first
-        RewrittenSchemaResults rewrittenSchemaResults = new RewrittenSchemaResults();
-        rewrittenSchemaResults.mRewrittenPrefixedTypes.putAll(newTypesToProto);
-
-        // Combine the existing schema (which may have types from other prefixes if
-        // database-scoped schema operations is disabled) with this prefix's new schema. Modifies
-        // the existingSchemaBuilder.
-        // Check if we need to replace any old schema types with the new ones.
-        for (int i = 0; i < existingSchema.getTypesCount(); i++) {
-            String schemaType = existingSchema.getTypes(i).getSchemaType();
-            SchemaTypeConfigProto newProto = newTypesToProto.remove(schemaType);
-            if (newProto != null) {
-                // Replacement
-                existingSchema.setTypes(i, newProto);
-            } else if (prefix.equals(getPrefix(schemaType))) {
-                // All types existing before but not in newSchema should be removed.
-                existingSchema.removeTypes(i);
-                --i;
-                rewrittenSchemaResults.mDeletedPrefixedTypes.add(schemaType);
-            }
-        }
-        // We've been removing existing types from newTypesToProto, so everything that remains is
-        // new.
-        existingSchema.addAllTypes(newTypesToProto.values());
-
-        return rewrittenSchemaResults;
-    }
-
-    /**
      * Rewrites all types in the given {@code schema}. The rewrite prepends {@code prefix} to the
      * schema types, and also populates the schema's database field accordingly.
      *
@@ -4798,7 +4948,7 @@ public final class AppSearchImpl implements Closeable {
      * protos.
      */
     static Map<String, SchemaTypeConfigProto> getRewrittenPrefixedTypes(@NonNull String prefix,
-            @NonNull SchemaProto newSchema, boolean populateDatabase) throws AppSearchException {
+            @NonNull SchemaProto newSchema) {
         Map<String, SchemaTypeConfigProto> newTypesToProto = new ArrayMap<>();
         // Rewrite the schema type to include the typePrefix.
         for (int typeIdx = 0; typeIdx < newSchema.getTypesCount(); typeIdx++) {
@@ -4808,9 +4958,7 @@ public final class AppSearchImpl implements Closeable {
             // Rewrite SchemaProto.types.schema_type and populate SchemaProto.types.database
             String newSchemaType = prefix + typeConfigBuilder.getSchemaType();
             typeConfigBuilder.setSchemaType(newSchemaType);
-            if (populateDatabase) {
-                typeConfigBuilder.setDatabase(prefix);
-            }
+            typeConfigBuilder.setDatabase(prefix);
 
             // Rewrite SchemaProto.types.properties.schema_type
             for (int propertyIdx = 0;
@@ -4887,7 +5035,10 @@ public final class AppSearchImpl implements Closeable {
         GetSchemaResultProto schemaProto = mIcingSearchEngineLocked.getSchema();
         LogUtil.piiTrace(TAG, "getSchema, response", schemaProto.getStatus(), schemaProto);
         if (callStatsBuilder != null) {
-            callStatsBuilder.addGetVmLatencyMillis(schemaProto.getGetVmLatencyMs());
+            callStatsBuilder
+                    .addGetVmLatencyMillis(schemaProto.getGetVmLatencyMs())
+                    .addIcingSearchEngineResponseBytes(
+                            schemaProto.getResponseBytes());
         }
         // TODO(b/161935693) check GetSchemaResultProto is success or not. Call reset() if it's not.
         // TODO(b/161935693) only allow GetSchemaResultProto NOT_FOUND on first run
@@ -4899,9 +5050,8 @@ public final class AppSearchImpl implements Closeable {
      * Retrieves the SchemaProto from IcingLib for the specified prefix. The returned SchemaProto
      * will only contain types for the matching the schema database prefix.
      *
-     * <p> Requires {@link #useDatabaseScopedSchemaOperations()} to be true.
-     * {@link #getSchemaProtoLocked()} should be used instead when
-     * {@link #useDatabaseScopedSchemaOperations()} is false or when the entire schema is needed.
+     * <p> {@link #getSchemaProtoLocked(CallStats.Builder)} should be used instead when the
+     * entire schema is needed.
      *
      * @param prefix  The full prefix for which to retrieve the schema.
      */
@@ -5168,7 +5318,10 @@ public final class AppSearchImpl implements Closeable {
                     TAG,
                     "optimize, response", optimizeResultProto.getStatus(), optimizeResultProto);
             if (callStatsBuilder != null) {
-                callStatsBuilder.addGetVmLatencyMillis(optimizeResultProto.getGetVmLatencyMs());
+                callStatsBuilder
+                        .addGetVmLatencyMillis(optimizeResultProto.getGetVmLatencyMs())
+                        .addIcingSearchEngineResponseBytes(
+                                optimizeResultProto.getResponseBytes());
             }
             if (optimizeStatsBuilder != null) {
                 optimizeStatsBuilder.setStatusCode(
@@ -5177,7 +5330,8 @@ public final class AppSearchImpl implements Closeable {
                         .setLastBlockingOperation(mLastReadOrWriteOperationLocked)
                         .setLastBlockingOperationLatencyMillis(
                                 mLastReadOrWriteOperationLatencyMillisLocked)
-                        .setLaunchVMEnabled(mIsVMEnabled)
+                        .setLaunchVmEnabled(mLaunchVmFeatures.isVmEnabled())
+                        .setLaunchAiSealEnabled(mLaunchVmFeatures.isAiSealEnabled())
                         .addGetVmLatencyMillis(optimizeResultProto.getGetVmLatencyMs());
                 AppSearchLoggerHelper.copyNativeStats(optimizeResultProto.getOptimizeStats(),
                         optimizeStatsBuilder);
@@ -5189,10 +5343,22 @@ public final class AppSearchImpl implements Closeable {
                 List<String> blobFileNamesToRemove =
                         optimizeResultProto.getBlobFileNamesToRemoveList();
                 for (int i = 0; i < blobFileNamesToRemove.size(); i++) {
-                    File blobFileToRemove = new File(mBlobFilesDir, blobFileNamesToRemove.get(i));
-                    if (!blobFileToRemove.delete()) {
-                        Log.e(TAG, "Cannot delete the optimized blob file: "
-                                + blobFileToRemove.getName());
+                    String blobFileNameToRemove = blobFileNamesToRemove.get(i);
+                    try {
+                        File blobFileToRemove = getSafeBlobFileLocked(blobFileNameToRemove);
+                        if (!blobFileToRemove.delete()) {
+                            Log.e(
+                                    TAG,
+                                    "Cannot delete the optimized blob file: "
+                                            + blobFileToRemove.getName());
+                        }
+                    } catch (AppSearchException | IOException e) {
+                        Log.e(
+                                TAG,
+                                "Path traversal/resolution error for optimized blob file to"
+                                        + " remove: "
+                                        + blobFileNameToRemove,
+                                e);
                     }
                 }
             }
@@ -5262,20 +5428,6 @@ public final class AppSearchImpl implements Closeable {
         mReadWriteLock.readLock().lock();
         try {
             return mSchemaCacheLocked.getAllPrefixedSchemaTypes();
-        } finally {
-            mReadWriteLock.readLock().unlock();
-        }
-    }
-
-    /**
-     * Returns all prefixed blob namespaces saved in AppSearch.
-     *
-     * <p>This method is inefficient to call repeatedly.
-     */
-    public @NonNull List<String> getAllPrefixedBlobNamespaces() {
-        mReadWriteLock.readLock().lock();
-        try {
-            return mNamespaceCacheLocked.getAllPrefixedBlobNamespaces();
         } finally {
             mReadWriteLock.readLock().unlock();
         }
@@ -5381,6 +5533,26 @@ public final class AppSearchImpl implements Closeable {
             return mIcingSearchEngineLocked.getAllBlobInfos();
         } finally {
             mReadWriteLock.readLock().unlock();
+        }
+    }
+
+    /** Gets the flush guarantee level of the given type. Larger level means stronger guarantee. */
+    private static int getPersistTypeLevel(PersistType.@NonNull Code persistType) {
+        switch (persistType) {
+            case LITE:
+                return 1;
+            case RECOVERY_PROOF:
+                // fall through
+            case SHUTDOWN:
+                return 2;
+            case FULL:
+                // fall through
+            case DESTRUCTOR:
+                return 3;
+            case UNKNOWN:
+                // fall through
+            default:
+                return 0;
         }
     }
 

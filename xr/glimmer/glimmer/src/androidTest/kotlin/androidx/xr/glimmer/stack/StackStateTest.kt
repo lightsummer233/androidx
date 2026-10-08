@@ -27,30 +27,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.ComposeContentTestRule
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.xr.glimmer.Text
-import androidx.xr.glimmer.performIndirectSwipe
+import androidx.xr.glimmer.oneMoveSwipeAlongXAxis
+import androidx.xr.glimmer.testutils.createGlimmerRule
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertThrows
@@ -58,12 +58,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+@OptIn(ExperimentalComposeUiApi::class)
 @RunWith(AndroidJUnit4::class)
 class StackStateTest {
 
-    @get:Rule val rule = createComposeRule(StandardTestDispatcher())
+    @get:Rule(order = 0)
+    val rule = createComposeRule(ComposeUiTestConfig(inputMode = InputMode.Keyboard))
 
-    private val focusRequester = FocusRequester()
+    @get:Rule(order = 1) val glimmerRule = createGlimmerRule()
 
     @Test
     fun initialState_propertiesReturnDefaultValues() {
@@ -128,7 +130,7 @@ class StackStateTest {
     fun topItem_scrollForward_updatesToNextWhenTopItemLeavesViewport() {
         var itemHeight = 0
         val state = StackState()
-        rule.setContentWithInitialFocus {
+        rule.setContent {
             VerticalStack(state = state) {
                 items(5) { index -> StackItem("Item $index") { itemHeight = it } }
             }
@@ -152,7 +154,7 @@ class StackStateTest {
     fun topItem_scrollBackward_updatesToPreviousWhenPreviousItemEntersViewport() = runTest {
         var itemHeight = 0
         val state = StackState()
-        rule.setContentWithInitialFocus {
+        rule.setContent {
             VerticalStack(state = state) {
                 items(5) { index -> StackItem("Item $index") { itemHeight = it } }
             }
@@ -264,7 +266,7 @@ class StackStateTest {
     fun isScrollInProgress_isTrueDuringSwipe() {
         var itemHeight = 0
         val state = StackState()
-        rule.setContentWithInitialFocus {
+        rule.setContent {
             VerticalStack(state = state) {
                 items(5) { index -> StackItem("Item $index") { itemHeight = it } }
             }
@@ -315,7 +317,7 @@ class StackStateTest {
     fun lastScrolledForwardAndBackward_areUpdatedAfterSwipe() {
         var itemHeight = 0
         val state = StackState()
-        rule.setContentWithInitialFocus {
+        rule.setContent {
             VerticalStack(state = state) {
                 items(5) { index -> StackItem("Item $index") { itemHeight = it } }
             }
@@ -331,8 +333,6 @@ class StackStateTest {
         assertThat(state.lastScrolledBackward).isFalse()
         assertThat(state.lastScrolledForward).isTrue()
 
-        // TODO(b/413429531): remove once VerticalStack supports moving focus automatically.
-        requestFocus()
         performIndirectSwipe(-itemHeight)
         rule.waitForIdle()
 
@@ -344,9 +344,11 @@ class StackStateTest {
     fun saveAndRestoreState_restoresTopItem() {
         val allowingScope = SaverScope { true }
         val original = StackState(initialTopItem = 5)
+        // Cast the Saver to bypass the star projection restriction for testing purposes
+        @Suppress("UNCHECKED_CAST") val saver = StackState.Saver as Saver<StackState, Any>
 
-        val saved = with(StackState.Saver) { allowingScope.save(original) }!!
-        val restored = StackState.Saver.restore(saved)!!
+        val saved = with(saver) { allowingScope.save(original) }!!
+        val restored = saver.restore(saved)!!
 
         assertThat(restored.topItem).isEqualTo(5)
     }
@@ -354,7 +356,7 @@ class StackStateTest {
     @Test
     fun layoutInfo_viewportSizeIsCorrect() {
         val state = StackState()
-        rule.setContentWithInitialFocus {
+        rule.setContent {
             VerticalStack(modifier = Modifier.size(100.dp), state = state) {
                 items(5) { index -> StackItem("Item $index") }
             }
@@ -615,18 +617,8 @@ class StackStateTest {
         }
     }
 
-    private fun ComposeContentTestRule.setContentWithInitialFocus(content: @Composable () -> Unit) {
-        setContent { Box(Modifier.focusRequester(focusRequester)) { content() } }
-        requestFocus()
-    }
-
     private fun performIndirectSwipe(distancePx: Int) {
-        rule.onRoot().performIndirectSwipe(rule, distancePx.toFloat())
-    }
-
-    private fun requestFocus() {
-        rule.runOnIdle { focusRequester.requestFocus() }
-        rule.waitForIdle()
+        rule.oneMoveSwipeAlongXAxis(distancePx.toFloat())
     }
 
     suspend fun runOnUiThread(action: suspend () -> Unit) {

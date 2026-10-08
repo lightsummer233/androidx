@@ -16,33 +16,24 @@
 
 package androidx.room3.solver.types
 
-import androidx.room3.compiler.codegen.CodeLanguage
 import androidx.room3.compiler.codegen.XCodeBlock
 import androidx.room3.compiler.codegen.XTypeName
-import androidx.room3.compiler.codegen.buildCodeBlock
 import androidx.room3.compiler.processing.XProcessingEnv
 import androidx.room3.solver.CodeGenScope
 
 /** int to boolean adapter. */
 object PrimitiveBooleanToIntConverter {
-    fun create(processingEnvironment: XProcessingEnv): List<TypeConverter> {
+    fun create(processingEnvironment: XProcessingEnv): List<ColumnTypeConverter> {
         val tBoolean = processingEnvironment.requireType(XTypeName.PRIMITIVE_BOOLEAN)
         val tInt = processingEnvironment.requireType(XTypeName.PRIMITIVE_INT)
         return listOf(
             object : SingleStatementTypeConverter(tBoolean, tInt) {
-                override fun buildStatement(inputVarName: String, scope: CodeGenScope): XCodeBlock {
-                    return buildCodeBlock { language ->
-                        when (language) {
-                            CodeLanguage.JAVA -> add("%L ? 1 : 0", inputVarName)
-                            CodeLanguage.KOTLIN -> add("if (%L) 1 else 0", inputVarName)
-                        }
-                    }
-                }
+                override fun buildStatement(inputVarName: String, scope: CodeGenScope): XCodeBlock =
+                    XCodeBlock.of("if (%L) 1 else 0", inputVarName)
             },
             object : SingleStatementTypeConverter(tInt, tBoolean) {
-                override fun buildStatement(inputVarName: String, scope: CodeGenScope): XCodeBlock {
-                    return XCodeBlock.of("%L != 0", inputVarName)
-                }
+                override fun buildStatement(inputVarName: String, scope: CodeGenScope): XCodeBlock =
+                    XCodeBlock.of("%L != 0", inputVarName)
             },
         )
     }

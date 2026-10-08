@@ -18,448 +18,202 @@
 package androidx.compose.remote.creation.compose.capture
 
 import android.graphics.Bitmap
-import android.graphics.BlendMode
-import android.graphics.BlendModeColorFilter
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Region
-import android.graphics.Typeface
-import android.os.Build
 import androidx.annotation.ColorInt
-import androidx.annotation.RequiresApi
 import androidx.annotation.RestrictTo
-import androidx.compose.remote.core.operations.ConditionalOperations
-import androidx.compose.remote.core.operations.DrawTextOnCircle
-import androidx.compose.remote.core.operations.PaintData
+import androidx.annotation.VisibleForTesting
 import androidx.compose.remote.core.operations.Utils
-import androidx.compose.remote.core.operations.paint.PaintBundle
 import androidx.compose.remote.creation.RemoteComposeWriter
 import androidx.compose.remote.creation.RemotePath
-import androidx.compose.remote.creation.compose.capture.shaders.RemoteShader
-import androidx.compose.remote.creation.compose.capture.shaders.colorFilterModeToInt
+import androidx.compose.remote.creation.compose.layout.RemoteCanvas
+import androidx.compose.remote.creation.compose.layout.RemoteCustomPropertiesScope
+import androidx.compose.remote.creation.compose.modifier.RemoteModifier
+import androidx.compose.remote.creation.compose.modifier.toRecordingModifier
+import androidx.compose.remote.creation.compose.state.BaseRemoteState
 import androidx.compose.remote.creation.compose.state.MutableRemoteFloat
-import androidx.compose.remote.creation.compose.state.RemoteBitmap
 import androidx.compose.remote.creation.compose.state.RemoteBitmapFont
-import androidx.compose.remote.creation.compose.state.RemoteBlendModeColorFilter
 import androidx.compose.remote.creation.compose.state.RemoteBoolean
-import androidx.compose.remote.creation.compose.state.RemoteColorFilter
+import androidx.compose.remote.creation.compose.state.RemoteColor
 import androidx.compose.remote.creation.compose.state.RemoteFloat
+import androidx.compose.remote.creation.compose.state.RemoteFloatArray
+import androidx.compose.remote.creation.compose.state.RemoteImageBitmap
 import androidx.compose.remote.creation.compose.state.RemoteInt
+import androidx.compose.remote.creation.compose.state.RemoteIntArray
+import androidx.compose.remote.creation.compose.state.RemoteLong
 import androidx.compose.remote.creation.compose.state.RemotePaint
+import androidx.compose.remote.creation.compose.state.RemoteStateIdKey
+import androidx.compose.remote.creation.compose.state.RemoteStateScope
 import androidx.compose.remote.creation.compose.state.RemoteString
-import androidx.compose.remote.creation.compose.state.getFloatIdForCreationState
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.remote.creation.compose.state.RemoteStringArray
+import androidx.compose.remote.creation.compose.state.asRemotePaint
+import androidx.compose.remote.creation.compose.state.rf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.graphics.shapes.RoundedPolygon
 
 /**
- * This provides a recording canvas implementation. This is the main way we intercept the output of
- * a compose function and serialize the result in an origami document.
+ * A bridge for code calling standard [android.graphics.Canvas] to record drawing commands into a
+ * remote document.
  *
- * see also: Layout functions
+ * This implementation intercepts standard [Canvas] methods and delegates recording operations to an
+ * underlying [RemoteCanvas]. It allows legacy or framework-dependent code that uses standard
+ * platform types to be recorded.
  *
- * Beyond intercepting all the canvas commands, we also support additional origami-specific commands
- * that allow us to represent higher-level concepts:
- * - layout
- * - state machine
- * - animation
+ * For most remote-compose development,
+ * [androidx.compose.remote.creation.compose.layout.RemoteCanvas] is the main way to interact with
+ * the recording system, as it provides a remote-first API with overloads for [RemoteFloat],
+ * [androidx.compose.remote.creation.compose.state.RemoteColor], etc.
  *
- * Notes: this also keeps a local cache of bitmaps and associate them with Ids. Bitmap draw calls
- * are then split in two, with 1/ sending the bitmap 2/ referencing the bitmap via its id, such that
- * follow up calls are cheaper. Main caveat is that the current implementation will not resend an
- * updated bitmap if it's still the same instance (todo: check bitmap generation flag)
+ * Note [flush] MUST be called to commit commands to the underlying document.
  *
- * Capturing the paint object is at the moment very crude; we need a much better mechanism:
- * - the Paint object contains a lot more stuff to capture (!)
- * - efficiently capturing and serializing paint calls is still a WIP; current thinking is to split
- *   up the paint object in several paint commands areas, to simplify both runtime checks at capture
- *   time and more efficient serialization (eg if only one of the area changed, like text-related
- *   attributes, only send this instead of the full paint object).
- * - the way paint instances are used in normal android views begs for a post-process pass in origmi
- *   to identify reuse (eg if cycling between 3-4 different paint objects, we should identify this
- *   instead of serializing the deltas). On the flip side, this might not be as critical/useful in a
- *   compose perspective (are paint objects reused this way?)
+ * @param bitmap The backing [Bitmap] for the Android [Canvas].
+ * @param creationState Optional [RemoteComposeCreationState] to initialize [creationState].
+ * @param enableOptimizations Whether to enable save/restore elision and transform fusing
+ *   optimizations. Defaults to `false`.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
-public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
+public open class RecordingCanvas(
+    bitmap: Bitmap,
+    internal val creationState: RemoteComposeCreationState,
+    public val enableOptimizations: Boolean = false,
+) : Canvas(bitmap), RemoteStateScope by creationState {
 
-    private var lastStyleOrdinal: Int = -1
-    private var typeface: Int = -1
-    private var typefaceIsItalic: Boolean = false
-    private var typefaceWeight: Int = -1
-    private var typefaceStyle: Int = -1
-    private var lastStrokeCapOrdinal: Int = -1
-    private var lastStrokeJoinOrdinal: Int = -1
-    private var lastTextSize: Float = -1F
-    private var lastStrokeWidth: Float = -1F
-    private var lastColor: Long = -1L
-    private var lastColorFilter: ColorFilter? = null
-    private var lastColorFilterColor: Int = -1
-    private var lastColorFilterMode: Int = -1
-    private var lastRemoteShader: RemoteShader? = null
-    private var lastBlendMode: BlendMode? = null
-    private var lastRemoteColorFilter: RemoteColorFilter? = null
-    public lateinit var document: RemoteComposeWriter
-    public lateinit var creationState: RemoteComposeCreationState
+    internal val remoteCanvas: RemoteCanvas =
+        RemoteCanvas(
+            creationState = creationState,
+            enableOptimizations = enableOptimizations,
+        )
 
-    private var usingShaderMatrix: Boolean = false
+    internal val tracker: PaintTracker = remoteCanvas.tracker
 
-    private var forceSendingPaint = false
+    internal val buffer: CanvasOperationBuffer = remoteCanvas.buffer
 
-    public val tempCanvas: Canvas = Canvas()
-    public var saveCounter: Int = 0
-    private var currentDrawToBitmapId = 0
+    public val creationDisplayInfo: RemoteCreationDisplayInfo
+        get() = remoteCanvas.creationDisplayInfo
 
     /**
-     * Forces the next `usePaint` call to send all Paint attributes, regardless of changes. This is
-     * useful for ensuring the remote side has the complete, up-to-date paint state.
+     * Records a [CanvasOp] into the canvas operation buffer.
      *
-     * @param value If `true`, the next `usePaint` call will send all Paint attributes.
+     * @param op The [CanvasOp] to record.
+     * @return The [CanvasOperationBuffer.SpanOp] representing the recorded operation's span.
      */
-    public fun forceSendingPaint(value: Boolean) {
-        forceSendingPaint = value
+    internal fun recordRenderingOp(op: CanvasOp): CanvasOperationBuffer.SpanOp =
+        buffer.recordRenderingOp(op)
+
+    /**
+     * Records a generic drawing action as a [CanvasOp.Draw] operation.
+     *
+     * @param action The block containing drawing commands to record.
+     * @return The [CanvasOperationBuffer.SpanOp] representing the recorded draw operation.
+     */
+    internal fun recordRenderingOp(action: () -> Unit): CanvasOperationBuffer.SpanOp =
+        remoteCanvas.recordRenderingOp(action)
+
+    /**
+     * Records a drawing action that uses a [RemotePaint].
+     *
+     * This method takes a snapshot of the paint state, records a command to use that paint, and
+     * then records the drawing action.
+     *
+     * @param paint The [RemotePaint] to apply for this drawing action.
+     * @param action The block containing drawing commands to record.
+     * @return The [CanvasOperationBuffer.SpanOp] representing the recorded operation.
+     */
+    internal fun recordRenderingOp(
+        paint: RemotePaint?,
+        action: () -> Unit,
+    ): CanvasOperationBuffer.SpanOp = remoteCanvas.recordRenderingOp(paint, action)
+
+    /**
+     * Records a drawing action that uses a platform [Paint].
+     *
+     * This method takes a snapshot of the paint state, records a command to use that paint, and
+     * then records the drawing action.
+     *
+     * @param paint The platform [Paint] to apply for this drawing action.
+     * @param action The block containing drawing commands to record.
+     * @return The [CanvasOperationBuffer.SpanOp] representing the recorded operation.
+     */
+    internal fun recordRenderingOp(
+        paint: Paint?,
+        action: () -> Unit,
+    ): CanvasOperationBuffer.SpanOp = remoteCanvas.recordRenderingOp(snapshotPaint(paint), action)
+
+    /**
+     * Records a drawing action that uses a Compose [androidx.compose.ui.graphics.Paint].
+     *
+     * This method takes a snapshot of the paint state, records a command to use that paint, and
+     * then records the drawing action.
+     *
+     * @param paint The Compose [androidx.compose.ui.graphics.Paint] to apply for this drawing
+     *   action.
+     * @param action The block containing drawing commands to record.
+     * @return The [CanvasOperationBuffer.SpanOp] representing the recorded operation.
+     */
+    internal fun recordRenderingOp(
+        paint: androidx.compose.ui.graphics.Paint,
+        action: () -> Unit,
+    ): CanvasOperationBuffer.SpanOp = remoteCanvas.recordRenderingOp(snapshotPaint(paint), action)
+
+    internal inline fun recordInChildSpan(action: () -> Unit): CanvasOperationBuffer.Span =
+        buffer.recordInChildSpan(action)
+
+    internal inline fun recordInOffscreenChildSpan(
+        bitmapId: Int,
+        action: () -> Unit,
+    ): CanvasOperationBuffer.Span = remoteCanvas.recordInOffscreenChildSpan(bitmapId, action)
+
+    internal fun snapshotPaint(paint: RemotePaint?): RemotePaint? =
+        remoteCanvas.snapshotPaint(paint)
+
+    internal fun snapshotPaint(paint: Paint?): RemotePaint? = paint?.asRemotePaint()
+
+    internal fun snapshotPaint(paint: androidx.compose.ui.graphics.Paint): RemotePaint =
+        paint.asRemotePaint()
+
+    /**
+     * Flushes all buffered operations to the document, applying optimizations like common
+     * subexpression elimination and operation hoisting.
+     */
+    public fun flush() {
+        remoteCanvas.flush()
     }
 
     /**
-     * Sets the [RemoteComposeCreationState] and [RemoteComposeWriter] instances. These are critical
-     * for the `RecordingCanvas` to interact with the remote document and capture context. This must
-     * be called before any drawing operations.
+     * Synchronizes changed attributes of [paint] to the remote document via the underlying
+     * [RemoteCanvas].
      *
-     * @param creationState The current [RemoteComposeCreationState] holding document and other
-     *   context.
+     * @param paint The [RemotePaint] object whose attributes need to be synchronized with the
+     *   remote side.
      */
-    public fun setRemoteComposeCreationState(creationState: RemoteComposeCreationState) {
-        this.creationState = creationState
-        this.document = creationState.document
+    internal fun usePaintInternal(paint: RemotePaint?) {
+        remoteCanvas.usePaintInternal(paint)
     }
 
-    /**
-     * Processes a [Paint] object, determining which of its attributes have changed since the last
-     * `usePaint` call and serializing only those changes (or all if forced) to the remote document
-     * via a [PaintBundle].
-     *
-     * This is a crucial optimization to reduce the amount of data sent over the wire, as `Paint`
-     * objects can be complex and frequently modified.
-     *
-     * @param paint The [Paint] object whose attributes need to be synchronized with the remote
-     *   side.
-     */
-    public fun usePaint(paint: Paint) {
-        if (document.checkAndClearForceSendingNewPaint()) {
-            forceSendingPaint = true
-        }
-        val paintBundle = PaintBundle()
-        val tmpLastColorLong =
-            if (paint is RemotePaint) {
-                val remoteColor = paint.remoteColor
-                if (remoteColor == null) {
-                    paint.getColor().toLong() shl 32
-                } else {
-                    val constantValue = remoteColor.constantValue
-                    if (constantValue == null) {
-                        remoteColor.getIdForCreationState(creationState).toLong() shl
-                            6 or
-                            REMOTE_COMPOSE_EXPRESSION_COLOR_SPACE_ID
-                    } else {
-                        constantValue.pack()
-                    }
-                }
-            } else {
-                paint.getColor().toLong() shl 32
-            }
-        val tmpLastStrokeWidth = paint.strokeWidth
-        val tmpLastTextSize = paint.textSize
-        val tmpLastStrokeCapOrdinal = paint.strokeCap.ordinal
-        val tmpLastStrokeJoinOrdinal = paint.strokeJoin.ordinal
-        val tmpLastStyleOrdinal = paint.style.ordinal
-        val paintTypeface = paint.typeface
-        val tmpTypeface =
-            when (paintTypeface) {
-                null -> PaintBundle.FONT_TYPE_DEFAULT
-                Typeface.DEFAULT -> PaintBundle.FONT_TYPE_DEFAULT
-                Typeface.DEFAULT_BOLD -> PaintBundle.FONT_TYPE_DEFAULT
-                Typeface.SERIF -> PaintBundle.FONT_TYPE_SERIF
-                Typeface.SANS_SERIF -> PaintBundle.FONT_TYPE_SANS_SERIF
-                Typeface.MONOSPACE -> PaintBundle.FONT_TYPE_MONOSPACE
-                else -> {
-                    if ( // REMOVE IN PLATFORM
-                        Build.VERSION.SDK_INT // REMOVE IN PLATFORM
-                        >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
-                    ) { // REMOVE IN PLATFORM
-                        when (paintTypeface.systemFontFamilyName) {
-                            "serif" -> PaintBundle.FONT_TYPE_SERIF
-                            "sans-serif" -> PaintBundle.FONT_TYPE_SANS_SERIF
-                            "monospace" -> PaintBundle.FONT_TYPE_MONOSPACE
-                            else -> PaintBundle.FONT_TYPE_DEFAULT
-                        }
-                    } else { // REMOVE IN PLATFORM
-                        PaintBundle.FONT_TYPE_DEFAULT // REMOVE IN PLATFORM
-                    } // REMOVE IN PLATFORM
-                }
-            }
-        val tmpTypefaceStyle = paintTypeface?.style ?: 0
-        val tmpTypefaceWeight = paintTypeface?.weight ?: 0
-        val tmpTypefaceIsItalic = paintTypeface?.isItalic ?: false
-        val tmpLastColorFilter = paint.colorFilter
-        val tmpLastColorFilterColor =
-            if (tmpLastColorFilter is BlendModeColorFilter) {
-                tmpLastColorFilter.color
-            } else {
-                -1
-            }
-        val tmpLastColorFilterMode =
-            if (tmpLastColorFilter is BlendModeColorFilter) {
-                colorFilterModeToInt(tmpLastColorFilter.mode)
-            } else {
-                -1
-            }
-        val tmpLastRemoteColorFilter =
-            if (paint is RemotePaint) {
-                paint.remoteColorFilter
-            } else {
-                null
-            }
-        var send = forceSendingPaint
-
-        if (forceSendingPaint || lastColor != tmpLastColorLong) {
-            val colorSpace = tmpLastColorLong and 0x3fL
-            if (colorSpace == REMOTE_COMPOSE_EXPRESSION_COLOR_SPACE_ID) {
-                paintBundle.setColorId((tmpLastColorLong shr 6).toInt())
-            } else {
-                // We don't handle long colors in PaintBundle.
-                // TODO: add color long support / color space
-                paintBundle.setColor((tmpLastColorLong shr 32).toInt())
-            }
-            lastColor = tmpLastColorLong
-            send = true
-        }
-        if (forceSendingPaint || lastStrokeWidth != tmpLastStrokeWidth) {
-            paintBundle.setStrokeWidth(paint.strokeWidth)
-            lastStrokeWidth = tmpLastStrokeWidth
-            send = true
-        }
-        if (forceSendingPaint || lastTextSize != tmpLastTextSize) {
-            paintBundle.setTextSize(paint.textSize)
-            lastTextSize = tmpLastTextSize
-            send = true
-        }
-        if (forceSendingPaint || lastStrokeCapOrdinal != tmpLastStrokeCapOrdinal) {
-            paintBundle.setStrokeCap(paint.strokeCap.ordinal)
-            lastStrokeCapOrdinal = tmpLastStrokeCapOrdinal
-            send = true
-        }
-        if (forceSendingPaint || lastStrokeJoinOrdinal != tmpLastStrokeJoinOrdinal) {
-            paintBundle.setStrokeJoin(paint.strokeJoin.ordinal)
-            lastStrokeJoinOrdinal = tmpLastStrokeJoinOrdinal
-            send = true
-        }
-        if (forceSendingPaint || lastStyleOrdinal != tmpLastStyleOrdinal) {
-            paintBundle.setStyle(paint.style.ordinal)
-            lastStyleOrdinal = tmpLastStyleOrdinal
-            send = true
-        }
-        if (
-            forceSendingPaint ||
-                typeface != tmpTypeface ||
-                typefaceStyle != tmpTypefaceStyle ||
-                typefaceWeight != tmpTypefaceWeight ||
-                typefaceIsItalic != tmpTypefaceIsItalic
-        ) {
-            typeface = tmpTypeface
-            typefaceStyle = tmpTypefaceStyle
-            typefaceWeight = tmpTypefaceWeight
-            typefaceIsItalic = tmpTypefaceIsItalic
-            paintBundle.setTextStyle(typeface, typefaceWeight, typefaceIsItalic)
-            send = true
-        }
-
-        if (
-            forceSendingPaint ||
-                lastColorFilter != tmpLastColorFilter ||
-                lastColorFilterMode != tmpLastColorFilterMode ||
-                lastColorFilterColor != tmpLastColorFilterColor ||
-                lastRemoteColorFilter != tmpLastRemoteColorFilter
-        ) {
-            if (tmpLastRemoteColorFilter != null) {
-                when (tmpLastRemoteColorFilter) {
-                    is RemoteBlendModeColorFilter -> {
-                        val constantColor = tmpLastRemoteColorFilter.color.constantValue
-
-                        if (constantColor != null) {
-                            // Where possible use a constant instead of an expression.
-                            paintBundle.setColorFilter(
-                                constantColor.toArgb(),
-                                colorFilterModeToInt(tmpLastRemoteColorFilter.blendMode),
-                            )
-                        } else {
-                            paintBundle.setColorFilterId(
-                                tmpLastRemoteColorFilter.color.getIdForCreationState(creationState),
-                                colorFilterModeToInt(tmpLastRemoteColorFilter.blendMode),
-                            )
-                        }
-                    }
-                }
-                send = true
-            } else if (tmpLastColorFilter is BlendModeColorFilter) {
-                paintBundle.setColorFilter(
-                    tmpLastColorFilter.color,
-                    colorFilterModeToInt(tmpLastColorFilter.mode),
-                )
-                send = true
-            }
-
-            if (
-                (tmpLastRemoteColorFilter == null && tmpLastColorFilter == null) &&
-                    (lastRemoteColorFilter != null || lastColorFilter != null)
-            ) {
-                paintBundle.clearColorFilter()
-                send = true
-            }
-
-            lastColorFilter = tmpLastColorFilter
-            lastColorFilterColor = tmpLastColorFilterColor
-            lastColorFilterMode = tmpLastColorFilterMode
-            lastRemoteColorFilter = tmpLastRemoteColorFilter
-        }
-
-        val paintBlendMode = paint.blendMode
-        if (forceSendingPaint || lastBlendMode != paintBlendMode) {
-            lastBlendMode = paintBlendMode
-            if (paintBlendMode != null) {
-                paintBundle.setBlendMode(colorFilterModeToInt(paintBlendMode))
-            } else {
-                paintBundle.setBlendMode(PaintBundle.BLEND_MODE_SRC_OVER)
-            }
-            send = true
-        }
-
-        val shader = paint.shader as? RemoteShader
-        if (forceSendingPaint || shader != lastRemoteShader) {
-            if (shader != null) {
-                shader.apply(paintBundle)
-                if (usingShaderMatrix || shader.remoteMatrix3x3 != null) {
-                    usingShaderMatrix = true
-                    paintBundle.setShaderMatrix(
-                        shader.remoteMatrix3x3?.getFloatIdForCreationState(creationState) ?: 0f
-                    )
-                }
-            } else {
-                paintBundle.setShader(0)
-            }
-            lastRemoteShader = shader
-            send = true
-        }
-        if (send) {
-            PaintData.apply(document.buffer.buffer, paintBundle)
-        }
-        forceSendingPaint = false
+    @VisibleForTesting
+    public fun usePaint(paint: Paint?) {
+        val paintSnapshot = snapshotPaint(paint)
+        recordRenderingOp { usePaintInternal(paintSnapshot) }
     }
 
-    //  @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    //  @SuppressLint("BlockedPrivateApi")
-    //  fun usePaint(paint: Paint) {
-    //    val newPaintValues = PaintValues()
-    //    newPaintValues.color = paint.color
-    //    newPaintValues.textSize = paint.textSize
-    //    newPaintValues.strokeWidth = paint.strokeWidth
-    //    newPaintValues.cap = paint.strokeCap.ordinal
-    //    newPaintValues.style = paint.style.ordinal
-    //    val cf = paint.colorFilter
-    //    if (cf is BlendModeColorFilter) {
-    //      newPaintValues.paintBundle.setColorFilter(cf.color, colorFilterModeToInt(cf.mode))
-    //    }
-    //    if (paint.typeface != null) {
-    //      newPaintValues.fontWeight = paint.typeface.weight
-    //      newPaintValues.textStyle = paint.typeface.style
-    //    } else {
-    //      newPaintValues.fontWeight = 400
-    //      newPaintValues.textStyle = PaintValues.NORMAL
-    //    }
-    //    val shader = paint.shader
-    //    newPaintValues.shader = shader != null
-    //    if (shader != null) {
-    //      if (shader is OrigamiSweepShader) {
-    //        newPaintValues.paintBundle.setSweepGradient(
-    //          shader.colors,
-    //          stops = shader.positions,
-    //          shader.centerX,
-    //          shader.centerY,
-    //        )
-    //      }
-    //      if (shader is OrigamiRadialShader) {
-    //        newPaintValues.paintBundle.setRadialGradient(
-    //          shader.colors,
-    //          stops = shader.positions,
-    //          shader.centerX,
-    //          shader.centerY,
-    //          shader.radius,
-    //          shader.tileMode.ordinal,
-    //        )
-    //      } else if (shader is OrigamiShader) {
-    //        newPaintValues.paintBundle.setLinearGradient(
-    //          shader.colors,
-    //          stops = shader.positions,
-    //          shader.x0,
-    //          shader.y0,
-    //          shader.x1,
-    //          shader.y1,
-    //          tileMode = 0,
-    //        )
-    //      } else if (shader is OrigamiRuntimeShader) {
-    //        println("RUNTIME SHADER ${shader.description()}")
-    //        val runtimeShader = androidx.teleport.origami.operations.RuntimeShader(shader.shader)
-    //        for (value in shader.mapValues) {
-    //          runtimeShader.setOrigamiUniform(value.key, value.value.first, value.value.second)
-    //        }
-    //        for (value in shader.map1Values) {
-    //          runtimeShader.setUniform(value.key, value.value)
-    //        }
-    //        for (value in shader.map2Values) {
-    //          runtimeShader.setUniform(value.key, value.value.first, value.value.second)
-    //        }
-    //        for (value in shader.mapBitmaps) {
-    //          val bitmapId = getImageId(value.value.bitmap)
-    //          val tileX = getTileMode(value.value.tileX)
-    //          val tileY = getTileMode(value.value.tileY)
-    //          runtimeShader.setBitmapShader(value.key, bitmapId, tileX, tileY)
-    //        }
-    //        origami.useRuntimeShader(runtimeShader)
-    //      }
-    //    }
-    //    if (true || newPaintValues != paintValues) {
-    //      origami.usePaintValues(newPaintValues)
-    //      paintValues = newPaintValues
-    //    }
-    //  }
-
-    //  private fun getTileMode(tileMode: TileMode): Int {
-    //    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-    //      when (tileMode) {
-    //        TileMode.CLAMP -> 0
-    //        TileMode.REPEAT -> 1
-    //        TileMode.MIRROR -> 2
-    //        TileMode.DECAL -> 3
-    //      }
-    //    } else {
-    //      when (tileMode) {
-    //        TileMode.CLAMP -> 0
-    //        TileMode.REPEAT -> 1
-    //        TileMode.MIRROR -> 2
-    //        else -> 0
-    //      }
-    //    }
-    //  }
+    @VisibleForTesting
+    public fun usePaint(paint: RemotePaint?) {
+        remoteCanvas.usePaint(paint)
+    }
 
     override fun drawColor(drawColor: Int) {
         drawRect(
-            0f,
-            0f,
-            creationState.size.width,
-            creationState.size.height,
+            0f.rf,
+            0f.rf,
+            creationState.creationDisplayInfo.size.width.toInt().rf,
+            creationState.creationDisplayInfo.size.height.toInt().rf,
             Paint().apply {
                 color = drawColor
                 style = Paint.Style.FILL
@@ -468,23 +222,24 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     }
 
     override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
-        // println("NRO drawText $text")
         drawTextRun(text, 0, text.length, 0, text.length, x, y, false, paint)
     }
 
-    public fun drawText(text: String, x: Number, y: Number, paint: Paint) {
-        // println("NRO drawText $text")
-        drawTextRun(
-            text,
-            0,
-            text.length,
-            0,
-            text.length,
-            x.getFloatIdForCreationState(creationState),
-            y.getFloatIdForCreationState(creationState),
-            false,
-            paint,
-        )
+    public fun drawText(text: String, x: RemoteFloat, y: RemoteFloat, paint: Paint) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawTextRun(
+                    text,
+                    0,
+                    text.length,
+                    0,
+                    text.length,
+                    x.getFloatIdForCreationState(creationState),
+                    y.getFloatIdForCreationState(creationState),
+                    false,
+                )
+            }
+        buffer.addRoots(op, x, y)
     }
 
     /**
@@ -496,70 +251,77 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param y The Y coordinate of the text's origin.
      * @param paint The [Paint] object used for styling the text.
      */
-    public fun drawText(text: RemoteString, length: Int, x: Number, y: Number, paint: Paint) {
-        // println("NRO drawText $text")
-        usePaint(paint)
-        document.drawTextRun(
-            text.getIdForCreationState(creationState),
-            0,
-            length,
-            0,
-            length,
-            x.getFloatIdForCreationState(creationState),
-            y.getFloatIdForCreationState(creationState),
-            false,
-        )
+    public fun drawText(
+        text: RemoteString,
+        length: Int,
+        x: RemoteFloat,
+        y: RemoteFloat,
+        paint: Paint,
+    ) {
+        drawTextRun(text, 0, length, 0, length, x, y, false, paint)
     }
 
     override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
-        // println("NRO drawRect $left $top $right $bottom")
-        usePaint(paint)
-        document.drawRect(left, top, right, bottom)
+        drawRect(left.rf, top.rf, right.rf, bottom.rf, paint)
     }
 
-    public fun drawRect(left: Number, top: Number, right: Number, bottom: Number, paint: Paint) {
-        // println("NRO drawRect $left $top $right $bottom")
-        usePaint(paint)
-        document.drawRect(
-            left.getFloatIdForCreationState(creationState),
-            top.getFloatIdForCreationState(creationState),
-            right.getFloatIdForCreationState(creationState),
-            bottom.getFloatIdForCreationState(creationState),
-        )
+    public fun drawRect(
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+        paint: Paint,
+    ) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawRect(
+                    left.getFloatIdForCreationState(creationState),
+                    top.getFloatIdForCreationState(creationState),
+                    right.getFloatIdForCreationState(creationState),
+                    bottom.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, left, top, right, bottom)
     }
 
     override fun drawRect(rect: Rect, paint: Paint) {
-        usePaint(paint)
-        document.drawRect(
+        drawRect(
             rect.left.toFloat(),
             rect.top.toFloat(),
             rect.right.toFloat(),
             rect.bottom.toFloat(),
+            paint,
         )
     }
 
     override fun drawRect(rect: RectF, paint: Paint) {
-        usePaint(paint)
-        document.drawRect(rect.left, rect.top, rect.right, rect.bottom)
+        drawRect(rect.left, rect.top, rect.right, rect.bottom, paint)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    /** For V1 compatibility. */
     override fun drawOval(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
-        usePaint(paint)
-        document.drawOval(left, top, right, bottom)
+        drawOval(left.rf, top.rf, right.rf, bottom.rf, paint)
     }
 
-    public fun drawOval(left: Number, top: Number, right: Number, bottom: Number, paint: Paint) {
-        usePaint(paint)
-        document.drawOval(
-            left.getFloatIdForCreationState(creationState),
-            top.getFloatIdForCreationState(creationState),
-            right.getFloatIdForCreationState(creationState),
-            bottom.getFloatIdForCreationState(creationState),
-        )
+    public fun drawOval(
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+        paint: Paint,
+    ) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawOval(
+                    left.getFloatIdForCreationState(creationState),
+                    top.getFloatIdForCreationState(creationState),
+                    right.getFloatIdForCreationState(creationState),
+                    bottom.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, left, top, right, bottom)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun drawRoundRect(
         left: Float,
         top: Float,
@@ -569,139 +331,191 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         ry: Float,
         paint: Paint,
     ) {
-        // println("NRO drawRoundRect $left $top $right $bottom $rx $ry")
-        usePaint(paint)
-        document.drawRoundRect(left, top, right, bottom, rx, ry)
+        drawRoundRect(left.rf, top.rf, right.rf, bottom.rf, rx.rf, ry.rf, paint)
     }
 
     public fun drawRoundRect(
-        left: Number,
-        top: Number,
-        right: Number,
-        bottom: Number,
-        rx: Number,
-        ry: Number,
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+        rx: RemoteFloat,
+        ry: RemoteFloat,
         paint: Paint,
     ) {
-        usePaint(paint)
-        document.drawRoundRect(
-            left.getFloatIdForCreationState(creationState),
-            top.getFloatIdForCreationState(creationState),
-            right.getFloatIdForCreationState(creationState),
-            bottom.getFloatIdForCreationState(creationState),
-            rx.getFloatIdForCreationState(creationState),
-            ry.getFloatIdForCreationState(creationState),
-        )
+        val op =
+            recordRenderingOp(paint) {
+                document.drawRoundRect(
+                    left.getFloatIdForCreationState(creationState),
+                    top.getFloatIdForCreationState(creationState),
+                    right.getFloatIdForCreationState(creationState),
+                    bottom.getFloatIdForCreationState(creationState),
+                    rx.getFloatIdForCreationState(creationState),
+                    ry.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, left, top, right, bottom, rx, ry)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun drawLine(startX: Float, startY: Float, stopX: Float, stopY: Float, paint: Paint) {
-        //        println("NRO drawLine")
-        usePaint(paint)
-        document.drawLine(startX, startY, stopX, stopY)
+        drawLine(startX.rf, startY.rf, stopX.rf, stopY.rf, paint)
     }
 
     public fun drawLine(
-        startX: Number,
-        startY: Number,
-        stopX: Number,
-        stopY: Number,
+        startX: RemoteFloat,
+        startY: RemoteFloat,
+        stopX: RemoteFloat,
+        stopY: RemoteFloat,
         paint: Paint,
     ) {
-        //        println("NRO drawLine")
-        usePaint(paint)
-        document.drawLine(
-            startX.getFloatIdForCreationState(creationState),
-            startY.getFloatIdForCreationState(creationState),
-            stopX.getFloatIdForCreationState(creationState),
-            stopY.getFloatIdForCreationState(creationState),
-        )
+        val op =
+            recordRenderingOp(paint) {
+                document.drawLine(
+                    startX.getFloatIdForCreationState(creationState),
+                    startY.getFloatIdForCreationState(creationState),
+                    stopX.getFloatIdForCreationState(creationState),
+                    stopY.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, startX, startY, stopX, stopY)
     }
 
     override fun translate(dx: Float, dy: Float) {
-        // println("NRO translate $dx $dy")
         if (dx != 0f || dy != 0f) {
-            document.translate(dx, dy)
+            remoteCanvas.translate(dx.rf, dy.rf)
         }
     }
 
-    public fun translate(dx: Number, dy: Number) {
-        // println("NRO translate $dx $dy")
-        document.translate(
-            dx.getFloatIdForCreationState(creationState),
-            dy.getFloatIdForCreationState(creationState),
-        )
+    public fun translate(dx: RemoteFloat, dy: RemoteFloat) {
+        remoteCanvas.translate(dx, dy)
     }
 
     override fun scale(sx: Float, sy: Float) {
-        // super.scale(sx, sy)
-        //    println(loc() + "NRO scale  " + sx.oString() + " , " + sy.oString())
-        //    //        paintContext.add(Scale(sx, sy))
-        document.scale(sx, sy)
+        remoteCanvas.scale(sx.rf, sy.rf)
     }
 
-    public fun scale(sx: Number, sy: Number) {
-        document.scale(
-            sx.getFloatIdForCreationState(creationState),
-            sy.getFloatIdForCreationState(creationState),
-        )
+    public fun scale(sx: RemoteFloat, sy: RemoteFloat) {
+        remoteCanvas.scale(sx, sy)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    public fun scale(sx: RemoteFloat, sy: RemoteFloat, px: RemoteFloat, py: RemoteFloat) {
+        remoteCanvas.scale(sx, sy, px, py)
+    }
+
+    override fun skew(sx: Float, sy: Float) {
+        skew(sx.rf, sy.rf)
+    }
+
+    public fun skew(sx: RemoteFloat, sy: RemoteFloat) {
+        val op = recordRenderingOp(CanvasOp.Transform(PendingOp.Skew(sx, sy)))
+        buffer.addRoots(op, sx, sy)
+    }
+
+    public fun drawBitmap(bitmap: ImageBitmap, left: Float, top: Float, paint: Paint?) {
+        recordRenderingOp(paint) {
+            val androidBitmap = bitmap.asAndroidBitmap()
+            document.drawBitmap(
+                androidBitmap,
+                left,
+                top,
+                left + androidBitmap.width.toFloat(),
+                top + androidBitmap.height.toFloat(),
+                "",
+            )
+        }
+    }
+
     override fun drawBitmap(bitmap: Bitmap, left: Float, top: Float, paint: Paint?) {
-        // println("NRO drawBitmap 2")
-        usePaint(paint!!)
-        document.drawBitmap(
-            bitmap,
-            left,
-            top,
-            left + bitmap.width.toFloat(),
-            top + bitmap.height.toFloat(),
-            "",
-        )
+        drawBitmap(bitmap.asImageBitmap(), left, top, paint)
     }
 
-    public fun drawBitmap(bitmap: RemoteBitmap, left: Number, top: Number, paint: Paint?) {
-        // println("NRO drawBitmap 2")
-        usePaint(paint!!)
-        document.drawBitmap(
-            bitmap.id,
-            left.getFloatIdForCreationState(creationState),
-            top.getFloatIdForCreationState(creationState),
-            "",
-        )
+    public fun drawBitmap(
+        bitmap: RemoteImageBitmap,
+        left: RemoteFloat,
+        top: RemoteFloat,
+        paint: Paint?,
+    ) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawBitmap(
+                    bitmap.getIdForCreationState(creationState),
+                    left.getFloatIdForCreationState(creationState),
+                    top.getFloatIdForCreationState(creationState),
+                    "",
+                )
+            }
+        buffer.addRoots(op, bitmap, left, top)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    public fun drawBitmap(bitmap: ImageBitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        val dstLeft = dst.left.toFloat()
+        val dstTop = dst.top.toFloat()
+        val dstRight = dst.right.toFloat()
+        val dstBottom = dst.bottom.toFloat()
+        recordRenderingOp(paint) {
+            val androidBitmap = bitmap.asAndroidBitmap()
+            document.drawBitmap(androidBitmap, dstLeft, dstTop, dstRight, dstBottom, "")
+        }
+    }
+
     override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
-        // println("NRO drawBitmap 3 ")
-        usePaint(paint!!)
-        document.drawBitmap(
-            bitmap,
-            dst.left.toFloat(),
-            dst.top.toFloat(),
-            dst.right.toFloat(),
-            dst.bottom.toFloat(),
-            "",
-        )
+        drawBitmap(bitmap.asImageBitmap(), src, dst, paint)
     }
 
-    public fun drawBitmap(bitmap: RemoteBitmap, src: Rect?, dst: Rect, paint: Paint?) {
-        // println("NRO drawBitmap 3 ")
-        usePaint(paint!!)
-        document.drawBitmap(
-            bitmap.id,
-            dst.left.toFloat(),
-            dst.top.toFloat(),
-            dst.right.toFloat(),
-            dst.bottom.toFloat(),
-            "",
-        )
+    public fun drawBitmap(bitmap: RemoteImageBitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        val left = dst.left.toFloat()
+        val top = dst.top.toFloat()
+        val right = dst.right.toFloat()
+        val bottom = dst.bottom.toFloat()
+        val op =
+            recordRenderingOp(paint) {
+                document.drawBitmap(
+                    bitmap.getIdForCreationState(creationState),
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    "",
+                )
+            }
+        buffer.addRoots(op, bitmap)
+    }
+
+    public fun drawBitmap(bitmap: ImageBitmap, src: Rect?, dst: RectF, paint: Paint?) {
+        val dstLeft = dst.left
+        val dstTop = dst.top
+        val dstRight = dst.right
+        val dstBottom = dst.bottom
+        recordRenderingOp(paint) {
+            val androidBitmap = bitmap.asAndroidBitmap()
+            document.drawBitmap(androidBitmap, dstLeft, dstTop, dstRight, dstBottom, "")
+        }
     }
 
     override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: RectF, paint: Paint?) {
-        usePaint(paint!!)
-        document.drawBitmap(bitmap, dst.left, dst.top, dst.right, dst.bottom, "")
+        drawBitmap(bitmap.asImageBitmap(), src, dst, paint)
+    }
+
+    public fun drawBitmap(
+        bitmap: Bitmap,
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+        paint: Paint?,
+    ) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawBitmap(
+                    bitmap,
+                    left.getFloatIdForCreationState(creationState),
+                    top.getFloatIdForCreationState(creationState),
+                    right.getFloatIdForCreationState(creationState),
+                    bottom.getFloatIdForCreationState(creationState),
+                    "",
+                )
+            }
+        buffer.addRoots(op, left, top, right, bottom)
     }
 
     /**
@@ -711,44 +525,46 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param paint The [Paint] object to use for drawing the path.
      */
     public fun drawRPath(path: RemotePath, paint: Paint) {
-        usePaint(paint)
-        document.drawPath(path)
+        val op = recordRenderingOp(paint) { document.drawPath(path) }
+        buffer.addRoots(op, path)
     }
 
-    override fun save(): Int {
-        document.save()
-        saveCounter++
-        val temp = tempCanvas.save()
-        return saveCounter
+    /**
+     * Draws a [RoundedPolygon] onto the canvas using the specified [Paint].
+     *
+     * @param roundedPolygon The [RoundedPolygon] to draw.
+     * @param paint The [Paint] object to use for drawing the polygon.
+     */
+    public fun drawRoundedPolygon(roundedPolygon: RoundedPolygon, paint: RemotePaint?) {
+        remoteCanvas.drawRoundedPolygon(roundedPolygon, paint)
     }
 
-    override fun restore() {
-        document.restore()
-        saveCounter--
-        /// println("NRO STACK : restore $counter/ ${tempCanvas.saveCount}")
-        if (tempCanvas.saveCount > 1) {
-            tempCanvas.restore()
-        }
+    /**
+     * Draws a morph between two [RoundedPolygon]s onto the canvas using the specified [Paint].
+     *
+     * @param from The starting [RoundedPolygon].
+     * @param to The ending [RoundedPolygon].
+     * @param progress The morph progress [0..1].
+     * @param paint The [Paint] object to use for drawing the morph.
+     */
+    public fun drawRoundedPolygonMorph(
+        from: RoundedPolygon,
+        to: RoundedPolygon,
+        progress: RemoteFloat,
+        paint: RemotePaint?,
+    ) {
+        remoteCanvas.drawRoundedPolygonMorph(from, to, progress, paint)
     }
 
-    override fun restoreToCount(saveCount: Int) {
-        // TOOD: fix ?
-        document.restore()
-        saveCounter = saveCount
-        // println("NRO STACK restoreToCount $saveCount => pre temp canvas is
-        // ${tempCanvas.saveCount}")
-    }
+    override fun save(): Int = buffer.save()
+
+    override fun restore(): Unit = buffer.restore()
+
+    override fun restoreToCount(saveCount: Int): Unit = buffer.restoreToCount(saveCount)
 
     override fun getClipBounds(bounds: Rect): Boolean {
-        // temp fix, returns the full canvas
-        bounds?.set(0, 0, 2048, 2048)
+        bounds.set(0, 0, 2048, 2048)
         return true
-    }
-
-    override fun clipPath(path: Path): Boolean {
-        // println("NRO clipPath")
-        tempCanvas.clipPath(path)
-        return super.clipPath(path)
     }
 
     @Suppress("OverridingDeprecatedMember", "DEPRECATION")
@@ -760,10 +576,8 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         bottom: Float,
         op: Region.Op,
     ): Boolean {
-        // println("NRO clipRect 7")
-        document.clipRect(left, top, right, bottom)
-        tempCanvas.clipRect(left, top, right, bottom, op)
-        return super.clipRect(left, top, right, bottom, op)
+        remoteCanvas.clipRect(left.rf, top.rf, right.rf, bottom.rf)
+        return true
     }
 
     override fun clipRect(rect: Rect): Boolean =
@@ -778,19 +592,18 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         clipRect(rect.left, rect.top, rect.right, rect.bottom)
 
     override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean {
-        document.clipRect(left, top, right, bottom)
-        tempCanvas.clipRect(left, top, right, bottom)
-        return super.clipRect(left, top, right, bottom)
+        remoteCanvas.clipRect(left.rf, top.rf, right.rf, bottom.rf)
+        return true
     }
 
-    public fun clipRect(left: Number, top: Number, right: Number, bottom: Number): Boolean {
-        val l = left.getFloatIdForCreationState(creationState)
-        val t = top.getFloatIdForCreationState(creationState)
-        val r = right.getFloatIdForCreationState(creationState)
-        val b = bottom.getFloatIdForCreationState(creationState)
-        document.clipRect(l, t, r, b)
-        tempCanvas.clipRect(l, t, r, b)
-        return super.clipRect(l, t, r, b)
+    public fun clipRect(
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+    ): Boolean {
+        remoteCanvas.clipRect(left, top, right, bottom)
+        return true
     }
 
     override fun drawTextRun(
@@ -804,9 +617,10 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         isRtl: Boolean,
         paint: Paint,
     ) {
-        // println("NRO drawTextRun 3 - $text $x $y")
-        usePaint(paint)
-        document.drawTextRun(text.toString(), start, end, contextStart, contextEnd, x, y, isRtl)
+        val textString = text.toString()
+        recordRenderingOp(paint) {
+            document.drawTextRun(textString, start, end, contextStart, contextEnd, x, y, isRtl)
+        }
     }
 
     /**
@@ -828,27 +642,29 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         end: Int,
         contextStart: Int,
         contextEnd: Int,
-        x: Number,
-        y: Number,
+        x: RemoteFloat,
+        y: RemoteFloat,
         isRtl: Boolean,
         paint: Paint,
     ) {
-        // println("NRO drawTextRun 3 - $text $x $y")
-        usePaint(paint)
-        document.drawTextRun(
-            text.getIdForCreationState(creationState),
-            start,
-            end,
-            contextStart,
-            contextEnd,
-            x.getFloatIdForCreationState(creationState),
-            y.getFloatIdForCreationState(creationState),
-            isRtl,
-        )
+        val op =
+            recordRenderingOp(paint) {
+                document.drawTextRun(
+                    text.getIdForCreationState(creationState),
+                    start,
+                    end,
+                    contextStart,
+                    contextEnd,
+                    x.getFloatIdForCreationState(creationState),
+                    y.getFloatIdForCreationState(creationState),
+                    isRtl,
+                )
+            }
+        buffer.addRoots(op, text, x, y)
     }
 
     /**
-     * Draws a substring of [text] with [bitmapFontId] at position [x], [y]
+     * Draws a substring of [text] with [bitmapFont] at position [x], [y]
      *
      * @param text The [RemoteString] to draw
      * @param bitmapFont The [RemoteBitmapFont] to draw [text] with
@@ -856,7 +672,8 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param end The character to stop drawing at. Note if this is -1 then all characters from
      *   [start] until the last character of [text] are drawn
      * @param x The left x-coordinate to start rendering from
-     * @param y The top y-coordinate to start rendering from
+     * @param y The top coordinate to start rendering from
+     * @param glyphSpacing Horizontal adjustment in pixels between glyphs
      * @param paint The [Paint] to render with
      */
     public fun drawBitmapFontTextRun(
@@ -864,23 +681,28 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         bitmapFont: RemoteBitmapFont,
         start: Int,
         end: Int,
-        x: Number,
-        y: Number,
+        x: RemoteFloat,
+        y: RemoteFloat,
+        glyphSpacing: RemoteFloat,
         paint: Paint,
     ) {
-        usePaint(paint)
-        document.drawBitmapFontTextRun(
-            text.getIdForCreationState(creationState),
-            bitmapFont.getIdForCreationState(creationState),
-            start,
-            end,
-            x.getFloatIdForCreationState(creationState),
-            y.getFloatIdForCreationState(creationState),
-        )
+        val op =
+            recordRenderingOp(paint) {
+                document.drawBitmapFontTextRun(
+                    text.getIdForCreationState(creationState),
+                    bitmapFont.getIdForCreationState(creationState),
+                    start,
+                    end,
+                    x.getFloatIdForCreationState(creationState),
+                    y.getFloatIdForCreationState(creationState),
+                    glyphSpacing.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, text, bitmapFont, x, y, glyphSpacing)
     }
 
     /**
-     * Draws a substring of [text] with [bitmapFontId] at position [x], [y]
+     * Draws a substring of [text] with [bitmapFont]
      *
      * @param text The [RemoteString] to draw
      * @param bitmapFont The [RemoteBitmapFont] to draw [text] with
@@ -889,6 +711,7 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param end The character to stop drawing at. Note if this is -1 then all characters from
      *   [start] until the last character of [text] are drawn
      * @param yAdj Adjustment away from the path along the normal at that point
+     * @param glyphSpacing Horizontal adjustment in pixels between glyphs
      * @param paint The [Paint] to render with
      */
     public fun drawBitmapFontTextRunOnPath(
@@ -898,70 +721,32 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         start: Int,
         end: Int,
         yAdj: Float,
+        glyphSpacing: Float,
         paint: Paint,
     ) {
-        usePaint(paint)
-        document.drawBitmapFontTextRunOnPath(
-            text.getIdForCreationState(creationState),
-            bitmapFont.getIdForCreationState(creationState),
-            path,
-            start,
-            end,
-            yAdj,
-        )
-    }
-
-    /**
-     * Draws a substring of [text] with [bitmapFontId] centered position [x], [y] with additional
-     * translation from [panx] & [pany]
-     *
-     * @param text The [RemoteString] to draw
-     * @param bitmapFont The [RemoteBitmapFont] to draw [text] with
-     * @param start The character to start drawing from
-     * @param end The character to stop drawing at. Note if this is -1 then all characters from
-     *   [start] until the last character of [text] are drawn
-     * @param x The left x-coordinate to start rendering from
-     * @param y The top y-coordinate to start rendering from
-     * @param panx A horizontal translation applied to the text. A value of -1 = left aligned, 0 =
-     *   centered horizontally, 1 = right aligned.
-     * @param pany A vertical translation applied to the text. A value of -1 = top aligned, 0 =
-     *   centered vertically, 1 = bottom aligned.
-     * @param paint The [Paint] to render with
-     */
-    public fun drawAnchoredBitmapFontTextRun(
-        text: RemoteString,
-        bitmapFont: RemoteBitmapFont,
-        start: Int,
-        end: Int,
-        x: Number,
-        y: Number,
-        panx: Number,
-        pany: Number,
-        paint: Paint,
-    ) {
-        usePaint(paint)
-        document.drawBitmapTextAnchored(
-            text.getIdForCreationState(creationState),
-            bitmapFont.getIdForCreationState(creationState),
-            start.toFloat(),
-            end.toFloat(),
-            x.getFloatIdForCreationState(creationState),
-            y.getFloatIdForCreationState(creationState),
-            panx.getFloatIdForCreationState(creationState),
-            pany.getFloatIdForCreationState(creationState),
-        )
+        val pathSnapshot = Path(path)
+        val op =
+            recordRenderingOp(paint) {
+                document.drawBitmapFontTextRunOnPath(
+                    text.getIdForCreationState(creationState),
+                    bitmapFont.getIdForCreationState(creationState),
+                    pathSnapshot,
+                    start,
+                    end,
+                    yAdj,
+                    glyphSpacing,
+                )
+            }
+        buffer.addRoots(op, text, bitmapFont)
     }
 
     override fun drawPath(path: Path, paint: Paint) {
-        //    println("NRO drawPath")
-        usePaint(paint)
-        document.drawPath(path)
+        val pathSnapshot = Path(path)
+        recordRenderingOp(paint) { document.drawPath(pathSnapshot) }
     }
 
     override fun rotate(degrees: Float) {
-        //        println("NRO rotate $degrees")
-        document.rotate(degrees)
-        super.rotate(degrees)
+        remoteCanvas.rotate(degrees.rf)
     }
 
     /**
@@ -969,10 +754,8 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      *
      * @param degrees The angle of rotation in degrees.
      */
-    public fun rotate(degrees: Number) {
-        val id = degrees.getFloatIdForCreationState(creationState)
-        document.rotate(id)
-        super.rotate(id)
+    public fun rotate(degrees: RemoteFloat) {
+        remoteCanvas.rotate(degrees)
     }
 
     /**
@@ -982,40 +765,11 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param px The X-coordinate of the pivot point.
      * @param py The Y-coordinate of the pivot point.
      */
-    public fun rotate(degrees: Number, px: Number, py: Number) {
-        document.rotate(
-            degrees.getFloatIdForCreationState(creationState),
-            px.getFloatIdForCreationState(creationState),
-            py.getFloatIdForCreationState(creationState),
-        )
+    public fun rotate(degrees: RemoteFloat, px: RemoteFloat, py: RemoteFloat) {
+        remoteCanvas.rotate(degrees, px, py)
     }
 
-    override fun saveLayer(
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        paint: Paint?,
-    ): Int {
-        //    println("NRO saveLayer 1")
-        //    if (paint != null) {
-        //      //            usePaint(paint)
-        //    }
-        //    origami.saveLayer(left, top, left + right, top + bottom)
-        //    //        tempCanvas.saveLayer(left, top, right, bottom, paint)
-        return super.saveLayer(left, top, right, bottom, paint)
-    }
-
-    override fun saveLayer(bounds: RectF?, paint: Paint?): Int {
-        //    println("NRO saveLayer 2")
-        tempCanvas.saveLayer(bounds, paint)
-        return super.saveLayer(bounds, paint)
-    }
-
-    override fun getSaveCount(): Int {
-        //        println("NRO getSaveCount: ${paintContext.counter} / ${tempCanvas.saveCount}")
-        return saveCounter
-    }
+    override fun getSaveCount(): Int = buffer.saveCount
 
     override fun drawTextOnPath(
         text: String,
@@ -1024,9 +778,8 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         vOffset: Float,
         paint: Paint,
     ) {
-        // println("NRO drawTextOnPath 1")
-        usePaint(paint)
-        document.drawTextOnPath(text, path, hOffset, vOffset)
+        val pathSnapshot = Path(path)
+        recordRenderingOp(paint) { document.drawTextOnPath(text, pathSnapshot, hOffset, vOffset) }
     }
 
     /**
@@ -1041,18 +794,49 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     public fun drawTextOnPath(
         text: String,
         path: Path,
-        hOffset: Number,
-        vOffset: Number,
+        hOffset: RemoteFloat,
+        vOffset: RemoteFloat,
         paint: Paint,
     ) {
-        // println("NRO drawTextOnPath 1")
-        usePaint(paint)
-        document.drawTextOnPath(
-            text,
-            path,
-            hOffset.getFloatIdForCreationState(creationState),
-            vOffset.getFloatIdForCreationState(creationState),
-        )
+        val pathSnapshot = Path(path)
+        val op =
+            recordRenderingOp(paint) {
+                document.drawTextOnPath(
+                    text,
+                    pathSnapshot,
+                    hOffset.getFloatIdForCreationState(creationState),
+                    vOffset.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, hOffset, vOffset)
+    }
+
+    /**
+     * Draws text along a given [RemotePath].
+     *
+     * @param text The text to draw.
+     * @param path The [RemotePath] along which to draw the text.
+     * @param hOffset The horizontal offset along the path.
+     * @param vOffset The vertical offset from the path.
+     * @param paint The [Paint] object for styling the text.
+     */
+    public fun drawTextOnPath(
+        text: String,
+        path: RemotePath,
+        hOffset: RemoteFloat,
+        vOffset: RemoteFloat,
+        paint: Paint,
+    ) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawTextOnPath(
+                    text,
+                    path,
+                    hOffset.getFloatIdForCreationState(creationState),
+                    vOffset.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, path, hOffset, vOffset)
     }
 
     /**
@@ -1067,45 +851,42 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     public fun drawTextOnPath(
         text: RemoteString,
         path: Path,
-        hOffset: Number,
-        vOffset: Number,
+        hOffset: RemoteFloat,
+        vOffset: RemoteFloat,
         paint: Paint,
     ) {
-        // println("NRO drawTextOnPath 1")
-        usePaint(paint)
-        document.drawTextOnPath(
-            text.getIdForCreationState(creationState),
-            path,
-            hOffset.getFloatIdForCreationState(creationState),
-            vOffset.getFloatIdForCreationState(creationState),
-        )
+        val pathSnapshot = Path(path)
+        val op =
+            recordRenderingOp(paint) {
+                document.drawTextOnPath(
+                    text.getIdForCreationState(creationState),
+                    pathSnapshot,
+                    hOffset.getFloatIdForCreationState(creationState),
+                    vOffset.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, text, hOffset, vOffset)
     }
 
-    public fun drawTextOnCircle(
+    /**
+     * Draws text from a [RemoteString] along a given [RemotePath].
+     *
+     * @param text The [RemoteString] to draw.
+     * @param path The [RemotePath] along which to draw the text.
+     * @param hOffset The horizontal offset along the path.
+     * @param vOffset The vertical offset from the path.
+     * @param paint The [Paint] object for styling the text.
+     */
+    public fun drawTextOnPath(
         text: RemoteString,
-        centerX: Number,
-        centerY: Number,
-        radius: Number,
-        startAngle: Number,
-        warpRadiusOffset: Number,
-        alignment: DrawTextOnCircle.Alignment,
-        placement: DrawTextOnCircle.Placement,
+        path: RemotePath,
+        hOffset: RemoteFloat,
+        vOffset: RemoteFloat,
         paint: Paint,
     ) {
-        usePaint(paint)
-        document.drawTextOnCircle(
-            text.getIdForCreationState(creationState),
-            centerX.getFloatIdForCreationState(creationState),
-            centerY.getFloatIdForCreationState(creationState),
-            radius.getFloatIdForCreationState(creationState),
-            startAngle.getFloatIdForCreationState(creationState),
-            warpRadiusOffset.getFloatIdForCreationState(creationState),
-            alignment,
-            placement,
-        )
+        remoteCanvas.drawTextOnPath(text, path, hOffset, vOffset, paint.asRemotePaint())
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun drawArc(
         left: Float,
         top: Float,
@@ -1116,116 +897,75 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
         useCenter: Boolean,
         paint: Paint,
     ) {
-        // println("NRO drawArc")
-        usePaint(paint)
-        if (useCenter) {
-            document.drawSector(left, top, right, bottom, startAngle, sweepAngle)
-        } else {
-            document.drawArc(left, top, right, bottom, startAngle, sweepAngle)
-        }
+        drawArc(
+            left.rf,
+            top.rf,
+            right.rf,
+            bottom.rf,
+            startAngle.rf,
+            sweepAngle.rf,
+            useCenter,
+            paint,
+        )
     }
 
     public fun drawArc(
-        left: Number,
-        top: Number,
-        right: Number,
-        bottom: Number,
-        startAngle: Number,
-        sweepAngle: Number,
+        left: RemoteFloat,
+        top: RemoteFloat,
+        right: RemoteFloat,
+        bottom: RemoteFloat,
+        startAngle: RemoteFloat,
+        sweepAngle: RemoteFloat,
         useCenter: Boolean,
         paint: Paint,
     ) {
-        // println("NRO drawArc")
-        usePaint(paint)
-        if (useCenter) {
-            document.drawSector(
-                left.getFloatIdForCreationState(creationState),
-                top.getFloatIdForCreationState(creationState),
-                right.getFloatIdForCreationState(creationState),
-                bottom.getFloatIdForCreationState(creationState),
-                startAngle.getFloatIdForCreationState(creationState),
-                sweepAngle.getFloatIdForCreationState(creationState),
-            )
-        } else {
-            document.drawArc(
-                left.getFloatIdForCreationState(creationState),
-                top.getFloatIdForCreationState(creationState),
-                right.getFloatIdForCreationState(creationState),
-                bottom.getFloatIdForCreationState(creationState),
-                startAngle.getFloatIdForCreationState(creationState),
-                sweepAngle.getFloatIdForCreationState(creationState),
-            )
-        }
+        val op =
+            recordRenderingOp(paint) {
+                if (useCenter) {
+                    document.drawSector(
+                        left.getFloatIdForCreationState(creationState),
+                        top.getFloatIdForCreationState(creationState),
+                        right.getFloatIdForCreationState(creationState),
+                        bottom.getFloatIdForCreationState(creationState),
+                        startAngle.getFloatIdForCreationState(creationState),
+                        sweepAngle.getFloatIdForCreationState(creationState),
+                    )
+                } else {
+                    document.drawArc(
+                        left.getFloatIdForCreationState(creationState),
+                        top.getFloatIdForCreationState(creationState),
+                        right.getFloatIdForCreationState(creationState),
+                        bottom.getFloatIdForCreationState(creationState),
+                        startAngle.getFloatIdForCreationState(creationState),
+                        sweepAngle.getFloatIdForCreationState(creationState),
+                    )
+                }
+            }
+        buffer.addRoots(op, left, top, right, bottom, startAngle, sweepAngle)
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     override fun drawCircle(cx: Float, cy: Float, radius: Float, paint: Paint) {
-        //        println("NRO drawCircle ($cx, $cy)")
-        usePaint(paint)
-        document.drawCircle(cx, cy, radius)
+        drawCircle(cx.rf, cy.rf, radius.rf, paint)
     }
 
     /**
-     * Draws text with an anchor point and translation factors, allowing for flexible positioning
-     * relative to a given anchor.
+     * Draws a circle at ([cx], [cy]) with the specified [radius] and [paint].
      *
-     * @param text The [String] of text to draw.
-     * @param anchorX The X-coordinate of the anchor point.
-     * @param anchorY The Y-coordinate of the anchor point.
-     * @param panx A horizontal translation factor (-1 = left, 0 = center, 1 = right).
-     * @param pany A vertical translation factor (-1 = top, 0 = center, 1 = bottom).
-     * @param flags Additional flags for text anchoring/alignment.
+     * @param cx The X-coordinate of the center of the circle.
+     * @param cy The Y-coordinate of the center of the circle.
+     * @param radius The radius of the circle.
      * @param paint The [Paint] object for styling.
      */
-    public fun drawAnchoredText(
-        text: String,
-        anchorX: Number,
-        anchorY: Number,
-        panx: Number,
-        pany: Number,
-        flags: Int,
-        paint: Paint,
-    ) {
-        usePaint(paint)
-        document.drawTextAnchored(
-            text,
-            anchorX.getFloatIdForCreationState(creationState),
-            anchorY.getFloatIdForCreationState(creationState),
-            panx.getFloatIdForCreationState(creationState),
-            pany.getFloatIdForCreationState(creationState),
-            flags,
-        )
-    }
-
-    /**
-     * Draws text from a [RemoteString] with an anchor point and translation factors.
-     *
-     * @param text The [RemoteString] to draw.
-     * @param anchorX The X-coordinate of the anchor point.
-     * @param anchorY The Y-coordinate of the anchor point.
-     * @param panx A horizontal translation factor (-1 = left, 0 = center, 1 = right).
-     * @param pany A vertical translation factor (-1 = left, 0 = center, 1 = right).
-     * @param flags Additional flags for text anchoring/alignment.
-     * @param paint The [Paint] object for styling.
-     */
-    public fun drawAnchoredText(
-        text: RemoteString,
-        anchorX: Number,
-        anchorY: Number,
-        panx: Number,
-        pany: Number,
-        flags: Int,
-        paint: Paint,
-    ) {
-        usePaint(paint)
-        document.drawTextAnchored(
-            text.getIdForCreationState(creationState),
-            anchorX.getFloatIdForCreationState(creationState),
-            anchorY.getFloatIdForCreationState(creationState),
-            panx.getFloatIdForCreationState(creationState),
-            pany.getFloatIdForCreationState(creationState),
-            flags,
-        )
+    public fun drawCircle(cx: RemoteFloat, cy: RemoteFloat, radius: RemoteFloat, paint: Paint) {
+        val op =
+            recordRenderingOp(paint) {
+                document.drawCircle(
+                    cx.getFloatIdForCreationState(creationState),
+                    cy.getFloatIdForCreationState(creationState),
+                    radius.getFloatIdForCreationState(creationState),
+                )
+            }
+        buffer.addRoots(op, cx, cy, radius)
     }
 
     /**
@@ -1245,38 +985,58 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     public fun drawTweenPath(
         path1: androidx.compose.ui.graphics.Path,
         path2: androidx.compose.ui.graphics.Path,
-        tween: Number,
-        start: Number,
-        stop: Number,
+        tween: RemoteFloat,
+        start: RemoteFloat,
+        stop: RemoteFloat,
         paint: androidx.compose.ui.graphics.Paint,
     ) {
-        usePaint(paint.asFrameworkPaint())
-        if (path1 is RemoteComposePath && path2 is RemoteComposePath) {
-            document.drawTweenPath(
-                path1.remote,
-                path2.remote,
-                tween.getFloatIdForCreationState(creationState),
-                start.getFloatIdForCreationState(creationState),
-                stop.getFloatIdForCreationState(creationState),
-            )
-            return
-        }
-
-        document.drawTweenPath(
-            path1.asAndroidPath(),
-            path2.asAndroidPath(),
-            tween.getFloatIdForCreationState(creationState),
-            start.getFloatIdForCreationState(creationState),
-            stop.getFloatIdForCreationState(creationState),
-        )
-    }
-
-    public fun paint(canvas: Canvas) {
-        canvas.restoreToCount(1)
+        val op =
+            recordRenderingOp(paint) {
+                if (path1 is RemoteComposePath && path2 is RemoteComposePath) {
+                    document.drawTweenPath(
+                        path1.remote,
+                        path2.remote,
+                        tween.getFloatIdForCreationState(creationState),
+                        start.getFloatIdForCreationState(creationState),
+                        stop.getFloatIdForCreationState(creationState),
+                    )
+                } else {
+                    document.drawTweenPath(
+                        path1.asAndroidPath(),
+                        path2.asAndroidPath(),
+                        tween.getFloatIdForCreationState(creationState),
+                        start.getFloatIdForCreationState(creationState),
+                        stop.getFloatIdForCreationState(creationState),
+                    )
+                }
+            }
+        buffer.addRoots(op, tween, start, stop)
     }
 
     /**
-     * Draws a scaled portion of an [Image] into a destination rectangle.
+     * Draws a path, interpolated using tween, between path1, & path2 [RemotePath] with the given
+     * [Paint].
+     *
+     * @param path1 The starting [RemotePath].
+     * @param path2 The ending [RemotePath].
+     * @param tween The interpolation factor (0.0 for `path1`, 1.0 for `path2`).
+     * @param start The start value for internal tween calculations (often 0.0).
+     * @param stop The stop value for internal tween calculations (often 1.0).
+     * @param paint The Compose UI [Paint] object for styling.
+     */
+    public fun drawTweenPath(
+        path1: RemotePath,
+        path2: RemotePath,
+        tween: RemoteFloat,
+        start: RemoteFloat,
+        stop: RemoteFloat,
+        paint: androidx.compose.ui.graphics.Paint,
+    ) {
+        remoteCanvas.drawTweenPath(path1, path2, tween, start, stop, paint.asRemotePaint())
+    }
+
+    /**
+     * Draws a scaled portion of an [Bitmap] into a destination rectangle.
      *
      * @param image The [Bitmap] image to draw.
      * @param srcLeft The left coordinate of the source rectangle in the image.
@@ -1293,38 +1053,52 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      */
     public fun drawScaledBitmap(
         image: Bitmap,
-        srcLeft: Number,
-        srcTop: Number,
-        srcRight: Number,
-        srcBottom: Number,
-        dstLeft: Number,
-        dstTop: Number,
-        dstRight: Number,
-        dstBottom: Number,
+        srcLeft: RemoteFloat,
+        srcTop: RemoteFloat,
+        srcRight: RemoteFloat,
+        srcBottom: RemoteFloat,
+        dstLeft: RemoteFloat,
+        dstTop: RemoteFloat,
+        dstRight: RemoteFloat,
+        dstBottom: RemoteFloat,
         scaleType: Int,
-        scaleFactor: Number,
+        scaleFactor: RemoteFloat,
         contentDescription: String?,
     ) {
-        document.drawScaledBitmap(
-            image,
-            srcLeft.getFloatIdForCreationState(creationState),
-            srcTop.getFloatIdForCreationState(creationState),
-            srcRight.getFloatIdForCreationState(creationState),
-            srcBottom.getFloatIdForCreationState(creationState),
-            dstLeft.getFloatIdForCreationState(creationState),
-            dstTop.getFloatIdForCreationState(creationState),
-            dstRight.getFloatIdForCreationState(creationState),
-            dstBottom.getFloatIdForCreationState(creationState),
-            scaleType,
-            scaleFactor.getFloatIdForCreationState(creationState),
-            contentDescription,
+        val op = recordRenderingOp {
+            document.drawScaledBitmap(
+                image,
+                srcLeft.getFloatIdForCreationState(creationState),
+                srcTop.getFloatIdForCreationState(creationState),
+                srcRight.getFloatIdForCreationState(creationState),
+                srcBottom.getFloatIdForCreationState(creationState),
+                dstLeft.getFloatIdForCreationState(creationState),
+                dstTop.getFloatIdForCreationState(creationState),
+                dstRight.getFloatIdForCreationState(creationState),
+                dstBottom.getFloatIdForCreationState(creationState),
+                scaleType,
+                scaleFactor.getFloatIdForCreationState(creationState),
+                contentDescription,
+            )
+        }
+        buffer.addRoots(
+            op,
+            srcLeft,
+            srcTop,
+            srcRight,
+            srcBottom,
+            dstLeft,
+            dstTop,
+            dstRight,
+            dstBottom,
+            scaleFactor,
         )
     }
 
     /**
-     * Draws a scaled portion of a [RemoteBitmap] into a destination rectangle.
+     * Draws a scaled portion of a [RemoteImageBitmap] into a destination rectangle.
      *
-     * @param image The [RemoteBitmap] to draw.
+     * @param image The [RemoteImageBitmap] to draw.
      * @param srcLeft The left coordinate of the source rectangle in the image.
      * @param srcTop The top coordinate of the source rectangle in the image.
      * @param srcRight The right coordinate of the source rectangle in the image.
@@ -1338,31 +1112,31 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param contentDescription An optional content description for accessibility.
      */
     public fun drawScaledBitmap(
-        image: RemoteBitmap,
-        srcLeft: Number,
-        srcTop: Number,
-        srcRight: Number,
-        srcBottom: Number,
-        dstLeft: Number,
-        dstTop: Number,
-        dstRight: Number,
-        dstBottom: Number,
+        image: RemoteImageBitmap,
+        srcLeft: RemoteFloat,
+        srcTop: RemoteFloat,
+        srcRight: RemoteFloat,
+        srcBottom: RemoteFloat,
+        dstLeft: RemoteFloat,
+        dstTop: RemoteFloat,
+        dstRight: RemoteFloat,
+        dstBottom: RemoteFloat,
         scaleType: Int,
-        scaleFactor: Number,
+        scaleFactor: RemoteFloat,
         contentDescription: String?,
     ) {
-        document.drawScaledBitmap(
-            image.getIdForCreationState(creationState),
-            srcLeft.getFloatIdForCreationState(creationState),
-            srcTop.getFloatIdForCreationState(creationState),
-            srcRight.getFloatIdForCreationState(creationState),
-            srcBottom.getFloatIdForCreationState(creationState),
-            dstLeft.getFloatIdForCreationState(creationState),
-            dstTop.getFloatIdForCreationState(creationState),
-            dstRight.getFloatIdForCreationState(creationState),
-            dstBottom.getFloatIdForCreationState(creationState),
+        remoteCanvas.drawScaledBitmap(
+            image,
+            srcLeft,
+            srcTop,
+            srcRight,
+            srcBottom,
+            dstLeft,
+            dstTop,
+            dstRight,
+            dstBottom,
             scaleType,
-            scaleFactor.getFloatIdForCreationState(creationState),
+            scaleFactor,
             contentDescription,
         )
     }
@@ -1379,17 +1153,13 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param step The amount to increment each time
      * @param body Code that generates draw calls to run in a loop.
      */
-    public fun loop(from: Number, until: Number, step: Number, body: (index: RemoteFloat) -> Unit) {
-        val loopVariableId = document.createFloatId()
-        val loopVariable = MutableRemoteFloat(mutableFloatStateOf(0f), loopVariableId)
-        document.loop(
-            Utils.idFromNan(loopVariableId),
-            from.getFloatIdForCreationState(creationState),
-            step.getFloatIdForCreationState(creationState),
-            until.getFloatIdForCreationState(creationState),
-        ) {
-            body(loopVariable)
-        }
+    public fun loop(
+        from: RemoteFloat,
+        until: RemoteFloat,
+        step: RemoteFloat,
+        body: (index: RemoteFloat) -> Unit,
+    ) {
+        remoteCanvas.loop(from, until, step, body)
     }
 
     /**
@@ -1403,34 +1173,18 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param body Code that generates draw calls to run in a loop.
      */
     public fun loop(from: Int, until: RemoteInt, body: (index: RemoteInt) -> Unit) {
-        val loopVariableId = document.createFloatId()
-        val loopVariable = MutableRemoteFloat(mutableFloatStateOf(0f), loopVariableId)
-        document.loop(
-            Utils.idFromNan(loopVariableId),
-            from.toFloat(),
-            1f,
-            until.getFloatIdForCreationState(creationState),
-        ) {
-            body(loopVariable.toRemoteInt())
-        }
-    }
+        val loopVariable = MutableRemoteFloat()
+        val childSpan = recordInChildSpan { body(loopVariable.toRemoteInt()) }
 
-    /**
-     * Sets the position to align with a [fraction]al point along the given [path] and the rotation
-     * to align with the path's tangent at that point.
-     *
-     * @param path The [Path]
-     * @param fraction The fraction along the path. Note a whole number such as 1 wraps around to
-     *   the beginning.
-     * @param tangentalOffset An offset in pixels from from the path along the tangent.
-     */
-    public fun setMatrixFromPath(path: Path, fraction: Number, tangentalOffset: Number) {
-        document.matrixFromPath(
-            document.addPathData(path),
-            fraction.getFloatIdForCreationState(creationState),
-            tangentalOffset.getFloatIdForCreationState(creationState),
-            3,
-        )
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.loop(loopVariable.id, from.toFloat(), 1f, until.floatId) {
+                        childSpan.record(writer, creationState)
+                    }
+                }
+            )
+        buffer.addRoots(op, until)
     }
 
     /**
@@ -1442,59 +1196,968 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
      * @param drawCommands The commands the player will execute if [condition] evaluate to true.
      */
     public fun drawConditionally(condition: RemoteBoolean, drawCommands: () -> Unit) {
-        document.conditionalOperations(
-            ConditionalOperations.TYPE_NEQ,
-            condition.toRemoteInt().toRemoteFloat().getFloatIdForCreationState(creationState),
-            0f,
-        )
-        forceSendingPaint(true)
-        drawCommands()
-        forceSendingPaint(true)
-        document.endConditionalOperations()
+        remoteCanvas.drawConditionally(condition, drawCommands)
     }
 
     /**
-     * Instructs the player to draw [drawCommands] into an offscreen [RemoteBitmap] created with the
-     * specified [width] & [height]. The offscreen bitmap will be cleared with [clearColor] before
-     * any [drawCommands] are processed.
+     * Instructs the player to draw [drawCommands] into [bitmap].
      *
-     * @param width The width in pixels for the created offscreen bitmap.
-     * @param height The height in pixels for the created offscreen bitmap.
-     * @param clearColor If non-null the color the created offecreen bitmap will be cleared with.
+     * @param bitmap The [RemoteImageBitmap] to draw to.
+     * @param drawCommands The commands the player will execute in the offscreen buffer. Profiler
+     *   hooks will be executed.
+     */
+    public fun drawToOffscreenBitmap(bitmap: RemoteImageBitmap, drawCommands: () -> Unit) {
+        remoteCanvas.drawToOffscreenBitmap(bitmap, drawCommands)
+    }
+
+    /**
+     * Instructs the player to draw [drawCommands] into [bitmap] which will be cleared with
+     * [clearColor] before any [drawCommands] are processed.
+     *
+     * @param bitmap The [RemoteImageBitmap] to draw to.
+     * @param clearColor The color the created offscreen bitmap will be cleared with.
      * @param drawCommands The commands the player will execute in the offscreen buffer.
-     * @return The [RemoteBitmap] the [drawCommands] were drawn into.
      */
     public fun drawToOffscreenBitmap(
-        width: Int,
-        height: Int,
+        bitmap: RemoteImageBitmap,
         @ColorInt clearColor: Int,
         drawCommands: () -> Unit,
-    ): RemoteBitmap {
-        val bitmapId = document.createBitmap(width, height)
-        if (clearColor != Color.BLACK) {
-            document.drawOnBitmap(bitmapId, 0, clearColor)
+    ) {
+        remoteCanvas.drawToOffscreenBitmap(bitmap, clearColor, drawCommands)
+    }
+
+    private fun generateFormalArg(id: Int, actualArg: Any?): BaseRemoteState<*> {
+        return when (actualArg) {
+            is RemoteFloat -> RemoteFloat(Utils.asNan(id))
+            is RemoteInt -> RemoteInt.createForId(id.toLong() + 0x100000000L)
+            is RemoteString -> RemoteString.createForId(id)
+            is RemoteColor -> RemoteColor.createForId(id)
+            is RemoteBoolean -> RemoteBoolean.createForId(id)
+            is RemoteImageBitmap -> RemoteImageBitmap.createForId(id)
+            is RemoteLong -> RemoteLong.createForId(id)
+            is RemoteFloatArray -> RemoteFloatArray(null, RemoteStateIdKey(id))
+            is RemoteStringArray -> RemoteStringArray(null, RemoteStateIdKey(id))
+            is RemoteIntArray -> RemoteIntArray(null, RemoteStateIdKey(id))
+            else -> throw IllegalArgumentException("Unsupported arg type: ${actualArg?.javaClass}")
+        }
+    }
+
+    /**
+     * Maps an actual argument value to its corresponding document variable ID for a pattern call.
+     *
+     * @param creationState creation state associated with the document being written
+     * @return document ID for the pattern argument
+     */
+    private fun BaseRemoteState<*>.getPatternArgId(creationState: RemoteComposeCreationState): Int {
+        // RemoteFloatArray defaults to a primitive float array (DataListFloat) for spline and
+        // dereference efficiency, but PatternForEach requires variable IDs (DataListIds) to remap
+        // elements during pattern expansion.
+        return if (this is RemoteFloatArray) {
+            getIdListForCreationState(creationState)
         } else {
-            document.drawOnBitmap(bitmapId, 1, 0)
+            getIdForCreationState(creationState)
         }
+    }
 
-        forceSendingPaint(true)
-        val lastDrawToBitmapId = currentDrawToBitmapId
-        currentDrawToBitmapId = bitmapId
-        drawCommands()
-        currentDrawToBitmapId = lastDrawToBitmapId
-        forceSendingPaint(true)
-        // Switch back to the previous canvas without clearing it.
-        document.drawOnBitmap(lastDrawToBitmapId, 1, 0)
-
-        return object : RemoteBitmap(creationState, null) {
-            public override fun writeToDocument(creationState: RemoteComposeCreationState): Int =
-                bitmapId
-
-            public override val value: Bitmap
-                get() {
-                    throw UnsupportedOperationException()
+    /**
+     * Defines a reusable drawing pattern with no parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template.
+     *
+     * @param action drawing commands to record into the pattern template
+     * @return a [RemotePattern0] that inflates the recorded pattern
+     */
+    public fun definePattern(action: () -> Unit): RemotePattern0 {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        return RemotePattern0 { modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                patternBodySpan = recordInChildSpan(action)
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, intArrayOf())
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.inflatePattern(patternId, intArrayOf())
+                    modifier?.let { writeRemoteModifier(it, writer) }
+                    writer.buffer.endPatternInflation()
                 }
+            )
         }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 1 parameter.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided argument.
+     *
+     * @param action drawing commands parameterized by [T1]
+     * @return a [RemotePattern1] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <T1 : BaseRemoteState<*>> definePattern(action: (T1) -> Unit): RemotePattern1<T1> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern1 { arg1, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                paramIds = intArrayOf(argId1)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                patternBodySpan = recordInChildSpan { action(formal1) }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(arg1.getPatternArgId(creationState)),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1)
+        }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 2 parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided arguments.
+     *
+     * @param action drawing commands parameterized by [T1] and [T2]
+     * @return a [RemotePattern2] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <T1 : BaseRemoteState<*>, T2 : BaseRemoteState<*>> definePattern(
+        action: (T1, T2) -> Unit
+    ): RemotePattern2<T1, T2> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern2 { arg1, arg2, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                val argId2 = document.nextId()
+                paramIds = intArrayOf(argId1, argId2)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                val formal2 = generateFormalArg(argId2, arg2) as T2
+                patternBodySpan = recordInChildSpan { action(formal1, formal2) }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(
+                                arg1.getPatternArgId(creationState),
+                                arg2.getPatternArgId(creationState),
+                            ),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1, arg2)
+        }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 3 parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided arguments.
+     *
+     * @param action drawing commands parameterized by [T1], [T2], and [T3]
+     * @return a [RemotePattern3] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+    > definePattern(action: (T1, T2, T3) -> Unit): RemotePattern3<T1, T2, T3> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern3 { arg1, arg2, arg3, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                val argId2 = document.nextId()
+                val argId3 = document.nextId()
+                paramIds = intArrayOf(argId1, argId2, argId3)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                val formal2 = generateFormalArg(argId2, arg2) as T2
+                val formal3 = generateFormalArg(argId3, arg3) as T3
+                patternBodySpan = recordInChildSpan { action(formal1, formal2, formal3) }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(
+                                arg1.getPatternArgId(creationState),
+                                arg2.getPatternArgId(creationState),
+                                arg3.getPatternArgId(creationState),
+                            ),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1, arg2, arg3)
+        }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 4 parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided arguments.
+     *
+     * @param action drawing commands parameterized by [T1], [T2], [T3], and [T4]
+     * @return a [RemotePattern4] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+    > definePattern(action: (T1, T2, T3, T4) -> Unit): RemotePattern4<T1, T2, T3, T4> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern4 { arg1, arg2, arg3, arg4, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                val argId2 = document.nextId()
+                val argId3 = document.nextId()
+                val argId4 = document.nextId()
+                paramIds = intArrayOf(argId1, argId2, argId3, argId4)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                val formal2 = generateFormalArg(argId2, arg2) as T2
+                val formal3 = generateFormalArg(argId3, arg3) as T3
+                val formal4 = generateFormalArg(argId4, arg4) as T4
+                patternBodySpan = recordInChildSpan {
+                    action(formal1, formal2, formal3, formal4)
+                }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(
+                                arg1.getPatternArgId(creationState),
+                                arg2.getPatternArgId(creationState),
+                                arg3.getPatternArgId(creationState),
+                                arg4.getPatternArgId(creationState),
+                            ),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1, arg2, arg3, arg4)
+        }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 5 parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided arguments.
+     *
+     * @param action drawing commands parameterized by [T1], [T2], [T3], [T4], and [T5]
+     * @return a [RemotePattern5] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+        T5 : BaseRemoteState<*>,
+    > definePattern(action: (T1, T2, T3, T4, T5) -> Unit): RemotePattern5<T1, T2, T3, T4, T5> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern5 { arg1, arg2, arg3, arg4, arg5, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                val argId2 = document.nextId()
+                val argId3 = document.nextId()
+                val argId4 = document.nextId()
+                val argId5 = document.nextId()
+                paramIds = intArrayOf(argId1, argId2, argId3, argId4, argId5)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                val formal2 = generateFormalArg(argId2, arg2) as T2
+                val formal3 = generateFormalArg(argId3, arg3) as T3
+                val formal4 = generateFormalArg(argId4, arg4) as T4
+                val formal5 = generateFormalArg(argId5, arg5) as T5
+                patternBodySpan = recordInChildSpan {
+                    action(formal1, formal2, formal3, formal4, formal5)
+                }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(
+                                arg1.getPatternArgId(creationState),
+                                arg2.getPatternArgId(creationState),
+                                arg3.getPatternArgId(creationState),
+                                arg4.getPatternArgId(creationState),
+                                arg5.getPatternArgId(creationState),
+                            ),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1, arg2, arg3, arg4, arg5)
+        }
+    }
+
+    /**
+     * Defines a reusable drawing pattern with 6 parameters.
+     *
+     * Records [action] as a macro template on first call. Subsequent invocations inflate the
+     * template with the provided arguments.
+     *
+     * @param action drawing commands parameterized by [T1] through [T6]
+     * @return a [RemotePattern6] that inflates the recorded pattern
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+        T5 : BaseRemoteState<*>,
+        T6 : BaseRemoteState<*>,
+    > definePattern(
+        action: (T1, T2, T3, T4, T5, T6) -> Unit
+    ): RemotePattern6<T1, T2, T3, T4, T5, T6> {
+        var patternId = -1
+        var patternBodySpan: CanvasOperationBuffer.Span? = null
+        var paramIds: IntArray? = null
+        return RemotePattern6 { arg1, arg2, arg3, arg4, arg5, arg6, modifier ->
+            if (patternId == -1) {
+                patternId = document.nextId()
+                val argId1 = document.nextId()
+                val argId2 = document.nextId()
+                val argId3 = document.nextId()
+                val argId4 = document.nextId()
+                val argId5 = document.nextId()
+                val argId6 = document.nextId()
+                paramIds = intArrayOf(argId1, argId2, argId3, argId4, argId5, argId6)
+                val formal1 = generateFormalArg(argId1, arg1) as T1
+                val formal2 = generateFormalArg(argId2, arg2) as T2
+                val formal3 = generateFormalArg(argId3, arg3) as T3
+                val formal4 = generateFormalArg(argId4, arg4) as T4
+                val formal5 = generateFormalArg(argId5, arg5) as T5
+                val formal6 = generateFormalArg(argId6, arg6) as T6
+                patternBodySpan = recordInChildSpan {
+                    action(formal1, formal2, formal3, formal4, formal5, formal6)
+                }
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.definePattern(patternId, paramIds!!)
+                        patternBodySpan!!.record(writer, creationState)
+                        writer.buffer.endPatternDefine()
+                    }
+                )
+            }
+            val opInflate =
+                recordRenderingOp(
+                    CanvasOp.Draw { writer ->
+                        writer.buffer.inflatePattern(
+                            patternId,
+                            intArrayOf(
+                                arg1.getPatternArgId(creationState),
+                                arg2.getPatternArgId(creationState),
+                                arg3.getPatternArgId(creationState),
+                                arg4.getPatternArgId(creationState),
+                                arg5.getPatternArgId(creationState),
+                                arg6.getPatternArgId(creationState),
+                            ),
+                        )
+                        modifier?.let { writeRemoteModifier(it, writer) }
+                        writer.buffer.endPatternInflation()
+                    }
+                )
+            buffer.addRoots(opInflate, arg1, arg2, arg3, arg4, arg5, arg6)
+        }
+    }
+
+    /**
+     * Iterates over [items] and records [action] for each element.
+     *
+     * @param items list of items to iterate over
+     * @param action drawing commands to record for each element
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <T : BaseRemoteState<*>> forEach(items: List<T>, action: (T) -> Unit) {
+        if (items.isEmpty()) return
+        val localItemId = document.nextId()
+        val formal = generateFormalArg(localItemId, items.first()) as T
+        val childSpan = recordInChildSpan { action(formal) }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val ids = IntArray(items.size)
+                    for (i in items.indices) {
+                        ids[i] = items[i].getIdForCreationState(creationState)
+                    }
+                    val collectionId = writer.addDataListIds(ids)
+                    writer.buffer.addPatternForEach(collectionId, localItemId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items.indices) {
+            buffer.addRoots(op, items[i])
+        }
+    }
+
+    /**
+     * Iterates over [array] and records [action] for each float element.
+     *
+     * @param array remote float array to iterate over
+     * @param action drawing commands to record for each element
+     */
+    public fun forEach(array: RemoteFloatArray, action: (RemoteFloat) -> Unit) {
+        val localItemId = document.nextId()
+        val formal = RemoteFloat(Utils.asNan(localItemId))
+        val childSpan = recordInChildSpan { action(formal) }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    // RemoteFloatArray requires an ID list so PatternForEach can map elements.
+                    val collectionId = array.getIdListForCreationState(creationState)
+                    writer.buffer.addPatternForEach(collectionId, localItemId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        buffer.addRoots(op, array)
+    }
+
+    /**
+     * Iterates over [array] and records [action] for each string element.
+     *
+     * @param array remote string array to iterate over
+     * @param action drawing commands to record for each element
+     */
+    public fun forEach(array: RemoteStringArray, action: (RemoteString) -> Unit) {
+        val localItemId = document.nextId()
+        val formal = RemoteString.createForId(localItemId)
+        val childSpan = recordInChildSpan { action(formal) }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val collectionId = array.getIdForCreationState(creationState)
+                    writer.buffer.addPatternForEach(collectionId, localItemId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        buffer.addRoots(op, array)
+    }
+
+    /**
+     * Iterates over [array] and records [action] for each integer element.
+     *
+     * @param array remote integer array to iterate over
+     * @param action drawing commands to record for each element
+     */
+    public fun forEach(array: RemoteIntArray, action: (RemoteInt) -> Unit) {
+        val localItemId = document.nextId()
+        val formal = RemoteInt.createForId(localItemId.toLong() + 0x100000000L)
+        val childSpan = recordInChildSpan { action(formal) }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val collectionId = array.getIdForCreationState(creationState)
+                    writer.buffer.addPatternForEach(collectionId, localItemId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        buffer.addRoots(op, array)
+    }
+
+    /**
+     * Iterates over [items1] and [items2] pairwise and records [action] for each pair.
+     *
+     * Iteration stops at the length of the shorter list.
+     *
+     * @param items1 first list of items to iterate over
+     * @param items2 second list of items to iterate over
+     * @param action drawing commands to record for each pair
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <T1 : BaseRemoteState<*>, T2 : BaseRemoteState<*>> forEach(
+        items1: List<T1>,
+        items2: List<T2>,
+        action: (T1, T2) -> Unit,
+    ) {
+        val size = minOf(items1.size, items2.size)
+        if (size == 0) return
+
+        val localTupleId = document.nextId()
+        val localTupleFloat = Utils.asNan(localTupleId)
+        val id1 = document.nextId()
+        val id2 = document.nextId()
+        val formal1 = generateFormalArg(id1, items1.first()) as T1
+        val formal2 = generateFormalArg(id2, items2.first()) as T2
+
+        val childSpan = recordInChildSpan {
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.idLookup(id1, localTupleFloat, 0f)
+                    writer.buffer.idLookup(id2, localTupleFloat, 1f)
+                }
+            )
+            action(formal1, formal2)
+        }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val tupleIds = IntArray(size)
+                    for (i in 0 until size) {
+                        tupleIds[i] =
+                            writer.addDataListIds(
+                                intArrayOf(
+                                    items1[i].getIdForCreationState(creationState),
+                                    items2[i].getIdForCreationState(creationState),
+                                )
+                            )
+                    }
+                    val outerListId = writer.addDataListIds(tupleIds)
+                    writer.buffer.addPatternForEach(outerListId, localTupleId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items1.indices) buffer.addRoots(op, items1[i])
+        for (i in items2.indices) buffer.addRoots(op, items2[i])
+    }
+
+    /**
+     * Iterates over [items1], [items2], and [items3] and records [action] for each triple.
+     *
+     * Iteration stops at the length of the shortest list.
+     *
+     * @param items1 first list of items to iterate over
+     * @param items2 second list of items to iterate over
+     * @param items3 third list of items to iterate over
+     * @param action drawing commands to record for each triple
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+    > forEach(
+        items1: List<T1>,
+        items2: List<T2>,
+        items3: List<T3>,
+        action: (T1, T2, T3) -> Unit,
+    ) {
+        val size = minOf(items1.size, items2.size, items3.size)
+        if (size == 0) return
+
+        val localTupleId = document.nextId()
+        val localTupleFloat = Utils.asNan(localTupleId)
+        val id1 = document.nextId()
+        val id2 = document.nextId()
+        val id3 = document.nextId()
+        val formal1 = generateFormalArg(id1, items1.first()) as T1
+        val formal2 = generateFormalArg(id2, items2.first()) as T2
+        val formal3 = generateFormalArg(id3, items3.first()) as T3
+
+        val childSpan = recordInChildSpan {
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.idLookup(id1, localTupleFloat, 0f)
+                    writer.buffer.idLookup(id2, localTupleFloat, 1f)
+                    writer.buffer.idLookup(id3, localTupleFloat, 2f)
+                }
+            )
+            action(formal1, formal2, formal3)
+        }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val tupleIds = IntArray(size)
+                    for (i in 0 until size) {
+                        tupleIds[i] =
+                            writer.addDataListIds(
+                                intArrayOf(
+                                    items1[i].getIdForCreationState(creationState),
+                                    items2[i].getIdForCreationState(creationState),
+                                    items3[i].getIdForCreationState(creationState),
+                                )
+                            )
+                    }
+                    val outerListId = writer.addDataListIds(tupleIds)
+                    writer.buffer.addPatternForEach(outerListId, localTupleId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items1.indices) buffer.addRoots(op, items1[i])
+        for (i in items2.indices) buffer.addRoots(op, items2[i])
+        for (i in items3.indices) buffer.addRoots(op, items3[i])
+    }
+
+    /**
+     * Iterates over [items1], [items2], [items3], and [items4] and records [action] for each
+     * 4-tuple.
+     *
+     * Iteration stops at the length of the shortest list.
+     *
+     * @param items1 first list of items to iterate over
+     * @param items2 second list of items to iterate over
+     * @param items3 third list of items to iterate over
+     * @param items4 fourth list of items to iterate over
+     * @param action drawing commands to record for each 4-tuple
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+    > forEach(
+        items1: List<T1>,
+        items2: List<T2>,
+        items3: List<T3>,
+        items4: List<T4>,
+        action: (T1, T2, T3, T4) -> Unit,
+    ) {
+        val size = minOf(items1.size, items2.size, items3.size, items4.size)
+        if (size == 0) return
+
+        val localTupleId = document.nextId()
+        val localTupleFloat = Utils.asNan(localTupleId)
+        val id1 = document.nextId()
+        val id2 = document.nextId()
+        val id3 = document.nextId()
+        val id4 = document.nextId()
+        val formal1 = generateFormalArg(id1, items1.first()) as T1
+        val formal2 = generateFormalArg(id2, items2.first()) as T2
+        val formal3 = generateFormalArg(id3, items3.first()) as T3
+        val formal4 = generateFormalArg(id4, items4.first()) as T4
+
+        val childSpan = recordInChildSpan {
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.idLookup(id1, localTupleFloat, 0f)
+                    writer.buffer.idLookup(id2, localTupleFloat, 1f)
+                    writer.buffer.idLookup(id3, localTupleFloat, 2f)
+                    writer.buffer.idLookup(id4, localTupleFloat, 3f)
+                }
+            )
+            action(formal1, formal2, formal3, formal4)
+        }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val tupleIds = IntArray(size)
+                    for (i in 0 until size) {
+                        tupleIds[i] =
+                            writer.addDataListIds(
+                                intArrayOf(
+                                    items1[i].getIdForCreationState(creationState),
+                                    items2[i].getIdForCreationState(creationState),
+                                    items3[i].getIdForCreationState(creationState),
+                                    items4[i].getIdForCreationState(creationState),
+                                )
+                            )
+                    }
+                    val outerListId = writer.addDataListIds(tupleIds)
+                    writer.buffer.addPatternForEach(outerListId, localTupleId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items1.indices) buffer.addRoots(op, items1[i])
+        for (i in items2.indices) buffer.addRoots(op, items2[i])
+        for (i in items3.indices) buffer.addRoots(op, items3[i])
+        for (i in items4.indices) buffer.addRoots(op, items4[i])
+    }
+
+    /**
+     * Iterates over [items1], [items2], [items3], [items4], and [items5] and records [action] for
+     * each 5-tuple.
+     *
+     * Iteration stops at the length of the shortest list.
+     *
+     * @param items1 first list of items to iterate over
+     * @param items2 second list of items to iterate over
+     * @param items3 third list of items to iterate over
+     * @param items4 fourth list of items to iterate over
+     * @param items5 fifth list of items to iterate over
+     * @param action drawing commands to record for each 5-tuple
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+        T5 : BaseRemoteState<*>,
+    > forEach(
+        items1: List<T1>,
+        items2: List<T2>,
+        items3: List<T3>,
+        items4: List<T4>,
+        items5: List<T5>,
+        action: (T1, T2, T3, T4, T5) -> Unit,
+    ) {
+        val size = minOf(items1.size, items2.size, items3.size, items4.size, items5.size)
+        if (size == 0) return
+
+        val localTupleId = document.nextId()
+        val localTupleFloat = Utils.asNan(localTupleId)
+        val id1 = document.nextId()
+        val id2 = document.nextId()
+        val id3 = document.nextId()
+        val id4 = document.nextId()
+        val id5 = document.nextId()
+        val formal1 = generateFormalArg(id1, items1.first()) as T1
+        val formal2 = generateFormalArg(id2, items2.first()) as T2
+        val formal3 = generateFormalArg(id3, items3.first()) as T3
+        val formal4 = generateFormalArg(id4, items4.first()) as T4
+        val formal5 = generateFormalArg(id5, items5.first()) as T5
+
+        val childSpan = recordInChildSpan {
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.idLookup(id1, localTupleFloat, 0f)
+                    writer.buffer.idLookup(id2, localTupleFloat, 1f)
+                    writer.buffer.idLookup(id3, localTupleFloat, 2f)
+                    writer.buffer.idLookup(id4, localTupleFloat, 3f)
+                    writer.buffer.idLookup(id5, localTupleFloat, 4f)
+                }
+            )
+            action(formal1, formal2, formal3, formal4, formal5)
+        }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val tupleIds = IntArray(size)
+                    for (i in 0 until size) {
+                        tupleIds[i] =
+                            writer.addDataListIds(
+                                intArrayOf(
+                                    items1[i].getIdForCreationState(creationState),
+                                    items2[i].getIdForCreationState(creationState),
+                                    items3[i].getIdForCreationState(creationState),
+                                    items4[i].getIdForCreationState(creationState),
+                                    items5[i].getIdForCreationState(creationState),
+                                )
+                            )
+                    }
+                    val outerListId = writer.addDataListIds(tupleIds)
+                    writer.buffer.addPatternForEach(outerListId, localTupleId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items1.indices) buffer.addRoots(op, items1[i])
+        for (i in items2.indices) buffer.addRoots(op, items2[i])
+        for (i in items3.indices) buffer.addRoots(op, items3[i])
+        for (i in items4.indices) buffer.addRoots(op, items4[i])
+        for (i in items5.indices) buffer.addRoots(op, items5[i])
+    }
+
+    /**
+     * Iterates over [items1] through [items6] and records [action] for each 6-tuple.
+     *
+     * Iteration stops at the length of the shortest list.
+     *
+     * @param items1 first list of items to iterate over
+     * @param items2 second list of items to iterate over
+     * @param items3 third list of items to iterate over
+     * @param items4 fourth list of items to iterate over
+     * @param items5 fifth list of items to iterate over
+     * @param items6 sixth list of items to iterate over
+     * @param action drawing commands to record for each 6-tuple
+     */
+    @Suppress("UNCHECKED_CAST")
+    public fun <
+        T1 : BaseRemoteState<*>,
+        T2 : BaseRemoteState<*>,
+        T3 : BaseRemoteState<*>,
+        T4 : BaseRemoteState<*>,
+        T5 : BaseRemoteState<*>,
+        T6 : BaseRemoteState<*>,
+    > forEach(
+        items1: List<T1>,
+        items2: List<T2>,
+        items3: List<T3>,
+        items4: List<T4>,
+        items5: List<T5>,
+        items6: List<T6>,
+        action: (T1, T2, T3, T4, T5, T6) -> Unit,
+    ) {
+        val size =
+            minOf(items1.size, items2.size, items3.size, items4.size, items5.size, items6.size)
+        if (size == 0) return
+
+        val localTupleId = document.nextId()
+        val localTupleFloat = Utils.asNan(localTupleId)
+        val id1 = document.nextId()
+        val id2 = document.nextId()
+        val id3 = document.nextId()
+        val id4 = document.nextId()
+        val id5 = document.nextId()
+        val id6 = document.nextId()
+        val formal1 = generateFormalArg(id1, items1.first()) as T1
+        val formal2 = generateFormalArg(id2, items2.first()) as T2
+        val formal3 = generateFormalArg(id3, items3.first()) as T3
+        val formal4 = generateFormalArg(id4, items4.first()) as T4
+        val formal5 = generateFormalArg(id5, items5.first()) as T5
+        val formal6 = generateFormalArg(id6, items6.first()) as T6
+
+        val childSpan = recordInChildSpan {
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    writer.buffer.idLookup(id1, localTupleFloat, 0f)
+                    writer.buffer.idLookup(id2, localTupleFloat, 1f)
+                    writer.buffer.idLookup(id3, localTupleFloat, 2f)
+                    writer.buffer.idLookup(id4, localTupleFloat, 3f)
+                    writer.buffer.idLookup(id5, localTupleFloat, 4f)
+                    writer.buffer.idLookup(id6, localTupleFloat, 5f)
+                }
+            )
+            action(formal1, formal2, formal3, formal4, formal5, formal6)
+        }
+
+        val op =
+            recordRenderingOp(
+                CanvasOp.Draw { writer ->
+                    val tupleIds = IntArray(size)
+                    for (i in 0 until size) {
+                        tupleIds[i] =
+                            writer.addDataListIds(
+                                intArrayOf(
+                                    items1[i].getIdForCreationState(creationState),
+                                    items2[i].getIdForCreationState(creationState),
+                                    items3[i].getIdForCreationState(creationState),
+                                    items4[i].getIdForCreationState(creationState),
+                                    items5[i].getIdForCreationState(creationState),
+                                    items6[i].getIdForCreationState(creationState),
+                                )
+                            )
+                    }
+                    val outerListId = writer.addDataListIds(tupleIds)
+                    writer.buffer.addPatternForEach(outerListId, localTupleId)
+                    childSpan.record(writer, creationState)
+                    writer.buffer.endPatternForEach()
+                }
+            )
+        for (i in items1.indices) buffer.addRoots(op, items1[i])
+        for (i in items2.indices) buffer.addRoots(op, items2[i])
+        for (i in items3.indices) buffer.addRoots(op, items3[i])
+        for (i in items4.indices) buffer.addRoots(op, items4[i])
+        for (i in items5.indices) buffer.addRoots(op, items5[i])
+        for (i in items6.indices) buffer.addRoots(op, items6[i])
+    }
+
+    private fun RemoteComposeWriter.addDataListIds(ids: IntArray): Int =
+        Utils.idFromNan(addList(ids))
+
+    private fun writeRemoteModifier(
+        modifier: RemoteModifier,
+        writer: RemoteComposeWriter = document,
+    ) {
+        val recordingModifier = toRecordingModifier(modifier)
+        for (i in 0 until recordingModifier.list.size) {
+            recordingModifier.list[i].write(writer)
+        }
+    }
+
+    /**
+     * Records a custom component layout operation.
+     *
+     * @param config The configuration string for the custom component.
+     * @param modifier The [RemoteModifier] applied to this component.
+     * @param content Optional drawing commands to record inside the custom component layout.
+     * @param properties Scope for configuring custom component properties and return bindings.
+     */
+    public fun custom(
+        config: String,
+        modifier: RemoteModifier = RemoteModifier,
+        content: (() -> Unit)? = null,
+        properties: RemoteCustomPropertiesScope.() -> Unit = {},
+    ) {
+        remoteCanvas.custom(config, modifier, content, properties)
     }
 
     public companion object {
@@ -1503,12 +2166,133 @@ public open class RecordingCanvas(bitmap: Bitmap) : Canvas(bitmap) {
     }
 }
 
-@RequiresApi(29)
-private object Api29ColorLongHelper {
-    fun getColorLong(paint: Paint, creationState: RemoteComposeCreationState) =
-        if (paint is RemotePaint) {
-            paint.getColorLong(creationState) ?: paint.colorLong
-        } else {
-            paint.colorLong
-        }
+/**
+ * Reusable drawing pattern with no parameters.
+ *
+ * Call to inflate the recorded template into the canvas stream.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern0 : (RemoteModifier?) -> Unit {
+    public operator fun invoke(): Unit = invoke(null)
+
+    public override operator fun invoke(modifier: RemoteModifier?)
+}
+
+/**
+ * Reusable drawing pattern with 1 parameter.
+ *
+ * Call to inflate the recorded template with the provided argument.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern1<T1 : BaseRemoteState<*>> : (T1, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1): Unit = invoke(arg1, null)
+
+    public override operator fun invoke(arg1: T1, modifier: RemoteModifier?)
+}
+
+/**
+ * Reusable drawing pattern with 2 parameters.
+ *
+ * Call to inflate the recorded template with the provided arguments.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern2<T1 : BaseRemoteState<*>, T2 : BaseRemoteState<*>> :
+    (T1, T2, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1, arg2: T2): Unit = invoke(arg1, arg2, null)
+
+    public override operator fun invoke(arg1: T1, arg2: T2, modifier: RemoteModifier?)
+}
+
+/**
+ * Reusable drawing pattern with 3 parameters.
+ *
+ * Call to inflate the recorded template with the provided arguments.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern3<
+    T1 : BaseRemoteState<*>,
+    T2 : BaseRemoteState<*>,
+    T3 : BaseRemoteState<*>,
+> : (T1, T2, T3, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1, arg2: T2, arg3: T3): Unit = invoke(arg1, arg2, arg3, null)
+
+    public override operator fun invoke(arg1: T1, arg2: T2, arg3: T3, modifier: RemoteModifier?)
+}
+
+/**
+ * Reusable drawing pattern with 4 parameters.
+ *
+ * Call to inflate the recorded template with the provided arguments.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern4<
+    T1 : BaseRemoteState<*>,
+    T2 : BaseRemoteState<*>,
+    T3 : BaseRemoteState<*>,
+    T4 : BaseRemoteState<*>,
+> : (T1, T2, T3, T4, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1, arg2: T2, arg3: T3, arg4: T4): Unit =
+        invoke(arg1, arg2, arg3, arg4, null)
+
+    public override operator fun invoke(
+        arg1: T1,
+        arg2: T2,
+        arg3: T3,
+        arg4: T4,
+        modifier: RemoteModifier?,
+    )
+}
+
+/**
+ * Reusable drawing pattern with 5 parameters.
+ *
+ * Call to inflate the recorded template with the provided arguments.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern5<
+    T1 : BaseRemoteState<*>,
+    T2 : BaseRemoteState<*>,
+    T3 : BaseRemoteState<*>,
+    T4 : BaseRemoteState<*>,
+    T5 : BaseRemoteState<*>,
+> : (T1, T2, T3, T4, T5, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1, arg2: T2, arg3: T3, arg4: T4, arg5: T5): Unit =
+        invoke(arg1, arg2, arg3, arg4, arg5, null)
+
+    public override operator fun invoke(
+        arg1: T1,
+        arg2: T2,
+        arg3: T3,
+        arg4: T4,
+        arg5: T5,
+        modifier: RemoteModifier?,
+    )
+}
+
+/**
+ * Reusable drawing pattern with 6 parameters.
+ *
+ * Call to inflate the recorded template with the provided arguments.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public fun interface RemotePattern6<
+    T1 : BaseRemoteState<*>,
+    T2 : BaseRemoteState<*>,
+    T3 : BaseRemoteState<*>,
+    T4 : BaseRemoteState<*>,
+    T5 : BaseRemoteState<*>,
+    T6 : BaseRemoteState<*>,
+> : (T1, T2, T3, T4, T5, T6, RemoteModifier?) -> Unit {
+    public operator fun invoke(arg1: T1, arg2: T2, arg3: T3, arg4: T4, arg5: T5, arg6: T6): Unit =
+        invoke(arg1, arg2, arg3, arg4, arg5, arg6, null)
+
+    public override operator fun invoke(
+        arg1: T1,
+        arg2: T2,
+        arg3: T3,
+        arg4: T4,
+        arg5: T5,
+        arg6: T6,
+        modifier: RemoteModifier?,
+    )
 }

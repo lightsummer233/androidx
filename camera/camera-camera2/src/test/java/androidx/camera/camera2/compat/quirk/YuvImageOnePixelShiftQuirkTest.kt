@@ -17,19 +17,21 @@
 package androidx.camera.camera2.compat.quirk
 
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.core.internal.compat.quirk.OnePixelShiftQuirk
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class YuvImageOnePixelShiftQuirkTest(
     private val brand: String,
     private val model: String,
@@ -40,33 +42,24 @@ class YuvImageOnePixelShiftQuirkTest(
         ShadowBuild.setBrand(brand)
         ShadowBuild.setModel(model)
 
+        val metadata = FakeCameraMetadata.fromTemplate(HighEndDeviceTemplate)
+        val map = StreamConfigurationMapBuilder.newBuilder().build()
         val cameraQuirks =
-            CameraQuirks(
-                    FakeCameraMetadata(),
-                    StreamConfigurationMapCompat(
-                        StreamConfigurationMapBuilder.newBuilder().build(),
-                        OutputSizesCorrector(
-                            FakeCameraMetadata(),
-                            StreamConfigurationMapBuilder.newBuilder().build(),
-                        ),
-                    ),
-                )
-                .quirks
+            CameraQuirks(metadata, StreamConfigurationMapCompat(map, metadata)).quirks
 
         assertThat(cameraQuirks.contains(OnePixelShiftQuirk::class.java))
             .isEqualTo(quirkEnablingExpected)
     }
 
     companion object {
-        @Suppress("TYPE_INTERSECTION_AS_REIFIED_WARNING")
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "Brand: {0}, Model: {1}")
         fun data() =
             listOf(
-                arrayOf("motorola", "MotoG3", true),
-                arrayOf("samsung", "SM-G532F", true),
-                arrayOf("samsung", "SM-J700F", true),
-                arrayOf("motorola", "MotoG100", false),
+                arrayOf<Any>("motorola", "MotoG3", true),
+                arrayOf<Any>("samsung", "SM-G532F", true),
+                arrayOf<Any>("samsung", "SM-J700F", true),
+                arrayOf<Any>("motorola", "MotoG100", false),
             )
     }
 }

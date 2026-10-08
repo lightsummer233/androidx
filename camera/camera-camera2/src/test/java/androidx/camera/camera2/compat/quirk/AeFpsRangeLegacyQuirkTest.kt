@@ -19,19 +19,21 @@ package androidx.camera.camera2.compat.quirk
 import android.hardware.camera2.CameraCharacteristics
 import android.util.Range
 import androidx.camera.camera2.compat.StreamConfigurationMapCompat
-import androidx.camera.camera2.compat.workaround.OutputSizesCorrector
 import androidx.camera.camera2.pipe.testing.FakeCameraMetadata
+import androidx.camera.camera2.pipe.testing.HighEndDeviceTemplate
 import androidx.camera.core.impl.StreamSpec
 import androidx.camera.core.internal.compat.quirk.AeFpsRangeQuirk
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.internal.DoNotInstrument
 import org.robolectric.shadows.StreamConfigurationMapBuilder
 
 @RunWith(RobolectricTestRunner::class)
 @DoNotInstrument
+@Config(sdk = [Config.ALL_SDKS])
 class AeFpsRangeLegacyQuirkTest {
     @Test
     fun validEntryExists_correctRangeIsSelected() {
@@ -106,20 +108,20 @@ class AeFpsRangeLegacyQuirkTest {
         val streamConfigurationMap = StreamConfigurationMapBuilder.newBuilder().build()
 
         val metadata =
-            FakeCameraMetadata(
-                mapOf(
-                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to hardwareLevel,
-                    CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to
-                        availableFpsRanges,
-                    CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to streamConfigurationMap,
-                )
+            FakeCameraMetadata.fromTemplate(
+                template = HighEndDeviceTemplate,
+                characteristicsOverrides =
+                    mapOf(
+                        CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL to hardwareLevel,
+                        CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to
+                            availableFpsRanges,
+                        CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to
+                            streamConfigurationMap,
+                    ),
             )
         return CameraQuirks(
                 metadata,
-                StreamConfigurationMapCompat(
-                    streamConfigurationMap,
-                    OutputSizesCorrector(metadata, streamConfigurationMap),
-                ),
+                StreamConfigurationMapCompat(streamConfigurationMap, metadata),
             )
             .quirks
             .getAll(AeFpsRangeQuirk::class.java)

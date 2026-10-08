@@ -29,13 +29,13 @@ import androidx.room3.Database
 import androidx.room3.Entity
 import androidx.room3.Insert
 import androidx.room3.PrimaryKey
+import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.RoomRawQuery
 import androidx.room3.util.getColumnIndexOrThrow
 import androidx.room3.util.performSuspending
 import androidx.sqlite.driver.AndroidSQLiteDriver
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import androidx.testutils.FilteringCoroutineContext
@@ -53,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -537,6 +538,8 @@ class LimitOffsetListenableFuturePagingSourceTest {
             }
             val listenableFuture = pagingSource.append(key = 20)
 
+            countingTaskExecutorRule.drainTasks(1, TimeUnit.SECONDS)
+
             // run this async separately from queryExecutor
             run { db.getDao().addItem(TestItem(101)) }
 
@@ -581,10 +584,11 @@ class LimitOffsetListenableFuturePagingSourceTest {
 
     private fun setupAndRun(test: suspend (LimitOffsetTestDb) -> Unit) {
         val db =
-            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>(
-                    ApplicationProvider.getApplicationContext()
-                )
+            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>()
                 .setDriver(AndroidSQLiteDriver())
+                .setQueryCoroutineContext(
+                    ArchTaskExecutor.getIOThreadExecutor().asCoroutineDispatcher()
+                )
                 .build()
 
         runTest { test(db) }
@@ -613,9 +617,7 @@ class LimitOffsetListenableFuturePagingSourceTest {
         val queryContext = FilteringCoroutineContext(executorService)
         val queryExecutor = queryContext.executor
         val db =
-            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>(
-                    ApplicationProvider.getApplicationContext()
-                )
+            Room.inMemoryDatabaseBuilder<LimitOffsetTestDb>()
                 .setDriver(AndroidSQLiteDriver())
                 .setQueryCoroutineContext(queryContext)
                 .build()
@@ -629,7 +631,7 @@ class LimitOffsetListenableFuturePagingSourceTest {
     }
 
     private fun tearDown(db: LimitOffsetTestDb) {
-        if (db.isOpen) db.close()
+        db.close()
         countingTaskExecutorRule.drainTasks(500, TimeUnit.MILLISECONDS)
         assertThat(countingTaskExecutorRule.isIdle).isTrue()
     }
@@ -790,4 +792,6 @@ interface TestItemDao {
     @Insert fun addAllItems(testItems: List<TestItem>)
 
     @Insert fun addItem(testItem: TestItem)
+
+    @Query("SELECT * FROM TestItem ORDER BY id ASC") fun getAllItems(): List<TestItem>
 }
