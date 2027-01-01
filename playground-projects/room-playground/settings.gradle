@@ -29,6 +29,8 @@ rootProject.name = "room-playground"
 playground {
     setupPlayground("../..")
     selectProjectsFromAndroidX({ name ->
+        if (name == ":room3:room3-benchmark") return false
+        if (name.startsWith(":room3:integration-tests:")) return false
         if (name.startsWith(":room")) return true
         if (name.startsWith(":sqlite:") && !name.contains("inspection")) return true
         return false
