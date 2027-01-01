@@ -37,6 +37,7 @@ androidXMultiplatform {
     watchos()
     tvos()
     linux()
+    mingwX64()
     androidLibrary {
         namespace = "androidx.datastore.datastore"
     }
