@@ -31,6 +31,8 @@ playground {
     selectProjectsFromAndroidX({ name ->
         // Must exclude this because AndroidXCompose plugin doesn't currently support playground.
         if (name == ":datastore:datastore-compose-samples") return false
+        if (name.startsWith(":datastore:integration-tests:")) return false
+        if (name == ":datastore:datastore-benchmark") return false
         if (name.startsWith(":datastore")) return true
         return false
     })

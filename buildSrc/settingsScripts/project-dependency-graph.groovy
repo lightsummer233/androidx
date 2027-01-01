@@ -207,7 +207,7 @@ class ProjectDependencyGraph {
      */
     List<String> findPathsBetween(Set<String> sourceProjectPaths, String targetProjectPath) {
         return sourceProjectPaths.collect {
-            findPathsBetween(it, targetProjectPath, sourceProjectPaths - it)
+            findPathsBetween(it, targetProjectPath, new HashSet<String>(sourceProjectPaths - it))
         } - null
     }
 
@@ -218,13 +218,12 @@ class ProjectDependencyGraph {
         if (sourceProjectPath == targetProjectPath) {
             return targetProjectPath
         }
-        if (visited.contains(sourceProjectPath)) {
+        if (!visited.add(sourceProjectPath)) {
             return null
         }
         Set<String> myReferences = getOutgoingReferences(sourceProjectPath)
-        Set<String> subExclude = visited + sourceProjectPath
         for (String dependency : myReferences) {
-            String path = findPathsBetween(dependency, targetProjectPath, subExclude)
+            String path = findPathsBetween(dependency, targetProjectPath, visited)
             if (path != null) {
                 return "$sourceProjectPath -> $path"
             }
