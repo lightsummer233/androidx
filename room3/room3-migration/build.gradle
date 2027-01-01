@@ -37,6 +37,7 @@ androidXMultiplatform {
     js()
     mac()
     linux()
+    mingwX64()
     ios()
     tvos()
     watchos()

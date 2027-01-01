@@ -21,11 +21,13 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import okio.FileSystem
 import platform.posix.remove
 
 class BundledSQLiteConnectionPoolTest : BaseConnectionPoolTest() {
 
-    override val fileName = "/tmp/test-${Random.nextInt()}.db"
+    override val fileName =
+        (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "test-${Random.nextInt()}.db").toString()
 
     override fun getDriver(): SQLiteDriver {
         return BundledSQLiteDriver()
