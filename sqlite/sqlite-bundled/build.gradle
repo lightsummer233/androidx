@@ -191,6 +191,7 @@ androidXMultiplatform {
     }
     linux()
     mac()
+    mingwX64()
     tvos()
     watchos()
 
