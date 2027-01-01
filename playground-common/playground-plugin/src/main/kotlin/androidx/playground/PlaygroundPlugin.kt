@@ -31,7 +31,7 @@ class PlaygroundPlugin : Plugin<Settings> {
         // validate JVM version to print an understandable error if it is not set to the
         // required value (21)
         val jvmVersion = System.getProperty("java.vm.specification.version")
-        check(jvmVersion == "21") {
+        check(jvmVersion == "21" || jvmVersion == "25") {
             """
                 AndroidX build must be invoked with JDK 21.
                 ${

@@ -63,6 +63,7 @@ abstract class CreateDefFileWithLibraryPathTask : DefaultTask() {
                 .parentFile
                 .canonicalFile
                 .relativeTo(projectDir.get().asFile.canonicalFile)
+                .invariantSeparatorsPath
         val outputContents =
             listOf(
                     original.asFile.get().readText(Charsets.UTF_8),
