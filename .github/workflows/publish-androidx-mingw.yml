@@ -1,0 +1,118 @@
+name: Build & Publish AndroidX mingwX64
+
+on:
+  workflow_dispatch:
+    inputs:
+      libs:
+        description: 'Libraries to build (all, or comma-separated: datastore,sqlite,room3)'
+        type: string
+        default: 'all'
+      run_tests:
+        description: 'Run mingwX64Test before staging'
+        type: boolean
+        default: true
+      publish_central:
+        description: 'Sign and upload bundle to Maven Central'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Enable long paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
+      - name: Checkout release-tools
+        uses: actions/checkout@v4
+        with:
+          path: release-tools
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Run release script unit tests
+        shell: pwsh
+        run: python -B -m unittest discover -s release-tools/scripts -p "test_*.py" -v
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Stage mingwX64 per library branch
+        shell: pwsh
+        run: |
+          $config = Get-Content release-tools/modules.json -Raw | ConvertFrom-Json
+          $libs = if ("${{ inputs.libs }}" -eq "all") {
+            $config.libraries.PSObject.Properties.Name
+          } else {
+            "${{ inputs.libs }}".Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+          }
+          foreach ($lib in $libs) {
+            $branch = $config.libraries.$lib.branch
+            $dir = "src-$lib"
+            git clone --depth 1 --branch $branch "https://github.com/${{ github.repository }}.git" $dir
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $testFlag = if ("${{ inputs.run_tests }}" -eq "true") { "--run-tests" } else { "" }
+            python release-tools/scripts/release.py stage --stage stage --libs $lib --source-dir $dir $testFlag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Assemble, validate, and install to mavenLocal
+        shell: pwsh
+        run: |
+          python release-tools/scripts/release.py assemble --stage stage --libs "${{ inputs.libs }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python release-tools/scripts/release.py publish-local --stage stage --libs "${{ inputs.libs }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python release-tools/scripts/release.py bundle --stage stage --libs "${{ inputs.libs }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned staged repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: androidx-mingw-stage
+          path: |
+            stage/repository
+            stage/release-manifest.json
+            stage/*-central.zip
+
+  publish-central:
+    needs: build
+    if: ${{ inputs.publish_central == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout release-tools
+        uses: actions/checkout@v4
+        with:
+          path: release-tools
+
+      - name: Download staged repository
+        uses: actions/download-artifact@v4
+        with:
+          name: androidx-mingw-stage
+          path: stage
+
+      - name: Sign and upload bundle to Maven Central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY_ARMOR: ${{ secrets.MAVEN_GPG_KEY_ARMOR }}
+          MAVEN_GPG_KEY_ID: ${{ secrets.MAVEN_GPG_KEY_ID }}
+          MAVEN_GPG_KEY_PASSWORD: ${{ secrets.MAVEN_GPG_KEY_PASSWORD }}
+        run: |
+          python3 release-tools/scripts/release.py bundle --stage stage --libs "${{ inputs.libs }}" --sign
+          python3 release-tools/scripts/release.py upload --stage stage --libs "${{ inputs.libs }}"

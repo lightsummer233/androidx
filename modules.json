@@ -1,0 +1,44 @@
+{
+  "groupPrefix": "moe.awainatsu.",
+  "upstreamRepoUrl": "https://dl.google.com/dl/android/maven2/",
+  "libraries": {
+    "datastore": {
+      "branch": "datastore-1.3.0",
+      "upstreamGroup": "androidx.datastore",
+      "version": "1.3.0",
+      "playgroundDir": "playground-projects/datastore-playground",
+      "modules": [
+        ":datastore:datastore-core",
+        ":datastore:datastore-core-okio",
+        ":datastore:datastore",
+        ":datastore:datastore-preferences-core",
+        ":datastore:datastore-preferences"
+      ]
+    },
+    "sqlite": {
+      "branch": "sqlite-2.7.1",
+      "upstreamGroup": "androidx.sqlite",
+      "version": "2.7.1",
+      "playgroundDir": "playground-projects/sqlite-playground",
+      "modules": [
+        ":sqlite:sqlite",
+        ":sqlite:sqlite-async",
+        ":sqlite:sqlite-framework",
+        ":sqlite:sqlite-bundled"
+      ]
+    },
+    "room3": {
+      "branch": "room3-3.0.3",
+      "upstreamGroup": "androidx.room3",
+      "version": "3.0.3",
+      "playgroundDir": "playground-projects/room-playground",
+      "modules": [
+        ":room3:room3-common",
+        ":room3:room3-runtime",
+        ":room3:room3-paging",
+        ":room3:room3-migration",
+        ":room3:room3-testing"
+      ]
+    }
+  }
+}

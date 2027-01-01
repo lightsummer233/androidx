@@ -1,0 +1,15 @@
+// Adds a dedicated "Staging" Maven repository so we can publish only mingwX64
+// leaf publications into an isolated directory without touching mavenLocal.
+gradle.allprojects { proj ->
+    proj.plugins.withId("maven-publish") {
+        def stagingDir = proj.findProperty("stagingRepoDir")
+        if (stagingDir != null) {
+            proj.publishing.repositories {
+                maven {
+                    name = "Staging"
+                    url = proj.file(stagingDir.toString()).toURI()
+                }
+            }
+        }
+    }
+}
